@@ -148,38 +148,6 @@ type DashboardPnlPlacement = {
     stage: "in_net_sales" | "before_cm1" | "after_cm1" | "in_ads_spend";
 };
 
-/** Reject saved Global cards whose comparisons came from product-only totals. */
-function hasConsistentGlobalComparisons(data: any, previousData: any): boolean {
-    const close = (actual: unknown, expected: unknown) => {
-        if (actual == null || expected == null) return false;
-        const a = Number(actual);
-        const b = Number(expected);
-        return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 0.005001;
-    };
-
-    return (["uk", "us", "global"] as const).every((country) => {
-        const totals = previousData?.[`dashboard_totals_${country}`];
-        const cards = country === "global"
-            ? data?.dashboard_card_metrics
-            : data?.dashboard_card_metrics_by_country?.[country];
-        if (!totals || !cards) return false;
-
-        const fields = {
-            units: totals.total_quantity,
-            gross_sales: totals.gross_sales,
-            net_sales: totals.net_sales,
-            asp: totals.asp,
-            cost_of_ads: totals.advertising_fees,
-            cm2_profit: totals.cm2_profit,
-            promotions: Math.abs(Number(totals.promotional_rebates)),
-        };
-        return Object.entries(fields).every(([metric, value]) =>
-            close(cards[metric]?.previous, value)
-        );
-    });
-}
-
-
 const ROUND_LABELS = [
     "Gross Sales",
     "Net Sales",
@@ -262,8 +230,6 @@ type BackendInventorySummaryOverview = {
     estimated_storage_cost_delta_percentage: number | null;
 };
 const DASHBOARD_LOAD_CANCELLED_ERROR = "__dashboard_load_cancelled__";
-const isDashboardLoadCancelledError = (error: unknown) =>
-    error instanceof Error && error.message === DASHBOARD_LOAD_CANCELLED_ERROR;
 
 
 
@@ -1865,7 +1831,6 @@ export default function DashboardPage() {
     const [dashboardActionItemsLoading, setDashboardActionItemsLoading] = useState(false);
     const [dashboardActionItemsError, setDashboardActionItemsError] = useState<string | null>(null);
     const [dashboardActionItemsRefreshKey, setDashboardActionItemsRefreshKey] = useState(0);
-    const [dashboardActionSourcesReadyKey, setDashboardActionSourcesReadyKey] = useState<string | null>(null);
 
     type PlSortConfig = {
         key: string;
@@ -2043,7 +2008,6 @@ export default function DashboardPage() {
     }, [countryName, platform]);
 
     const [dismissedAlerts, setDismissedAlerts] = React.useState<string[]>([]);
-    const [fxReady, setFxReady] = useState(false);
     const [globalCountryPayloads, setGlobalCountryPayloads] = useState<{
         uk?: any;
         us?: any;
@@ -2247,7 +2211,6 @@ export default function DashboardPage() {
     // const prevLabel = useMemo(() => getPrevMonthShortLabel(), []);
 
     const [lastRefreshAt, setLastRefreshAt] = useState<number | null>(null);
-    const [loadingStartedAt, setLoadingStartedAt] = useState<number | null>(null);
 
     const isDiscontinuedSkuRow = useCallback((row: any) => {
         const name = String(row?.product_name || "").trim().toLowerCase();
@@ -2917,6 +2880,8 @@ export default function DashboardPage() {
     const [liveBiPayload, setLiveBiPayload] = useState<any>(null);
     const [biAlignedTotals, setBiAlignedTotals] = useState<BiAlignedTotals | null>(null);
     const [comparisonPeriod, setComparisonPeriod] = useState<"mtd" | "last30">("mtd");
+    const comparisonPeriodRef = useRef(comparisonPeriod);
+    comparisonPeriodRef.current = comparisonPeriod;
     const biSelectedRangeTotals = useMemo(() => {
         if (
             selectedStartDay == null ||
@@ -3006,7 +2971,7 @@ export default function DashboardPage() {
         dailySeriesHome: GraphDailySeries | null;
     } | null>(null);
 
-    const fetchAndCacheLast30Payload = useCallback(async () => {
+    const fetchAndCacheLast30Payload = useCallback(async (publish = true) => {
         const token = typeof window !== "undefined" ? localStorage.getItem("jwtToken") : null;
         const params = new URLSearchParams({
             countryName: biCountryName.toLowerCase(),
@@ -3021,7 +2986,7 @@ export default function DashboardPage() {
         if (!response.ok) throw new Error(`Last 30 days comparison failed: ${response.status}`);
         const json: BiApiResponse & Record<string, any> = await response.json();
         if (!json?.aligned_totals) throw new Error("Last 30 days response is missing aligned_totals");
-        last30PayloadCacheRef.current = { payload: json, totals: json.aligned_totals };
+        if (publish) last30PayloadCacheRef.current = { payload: json, totals: json.aligned_totals };
         return json;
     }, [biCountryName, dashboardAllowedEndISO]);
     const [liveBiReady, setLiveBiReady] = useState(false);
@@ -3035,86 +3000,7 @@ export default function DashboardPage() {
 
     const biUiLoading = biLoading;
 
-    const [dashboardBusy, setDashboardBusy] = useState(false);
-    const [showDashboardStepLoader, setShowDashboardStepLoader] = useState(false);
-    const dashboardLoadCancelledRef = useRef(false);
-    const dashboardLoadRunIdRef = useRef(0);
-
-    const [currentStep, setCurrentStep] = useState<number>(0); // 0 = idle
-    const [completedSteps, setCompletedSteps] = useState<Set<number>>(new Set());
-
-    const [stepProgress, setStepProgress] = useState<{
-        active: boolean;
-        label: string;
-        percentage: number;
-        detail?: string;
-    }>({
-        active: false,
-        label: "",
-        percentage: 0,
-        detail: "",
-    });
-
-    const markStepComplete = (step: number) => {
-        setCompletedSteps((prev) => new Set([...prev, step]));
-    };
-
-    const setStep = (
-        step: number,
-        label: string,
-        percentage: number = 0,
-        detail?: string
-    ) => {
-        setCurrentStep(step);
-        setStepProgress({
-            active: true,
-            label,
-            percentage: Math.min(100, Math.max(0, percentage)),
-            detail,
-        });
-    };
-
-    const resetStepState = () => {
-        setCurrentStep(0);
-        setCompletedSteps(new Set());
-        setLoadingStartedAt(null);
-        setStepProgress({
-            active: false,
-            label: "",
-            percentage: 0,
-            detail: "",
-        });
-    };
-
-    const handleDashboardLoadCancel = useCallback(() => {
-        dashboardLoadCancelledRef.current = true;
-        dashboardLoadRunIdRef.current += 1;
-        isManualRefreshRef.current = false;
-        shouldPostCacheRef.current = false;
-
-        setDashboardBusy(false);
-        setShowDashboardStepLoader(false);
-        resetStepState();
-
-        setLoading(false);
-        setShopifyLoading(false);
-        setBiLoading(false);
-        setInvLoading(false);
-        setMonthlySpLoading(false);
-        setFxLoading(false);
-        setPreviousSkuwiseGlobalLoading(false);
-        setInventoryInsightsLoading(false);
-        setBiStatus("idle");
-    }, []);
-
-    const dashboardSteps = [
-        { num: 1, label: "Live MTD" },
-        { num: 2, label: "Inventory Data" },
-        { num: 3, label: "Plotting Graph" },
-    ];
-
     const pageLoading =
-        dashboardBusy ||
         loading ||
         shopifyLoading ||
         biLoading ||
@@ -3198,22 +3084,12 @@ export default function DashboardPage() {
             console.error("Failed to fetch FX from DB, keeping env defaults", err);
         } finally {
             setFxLoading(false);
-            setFxReady(true);
         }
     }, [activeDateRegion]);
 
     useEffect(() => {
         fetchFxRates();
     }, [fetchFxRates]);
-
-    const waitForPaint = () =>
-        new Promise<void>((resolve) => {
-            requestAnimationFrame(() => {
-                requestAnimationFrame(() => {
-                    resolve();
-                });
-            });
-        });
 
     useEffect(() => {
         if (activeTab !== "summary") return;
@@ -3256,7 +3132,7 @@ export default function DashboardPage() {
         return "uk";
     }, [platform]);
 
-    const fetchTargetSummary = useCallback(async (marketplace?: "uk" | "us", signal?: AbortSignal) => {
+    const fetchTargetSummary = useCallback(async (marketplace?: "uk" | "us", signal?: AbortSignal, draft?: DashboardCachePayload) => {
         if (isMonthYearNA) {
             setTargetSummaries({});
             return;
@@ -3298,13 +3174,15 @@ export default function DashboardPage() {
         const next = Object.fromEntries(results);
 
 
-        if (!signal?.aborted) {
+        if (draft) {
+            draft.targetSummaries = platform === "global" ? { ...draft.targetSummaries, ...next } : next;
+        } else if (!signal?.aborted) {
             setTargetSummaries((current) => platform === "global" ? { ...current, ...next } : next);
         }
         return next;
     }, [activeDateRegion, targetSummaryCountry, isMonthYearNA, platform]);
 
-    const fetchPrevTargetSummary = useCallback(async (marketplace?: "uk" | "us", signal?: AbortSignal) => {
+    const fetchPrevTargetSummary = useCallback(async (marketplace?: "uk" | "us", signal?: AbortSignal, draft?: DashboardCachePayload) => {
         if (isMonthYearNA) {
             setPrevTargetSummaries({});
             return;
@@ -3345,7 +3223,9 @@ export default function DashboardPage() {
         );
 
         const next = Object.fromEntries(results);
-        if (!signal?.aborted) {
+        if (draft) {
+            draft.prevTargetSummaries = platform === "global" ? { ...draft.prevTargetSummaries, ...next } : next;
+        } else if (!signal?.aborted) {
             setPrevTargetSummaries((current) => platform === "global" ? { ...current, ...next } : next);
         }
     }, [
@@ -3363,17 +3243,6 @@ export default function DashboardPage() {
     //     fetchTargetSummary();
     //     fetchPrevTargetSummary();
     // }, [fetchTargetSummary, fetchPrevTargetSummary]);
-
-    useEffect(() => {
-        if (platform === "global") return;
-        fetchTargetSummary();
-    }, [platform, fetchTargetSummary]);
-
-    useEffect(() => {
-        if (platform === "global") return;
-        fetchTargetSummary();
-        fetchPrevTargetSummary();
-    }, [platform, fetchTargetSummary, fetchPrevTargetSummary]);
 
     useEffect(() => {
         if (!selectedMarketplace || shouldShowDummyUi || isMonthYearNA) return;
@@ -3522,254 +3391,199 @@ export default function DashboardPage() {
         };
     }, [inventoryInsightsRequestKey]);
 
-    useEffect(() => {
-        if (shouldShowDummyUi) {
-            setDashboardActionItems([]);
-            setBackendInventorySummaryOverview(null);
-            setGlobalInventoryCountryMetrics({});
-            setDashboardActionSourceMetrics(null);
-            setDashboardActionItemsLoading(false);
-            setDashboardActionItemsError(null);
-            return;
+    const fetchDashboardActionItems = useCallback(async (signal: AbortSignal) => {
+        const token = localStorage.getItem("jwtToken");
+        if (!token) throw new Error("Authorization token is missing");
+
+        const params = new URLSearchParams({
+            country_key: inventoryCountry,
+            month_name: invMonthYear.month,
+            year: invMonthYear.year,
+            start_day: String(selectedStartDay ?? 1),
+            end_day: String(
+                Math.min(
+                    selectedEndDay ?? dashboardAllowedDay,
+                    dashboardAllowedDay
+                )
+            ),
+        });
+
+        const response = await fetch(
+            `${DASHBOARD_ACTION_ITEMS_ENDPOINT}?${params.toString()}`,
+            {
+                method: "GET",
+                headers: {
+                    Accept: "application/json",
+                    Authorization: `Bearer ${token}`,
+                },
+                cache: "no-store",
+                signal: signal,
+            }
+        );
+        const payload = await response.json().catch(() => null);
+
+        if (!response.ok || payload?.success === false) {
+            throw new Error(
+                payload?.message ||
+                payload?.error ||
+                `Action items failed: ${response.status}`
+            );
         }
 
-        // The endpoint reads the monthly tables populated by the dashboard's
-        // source APIs. Wait for that refresh to finish so Action Items cannot
-        // race ahead and render values from an older table snapshot.
-        if (dashboardActionSourcesReadyKey !== inventoryInsightsRequestKey) {
-            setDashboardActionItems([]);
-            setBackendInventorySummaryOverview(null);
-            setGlobalInventoryCountryMetrics({});
-            setDashboardActionSourceMetrics(null);
-            setDashboardActionItemsLoading(true);
-            setDashboardActionItemsError(null);
-            setBackendInventorySummaryOverview(null);
-            return;
-        }
-
-        const controller = new AbortController();
-
-        const loadActionItems = async () => {
-            const token = typeof window !== "undefined"
-                ? localStorage.getItem("jwtToken")
+        const baseActionItems: DashboardActionItem[] = Array.isArray(payload?.items)
+            ? payload.items
+            : [];
+        const responsePeriod = payload?.period;
+        const routeCountry = String(responsePeriod?.country || inventoryCountry);
+        const routeMonth = String(responsePeriod?.month || invMonthYear.month);
+        const routeYear = String(responsePeriod?.year || invMonthYear.year);
+        const referralPageHref = `/expense-reconciliation/${encodeURIComponent(routeCountry)}/${encodeURIComponent(routeMonth)}/${encodeURIComponent(routeYear)}?actionItem=referral-fee-variance`;
+        const apiReferralFeeActionItem = baseActionItems.find(
+            (item) => item.id === "referral-fee-variance"
+        );
+        let referralFeeActionItem: DashboardActionItem | null =
+            apiReferralFeeActionItem && hasPositiveReferralFeeDifference(apiReferralFeeActionItem)
+                ? { ...apiReferralFeeActionItem, actionHref: referralPageHref }
                 : null;
 
-            if (!token) {
-                setDashboardActionItems([]);
-                setBackendInventorySummaryOverview(null);
-                setGlobalInventoryCountryMetrics({});
-                setDashboardActionSourceMetrics(null);
-                setDashboardActionItemsLoading(false);
-                setDashboardActionItemsError("Authorization token is missing");
-                return;
-            }
-
-            setDashboardActionItemsLoading(true);
-            setDashboardActionItemsError(null);
-
-            try {
-                const params = new URLSearchParams({
-                    country_key: inventoryCountry,
-                    month_name: invMonthYear.month,
-                    year: invMonthYear.year,
-                    start_day: String(selectedStartDay ?? 1),
-                    end_day: String(
-                        Math.min(
-                            selectedEndDay ?? dashboardAllowedDay,
-                            dashboardAllowedDay
-                        )
-                    ),
+        if (!referralFeeActionItem) {
+            const userId = decodeJwtUserId(token);
+            if (userId) {
+                const previousPeriod = getPrevBackendCountryYearMonth();
+                const previousMonth = previousPeriod.monthName.toLowerCase();
+                const previousYear = String(previousPeriod.year);
+                const referralParams = new URLSearchParams({
+                    country: inventoryCountry,
+                    month: previousMonth,
+                    year: previousYear,
                 });
 
-                const response = await fetch(
-                    `${DASHBOARD_ACTION_ITEMS_ENDPOINT}?${params.toString()}`,
-                    {
-                        method: "GET",
-                        headers: {
-                            Accept: "application/json",
-                            Authorization: `Bearer ${token}`,
-                        },
-                        cache: "no-store",
-                        signal: controller.signal,
-                    }
-                );
-                const payload = await response.json().catch(() => null);
-
-                if (!response.ok || payload?.success === false) {
-                    throw new Error(
-                        payload?.message ||
-                        payload?.error ||
-                        `Action items failed: ${response.status}`
-                    );
+                if (inventoryCountry === "global") {
+                    referralParams.set("homeCurrency", profileHomeCurrency.toLowerCase());
                 }
 
-                const baseActionItems: DashboardActionItem[] = Array.isArray(payload?.items)
-                    ? payload.items
-                    : [];
-                const responsePeriod = payload?.period;
-                const routeCountry = String(responsePeriod?.country || inventoryCountry);
-                const routeMonth = String(responsePeriod?.month || invMonthYear.month);
-                const routeYear = String(responsePeriod?.year || invMonthYear.year);
-                const referralPageHref = `/expense-reconciliation/${encodeURIComponent(routeCountry)}/${encodeURIComponent(routeMonth)}/${encodeURIComponent(routeYear)}?actionItem=referral-fee-variance`;
-                const apiReferralFeeActionItem = baseActionItems.find(
-                    (item) => item.id === "referral-fee-variance"
-                );
-                let referralFeeActionItem: DashboardActionItem | null =
-                    apiReferralFeeActionItem && hasPositiveReferralFeeDifference(apiReferralFeeActionItem)
-                        ? { ...apiReferralFeeActionItem, actionHref: referralPageHref }
-                        : null;
+                const referralFileName = (
+                    `user_${userId}_${inventoryCountry}_${previousMonth}${previousYear}_data`
+                ).toLowerCase();
 
-                if (!referralFeeActionItem) {
-                    const userId = decodeJwtUserId(token);
-                    if (userId) {
-                        const previousPeriod = getPrevBackendCountryYearMonth();
-                        const previousMonth = previousPeriod.monthName.toLowerCase();
-                        const previousYear = String(previousPeriod.year);
-                        const referralParams = new URLSearchParams({
-                            country: inventoryCountry,
+                try {
+                    const referralResponse = await fetch(
+                        `${baseURL}/get_table_data/${referralFileName}?${referralParams.toString()}`,
+                        {
+                            method: "GET",
+                            headers: {
+                                Accept: "application/json",
+                                Authorization: `Bearer ${token}`,
+                            },
+                            cache: "no-store",
+                            signal: signal,
+                        }
+                    );
+
+                    if (referralResponse.ok) {
+                        const referralPayload = await referralResponse.json().catch(() => null);
+                        referralFeeActionItem = buildReferralFeeActionItem({
+                            payload: referralPayload,
+                            actionHref: referralPageHref,
                             month: previousMonth,
                             year: previousYear,
+                            currencySymbol: String(payload?.currency?.symbol || "$"),
                         });
-
-                        if (inventoryCountry === "global") {
-                            referralParams.set("homeCurrency", profileHomeCurrency.toLowerCase());
-                        }
-
-                        const referralFileName = (
-                            `user_${userId}_${inventoryCountry}_${previousMonth}${previousYear}_data`
-                        ).toLowerCase();
-
-                        try {
-                            const referralResponse = await fetch(
-                                `${baseURL}/get_table_data/${referralFileName}?${referralParams.toString()}`,
-                                {
-                                    method: "GET",
-                                    headers: {
-                                        Accept: "application/json",
-                                        Authorization: `Bearer ${token}`,
-                                    },
-                                    cache: "no-store",
-                                    signal: controller.signal,
-                                }
-                            );
-
-                            if (referralResponse.ok) {
-                                const referralPayload = await referralResponse.json().catch(() => null);
-                                referralFeeActionItem = buildReferralFeeActionItem({
-                                    payload: referralPayload,
-                                    actionHref: referralPageHref,
-                                    month: previousMonth,
-                                    year: previousYear,
-                                    currencySymbol: String(payload?.currency?.symbol || "$"),
-                                });
-                            }
-                        } catch (referralError: unknown) {
-                            if (
-                                referralError instanceof DOMException &&
-                                referralError.name === "AbortError"
-                            ) {
-                                return;
-                            }
-                        }
                     }
-                }
-
-                setDashboardActionItems([
-                    ...(referralFeeActionItem ? [referralFeeActionItem] : []),
-                    ...baseActionItems.filter(
-                        (item) => item.id !== "referral-fee-variance"
-                    ),
-                ]);
-                setBackendInventorySummaryOverview(
-                    payload?.inventory_summary_overview ?? null
-                );
-
-                if (inventoryCountry === "global") {
-                    const countryMetrics: PnlSummaryCountryInventoryMetrics = {};
-                    await Promise.all(
-                        (["uk", "us"] as const).map(async (country) => {
-                            try {
-                                const countryParams = new URLSearchParams(params);
-                                countryParams.set("country_key", country);
-                                const countryResponse = await fetch(
-                                    `${DASHBOARD_ACTION_ITEMS_ENDPOINT}?${countryParams.toString()}`,
-                                    {
-                                        method: "GET",
-                                        headers: {
-                                            Accept: "application/json",
-                                            Authorization: `Bearer ${token}`,
-                                        },
-                                        cache: "no-store",
-                                        signal: controller.signal,
-                                    }
-                                );
-                                const countryPayload = await countryResponse.json().catch(() => null);
-                                const summary = countryPayload?.inventory_summary_overview;
-                                if (!countryResponse.ok || countryPayload?.success === false || !summary) return;
-
-                                countryMetrics[country] = {
-                                    returnRate: Number(summary.return_rate),
-                                    returnRateSkus: Number(summary.return_rate_skus),
-                                    highAlertUnits: Number(summary.high_alert_units),
-                                    highAlertSkus: Number(summary.high_alert_skus),
-                                };
-                            } catch {
-                                // Keep any country summary that loaded successfully.
-                            }
-                        })
-                    );
-                    if (!controller.signal.aborted) {
-                        setGlobalInventoryCountryMetrics(countryMetrics);
+                } catch (referralError: unknown) {
+                    if (
+                        referralError instanceof DOMException &&
+                        referralError.name === "AbortError"
+                    ) {
+                        return;
                     }
-                } else {
-                    setGlobalInventoryCountryMetrics({});
-                }
-
-                const sourceMetrics = payload?.source_metrics;
-                setDashboardActionSourceMetrics(
-                    sourceMetrics && typeof sourceMetrics === "object"
-                        ? {
-                            tacos: toNumber(sourceMetrics.tacos),
-                            ads_spend: toNumber(sourceMetrics.ads_spend),
-                            net_sales: toNumber(sourceMetrics.net_sales),
-                        }
-                        : null
-                );
-            } catch (error: unknown) {
-                if (error instanceof DOMException && error.name === "AbortError") return;
-                setDashboardActionItems([]);
-                setBackendInventorySummaryOverview(null);
-                setGlobalInventoryCountryMetrics({});
-                setDashboardActionSourceMetrics(null);
-                setDashboardActionItemsError(
-                    error instanceof Error
-                        ? error.message
-                        : "Failed to load dashboard action items"
-                );
-            } finally {
-                if (!controller.signal.aborted) {
-                    setDashboardActionItemsLoading(false);
                 }
             }
+        }
+
+        const actionItems = [
+            ...(referralFeeActionItem ? [referralFeeActionItem] : []),
+            ...baseActionItems.filter(
+                (item) => item.id !== "referral-fee-variance"
+            ),
+        ];
+        const countryMetrics: PnlSummaryCountryInventoryMetrics = {};
+
+        if (inventoryCountry === "global") {
+            await Promise.all(
+                (["uk", "us"] as const).map(async (country) => {
+                    try {
+                        const countryParams = new URLSearchParams(params);
+                        countryParams.set("country_key", country);
+                        const countryResponse = await fetch(
+                            `${DASHBOARD_ACTION_ITEMS_ENDPOINT}?${countryParams.toString()}`,
+                            {
+                                method: "GET",
+                                headers: {
+                                    Accept: "application/json",
+                                    Authorization: `Bearer ${token}`,
+                                },
+                                cache: "no-store",
+                                signal: signal,
+                            }
+                        );
+                        const countryPayload = await countryResponse.json().catch(() => null);
+                        const summary = countryPayload?.inventory_summary_overview;
+                        if (!countryResponse.ok || countryPayload?.success === false || !summary) return;
+
+                        countryMetrics[country] = {
+                            returnRate: Number(summary.return_rate),
+                            returnRateSkus: Number(summary.return_rate_skus),
+                            highAlertUnits: Number(summary.high_alert_units),
+                            highAlertSkus: Number(summary.high_alert_skus),
+                        };
+                    } catch {
+                        // Keep any country summary that loaded successfully.
+                    }
+                })
+            );
+        }
+
+        const sourceMetrics = payload?.source_metrics;
+        return {
+            dashboardActionItems: actionItems,
+            backendInventorySummaryOverview: payload?.inventory_summary_overview ?? null,
+            globalInventoryCountryMetrics: countryMetrics,
+            dashboardActionSourceMetrics: sourceMetrics && typeof sourceMetrics === "object"
+                ? {
+                    tacos: toNumber(sourceMetrics.tacos),
+                    ads_spend: toNumber(sourceMetrics.ads_spend),
+                    net_sales: toNumber(sourceMetrics.net_sales),
+                }
+                : null,
+            dashboardActionItemsError: null,
         };
-
-        void loadActionItems();
-
-        return () => controller.abort();
     }, [
-        shouldShowDummyUi,
-        inventoryCountry,
-        invMonthYear.month,
-        invMonthYear.year,
-        selectedStartDay,
-        selectedEndDay,
-        dashboardAllowedDay,
-        inventoryInsightsRequestKey,
-        dashboardActionSourcesReadyKey,
-        dashboardActionItemsRefreshKey,
-        getPrevBackendCountryYearMonth,
-        profileHomeCurrency,
+        inventoryCountry, invMonthYear.month, invMonthYear.year, selectedStartDay, selectedEndDay,
+        dashboardAllowedDay, getPrevBackendCountryYearMonth, profileHomeCurrency,
     ]);
+
+    useEffect(() => {
+        if (shouldShowDummyUi || !dashboardActionItemsRefreshKey) return;
+        const controller = new AbortController();
+        setDashboardActionItemsLoading(true);
+        void fetchDashboardActionItems(controller.signal).then((result) => {
+            if (controller.signal.aborted || !result) return;
+            setDashboardActionItems(result.dashboardActionItems);
+            setBackendInventorySummaryOverview(result.backendInventorySummaryOverview);
+            setGlobalInventoryCountryMetrics(result.globalInventoryCountryMetrics);
+            setDashboardActionSourceMetrics(result.dashboardActionSourceMetrics);
+            setDashboardActionItemsError(null);
+        }).catch((error) => {
+            if (!controller.signal.aborted) setDashboardActionItemsError(error.message || "Failed to load dashboard action items");
+        }).finally(() => {
+            if (!controller.signal.aborted) setDashboardActionItemsLoading(false);
+        });
+        return () => {
+            controller.abort();
+            setDashboardActionItemsLoading(false);
+        };
+    }, [dashboardActionItemsRefreshKey, fetchDashboardActionItems, shouldShowDummyUi]);
 
     const inventoryInsightsReportCountry =
         platform === "global" ? selectedGlobalInventoryCountry : countryName;
@@ -3785,52 +3599,23 @@ export default function DashboardPage() {
 
     const inventoryInsightsSalesLabel = "Sales Last 30 Days";
 
-    const fetchInventory = useCallback(async () => {
-        if (isMonthYearNA) {
-            setInvLoading(false);
-            setInvError("");
-            setInvRows([]);
-            setInventoryAlerts({});
-            return;
-        }
-        const token = typeof window !== "undefined" ? localStorage.getItem("jwtToken") : null;
-        if (!token) {
-            setInvError("Authorization token is missing");
-            setInvRows([]);
-            return;
-        }
-        setInvLoading(true);
-        setInvError("");
+    const fetchInventory = useCallback(async (draft: DashboardCachePayload) => {
+        const token = localStorage.getItem("jwtToken");
+        if (!token) throw new Error("Authorization token is missing");
 
-        try {
-            const { rows, alerts } = await fetchCurrentInventoryData({
-                baseURL,
-                token,
-                country: inventoryCountry,
-                month: invMonthYear.month,
-                year: invMonthYear.year,
-                marketplaceIds: inventoryMarketplaceIds,
-                XLSX,
-            });
+        const { rows, alerts } = await fetchCurrentInventoryData({
+            baseURL,
+            token,
+            country: inventoryCountry,
+            month: invMonthYear.month,
+            year: invMonthYear.year,
+            marketplaceIds: inventoryMarketplaceIds,
+            XLSX,
+        });
 
-            setInvRows(rows);
-            setInventoryAlerts(alerts);
-        } catch (e: any) {
-            setInvError(e?.message || "Unknown error");
-            setInvRows([]);
-            setInventoryAlerts({});
-        } finally {
-            setInvLoading(false);
-        }
-    }, [
-        inventoryCountry,
-        inventoryMarketplaceIds,
-        invMonthYear.month,
-        invMonthYear.year,
-        isMonthYearNA,
-    ]);
-
-
+        draft.invRows = rows;
+        draft.inventoryAlerts = alerts;
+    }, [inventoryCountry, inventoryMarketplaceIds, invMonthYear.month, invMonthYear.year]);
 
     const fetchSingleMonthInventoryCurrentForInsights = useCallback(
         async (
@@ -3966,158 +3751,60 @@ export default function DashboardPage() {
         });
     };
 
-    const fetchInventoryInsights = useCallback(async ({
-        force = false,
-    }: { force?: boolean } = {}) => {
-        if (isMonthYearNA) {
-            inventoryInsightsAbortControllerRef.current?.abort();
-            inventoryInsightsAbortControllerRef.current = null;
-            inventoryInsightsRequestSequenceRef.current += 1;
-            setInventoryInsightsData(null);
-            setInventoryInsightsDataKey(null);
-            setInventoryInsightResponses([]);
-            setInventoryAgeSummaryResponses([]);
-            setInventoryInsightsError(null);
-            setInventoryUnavailableNotice(null);
-            setInventoryInsightsLoading(false);
-            return;
-        }
+    const fetchInventoryInsights = useCallback(async (draft: DashboardCachePayload, signal: AbortSignal) => {
+        const country = inventoryCountry;
+        const { month, year } = invMonthYear;
+        const inventoryResults = await Promise.allSettled([
+            fetchSingleMonthInventoryCurrentForInsights(month, year, country, signal),
+        ]);
+        const ageSummaryResults = await Promise.allSettled([
+            fetchSingleMonthInventoryAgeSummaryForInsights(month, year, country, signal),
+        ]);
+        if (signal.aborted) return;
 
-        if (!force && inventoryUnavailableNotice?.key === inventoryInsightsRequestKey) {
-            setInventoryInsightsLoading(false);
-            setInventoryInsightsError(null);
-            return;
-        }
+        const unavailable = getInventoryUnavailablePayloadFromResults(inventoryResults);
+        draft.inventoryInsightsRequestKey = inventoryInsightsRequestKey;
+        draft.inventoryInsightsError = null;
 
-        inventoryInsightsAbortControllerRef.current?.abort();
-        const ac = new AbortController();
-        inventoryInsightsAbortControllerRef.current = ac;
-        const requestSequence = ++inventoryInsightsRequestSequenceRef.current;
-        const requestKey = inventoryInsightsRequestKey;
-        const isCurrentRequest = () =>
-            !ac.signal.aborted &&
-            requestSequence === inventoryInsightsRequestSequenceRef.current &&
-            requestKey === inventoryInsightsActiveKeyRef.current;
-
-        try {
-            setInventoryInsightsLoading(true);
-            setInventoryInsightsError(null);
-            setInventoryInsightsDataKey(null);
-            if (force) {
-                setInventoryUnavailableNotice(null);
-            }
-
-            const country = inventoryCountry;
-            const currentMonth = invMonthYear.month;
-            const currentYear = invMonthYear.year;
-
-            // ✅ Backend age-summary already returns Jan → selected month in month_summary.
-            // So frontend should call only selected/current month.
-            const selectedInventoryMonth = {
-                month: currentMonth,
-                year: currentYear,
+        if (unavailable) {
+            draft.inventoryInsightResponses = [];
+            draft.inventoryAgeSummaryResponses = [];
+            draft.inventoryInsightsData = null;
+            draft.inventoryUnavailableNotice = {
+                key: inventoryInsightsRequestKey,
+                country: country.toUpperCase(),
+                month,
+                year,
+                message: unavailable.message || "Inventory Data is not available at this moment",
+                triedSources: Array.isArray(unavailable.tried_sources) ? unavailable.tried_sources.map(String) : [],
             };
-
-            const inventoryResults = await Promise.allSettled([
-                fetchSingleMonthInventoryCurrentForInsights(
-                    selectedInventoryMonth.month,
-                    selectedInventoryMonth.year,
-                    country,
-                    ac.signal
-                ),
-            ]);
-
-            const ageSummaryResults = await Promise.allSettled([
-                fetchSingleMonthInventoryAgeSummaryForInsights(
-                    selectedInventoryMonth.month,
-                    selectedInventoryMonth.year,
-                    country,
-                    ac.signal
-                ),
-            ]);
-
-            const unavailablePayload =
-                getInventoryUnavailablePayloadFromResults(inventoryResults);
-
-            if (unavailablePayload) {
-                if (!isCurrentRequest()) return;
-                setInventoryInsightResponses([]);
-                setInventoryAgeSummaryResponses([]);
-                setInventoryInsightsData(null);
-                setInventoryInsightsDataKey(null);
-                setInventoryInsightsError(null);
-                setInventoryUnavailableNotice({
-                    key: requestKey,
-                    country: String(country || "").toUpperCase(),
-                    month: selectedInventoryMonth.month,
-                    year: selectedInventoryMonth.year,
-                    message:
-                        unavailablePayload?.message ||
-                        "Inventory Data is not available at this moment",
-                    triedSources: Array.isArray(unavailablePayload?.tried_sources)
-                        ? unavailablePayload.tried_sources.map((source: any) => String(source))
-                        : [],
-                });
-                return;
-            }
-
-            const inventoryResponses = inventoryResults
-                .filter(
-                    (result): result is PromiseFulfilledResult<InventoryCurrentApiResponse> =>
-                        result.status === "fulfilled" && result.value?.success
-                )
-                .map((result) => result.value);
-
-            const ageSummaryResponses = ageSummaryResults
-                .filter(
-                    (result): result is PromiseFulfilledResult<InventoryAgeSummaryApiResponse> =>
-                        result.status === "fulfilled" && result.value?.success
-                )
-                .map((result) => result.value);
-
-            if (inventoryResponses.length === 0) {
-                throw new Error("No inventory insights data found");
-            }
-
-            if (!isCurrentRequest()) return;
-
-            // ✅ Save all months so dropdown/chart rebuild keeps June + previous months
-            setInventoryInsightResponses(inventoryResponses);
-            setInventoryAgeSummaryResponses(ageSummaryResponses);
-            setInventoryUnavailableNotice(null);
-
-            const builtInventoryInsights = buildInventoryInsightsFromResponses(
-                inventoryResponses,
-                ageSummaryResponses,
-                country,
-                profileHomeCurrency,
-                selectedAgeingTrendBucket,
-                selectedGlobalInventoryCountry
-            );
-
-            setInventoryInsightsData(builtInventoryInsights);
-            setInventoryInsightsDataKey(requestKey);
-        } catch (e: any) {
-            if (e?.name === "AbortError" || !isCurrentRequest()) return;
-
-            setInventoryInsightsData(null);
-            setInventoryInsightsDataKey(null);
-            setInventoryInsightsError(
-                e?.message || "Failed to fetch inventory insights"
-            );
-        } finally {
-            if (isCurrentRequest()) {
-                inventoryInsightsAbortControllerRef.current = null;
-                setInventoryInsightsLoading(false);
-            }
+            return;
         }
+
+        const inventoryResponses = inventoryResults.flatMap((result) =>
+            result.status === "fulfilled" && result.value?.success ? [result.value] : []
+        );
+        const ageSummaryResponses = ageSummaryResults.flatMap((result) =>
+            result.status === "fulfilled" && result.value?.success ? [result.value] : []
+        );
+        if (!inventoryResponses.length) throw new Error("Failed to fetch inventory insights");
+
+        draft.inventoryInsightResponses = inventoryResponses;
+        draft.inventoryAgeSummaryResponses = ageSummaryResponses;
+        draft.inventoryUnavailableNotice = null;
+        draft.inventoryInsightsData = buildInventoryInsightsFromResponses(
+            inventoryResponses,
+            ageSummaryResponses,
+            country,
+            profileHomeCurrency,
+            selectedAgeingTrendBucket,
+            selectedGlobalInventoryCountry
+        );
     }, [
-        isMonthYearNA,
         inventoryCountry,
         invMonthYear.month,
         invMonthYear.year,
         inventoryInsightsRequestKey,
-        inventoryUnavailableNotice,
         profileHomeCurrency,
         selectedAgeingTrendBucket,
         selectedGlobalInventoryCountry,
@@ -4257,28 +3944,6 @@ export default function DashboardPage() {
             prev && prev.key !== inventoryInsightsRequestKey ? null : prev
         );
     }, [inventoryInsightsRequestKey]);
-
-    useEffect(() => {
-        if (showDashboardDetails && activeTab !== "inventory") return;
-        if (inventoryInsightsData) return;
-        if (inventoryInsightsLoading) return;
-        if (inventoryUnavailableNotice?.key === inventoryInsightsRequestKey) return;
-        if (isMonthYearNA) return;
-
-        void fetchInventoryInsights().then(() => {
-            triggerCachePost();
-        });
-    }, [
-        activeTab,
-        showDashboardDetails,
-        inventoryInsightsData,
-        inventoryInsightsLoading,
-        inventoryUnavailableNotice,
-        inventoryInsightsRequestKey,
-        isMonthYearNA,
-        fetchInventoryInsights,
-        triggerCachePost,
-    ]);
 
     /* ===================== CONVERSION + FORMATTING (DISPLAY CURRENCY) ===================== */
     const convertToDisplayCurrency = useCallback(
@@ -4760,7 +4425,7 @@ export default function DashboardPage() {
     ]);
 
     /* ===================== AMAZON FETCH ===================== */
-    const fetchAmazon = useCallback(async (strict = false, placementOnly = false) => {
+    const fetchAmazon = useCallback(async (strict = false, placementOnly = false, draft?: DashboardCachePayload) => {
         if (isMonthYearNA) {
             setLoading(false);
             setUnauthorized(false);
@@ -4768,16 +4433,18 @@ export default function DashboardPage() {
             setData(null);
             return;
         }
-        setLoading(true);
-        setUnauthorized(false);
-        setError(null);
+        if (!draft) {
+            setLoading(true);
+            setUnauthorized(false);
+            setError(null);
+        }
 
         try {
             const token =
                 typeof window !== "undefined" ? localStorage.getItem("jwtToken") : null;
 
             if (!token) {
-                setUnauthorized(true);
+                if (!draft) setUnauthorized(true);
                 throw new Error("No token found. Please sign in.");
             }
 
@@ -4861,7 +4528,7 @@ export default function DashboardPage() {
             });
 
             if (res.status === 401) {
-                setUnauthorized(true);
+                if (!draft) setUnauthorized(true);
                 throw new Error("Unauthorized — token missing/invalid/expired.");
             }
 
@@ -4870,14 +4537,16 @@ export default function DashboardPage() {
                 throw new Error(json?.error || `Request failed: ${res.status}`);
             }
 
-            if (!placementOnly) setData(json);
+            if (draft) draft.data = json;
+            else if (!placementOnly) setData(json);
             return json;
         } catch (e: any) {
+            if (draft) throw e;
             setError(e?.message || "Failed to load data");
             if (strict) throw e;
             if (!placementOnly) setData(null);
         } finally {
-            setLoading(false);
+            if (!draft) setLoading(false);
         }
     }, [platform, amazonConnections, isMonthYearNA, selectedStartDay, selectedEndDay,
         dashboardAllowedDay, globalUkAllowedDay, globalUsAllowedDay]);
@@ -5009,9 +4678,7 @@ export default function DashboardPage() {
     }, []);
 
     /* ===================== SHOPIFY CURRENT MONTH ===================== */
-    const fetchShopify = useCallback(async () => {
-        setShopifyLoading(true);
-        setShopifyError(null);
+    const fetchShopify = useCallback(async (draft: DashboardCachePayload) => {
         try {
             const user_token =
                 typeof window !== "undefined" ? localStorage.getItem("jwtToken") : null;
@@ -5045,17 +4712,14 @@ export default function DashboardPage() {
 
             const json = await res.json();
             const row = json?.last_row_data ? json.last_row_data : null;
-            setShopifyRows(row ? [row] : []);
+            draft.shopifyRows = row ? [row] : [];
         } catch (e: any) {
-            setShopifyError(e?.message || "Failed to load Shopify data");
-            setShopifyRows([]);
-        } finally {
-            setShopifyLoading(false);
+            throw new Error(e?.message || "Failed to load Shopify data");
         }
     }, [shopifyStore, activeDateRegion]);
 
     /* ===================== SHOPIFY PREVIOUS MONTH ===================== */
-    const fetchShopifyPrev = useCallback(async () => {
+    const fetchShopifyPrev = useCallback(async (draft: DashboardCachePayload) => {
         try {
             const user_token =
                 typeof window !== "undefined" ? localStorage.getItem("jwtToken") : null;
@@ -5089,10 +4753,10 @@ export default function DashboardPage() {
 
             const json = await res.json();
             const row = json?.last_row_data ? json.last_row_data : null;
-            setShopifyPrevRows(row ? [row] : []);
+            draft.shopifyPrevRows = row ? [row] : [];
         } catch (e: any) {
             console.warn("Shopify prev-month fetch failed:", e?.message);
-            setShopifyPrevRows([]);
+            throw e;
         }
     }, [shopifyStore, activeDateRegion]);
 
@@ -5225,7 +4889,8 @@ export default function DashboardPage() {
 
     const fetchPreviousSkuwiseGlobal = useCallback(async (
         startDay: number | null = selectedStartDay,
-        endDay: number | null = selectedEndDay
+        endDay: number | null = selectedEndDay,
+        draft?: DashboardCachePayload
     ) => {
         if (isMonthYearNA) {
             setPreviousSkuwiseGlobalData(null);
@@ -5243,7 +4908,7 @@ export default function DashboardPage() {
         if (!token) return;
 
         try {
-            setPreviousSkuwiseGlobalLoading(true);
+            if (!draft) setPreviousSkuwiseGlobalLoading(true);
 
             const finalStartDay = startDay ?? 1;
             const finalEndDay = Math.min(endDay ?? dashboardAllowedDay, dashboardAllowedDay);
@@ -5273,12 +4938,13 @@ export default function DashboardPage() {
                 throw new Error(json?.error || `Previous SKU-wise global failed: ${res.status}`);
             }
 
-            setPreviousSkuwiseGlobalData(json);
+            if (draft) draft.previousSkuwiseGlobalData = json;
+            else setPreviousSkuwiseGlobalData(json);
         } catch (err) {
             console.error("Failed to fetch previous SKU-wise global:", err);
-            setPreviousSkuwiseGlobalData(null);
+            if (!draft) setPreviousSkuwiseGlobalData(null);
         } finally {
-            setPreviousSkuwiseGlobalLoading(false);
+            if (!draft) setPreviousSkuwiseGlobalLoading(false);
         }
     }, [
         isMonthYearNA,
@@ -5301,12 +4967,14 @@ export default function DashboardPage() {
 
             // ✅ ADD THIS
             manualAiRefresh = false,
-        }: FetchLiveBiPayloadArgs = {}) => {
+            draft,
+            signal,
+        }: FetchLiveBiPayloadArgs & { draft?: DashboardCachePayload } = {}) => {
             if (isMonthYearNA) return;
 
             const shouldShowBiLoader = !skipLoader && !generateInsights;
 
-            setBiError(null);
+            if (!draft) setBiError(null);
 
             if (shouldShowBiLoader) {
                 setBiLoading(true);
@@ -5349,6 +5017,7 @@ export default function DashboardPage() {
 
                 const res = await fetch(`${LIVE_MTD_BI_ENDPOINT}?${params.toString()}`, {
                     headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+                    signal,
                 });
 
                 if (!res.ok) {
@@ -5357,7 +5026,7 @@ export default function DashboardPage() {
 
                 const json: BiApiResponse = await res.json();
 
-                setLiveBiPayload((prev: any) => {
+                const mergeBiPayload = (prev: any) => {
                     // ✅ Manual AI refresh must replace parent payload completely.
                     // Otherwise page reload will hydrate old Business Summary again.
                     if (manualAiRefresh || !dataOnlyRefresh || !prev) {
@@ -5383,7 +5052,17 @@ export default function DashboardPage() {
                         product_journey: prev.product_journey,
                         ai_last_refreshed_at: prev.ai_last_refreshed_at,
                     };
-                });
+                };
+                if (draft) {
+                    draft.liveBiPayload = mergeBiPayload(draft.liveBiPayload);
+                    draft.biPeriods = json?.periods ?? null;
+                    draft.biDailySeries = json?.daily_series ?? null;
+                    draft.biAlignedTotals = json?.aligned_totals ?? null;
+                    draft.liveBiReady = true;
+                    draft.biStatus = "ready";
+                    return json;
+                }
+                setLiveBiPayload(mergeBiPayload);
                 setBiPeriods(json?.periods || null);
                 setBiDailySeries(json?.daily_series || null);
                 setBiAlignedTotals(json?.aligned_totals || null);
@@ -5395,6 +5074,7 @@ export default function DashboardPage() {
 
                 return json;
             } catch (e: any) {
+                if (draft) throw e;
                 setBiError(e?.message || "Failed to load BI data");
 
                 if (!skipLoader) {
@@ -5582,18 +5262,37 @@ export default function DashboardPage() {
         month: monthToNumber(currMonthName.toLowerCase()),
         year: currYear,
     }), [platform, activeDateRegion, currMonthName, currYear]);
+    const currentRefreshScopeRef = useRef(refreshStorageKey);
+    currentRefreshScopeRef.current = refreshStorageKey;
+    const browserRefreshRef = useRef<AbortController | null>(null);
+    const queueingRefreshRef = useRef(false);
+    const [refreshStarting, setRefreshStarting] = useState(false);
+    const [refreshStatusError, setRefreshStatusError] = useState(false);
+    const [cacheState, setCacheState] = useState<{
+        scope: string;
+        status: "ready" | "missing" | "error";
+        hasTemplate: boolean;
+    } | null>(null);
     const [refreshStatusChecking, setRefreshStatusChecking] = useState(true);
     const [verifiedRefreshScope, setVerifiedRefreshScope] = useState<string | null>(null);
     const [trackedRefreshId, setTrackedRefreshId] = useState<string | null>(null);
     const refreshPollingActiveRef = useRef(false);
+    const observedRefreshRef = useRef<{ scope: string; id: string } | null>(null);
+    const publishedRefreshRef = useRef<string | null>(null);
+    const snapshotRevisionRef = useRef(0);
     const [refreshStatus, setRefreshStatus] = useState<{
         status: "idle" | "running" | "completed" | "failed";
         message: string;
         completed?: number;
         total?: number;
-        publishedPhase?: string | null;
         refreshId?: string | null;
     }>({ status: "idle", message: "" });
+    const waitingForPublishedSnapshot = refreshStatus.status === "completed" &&
+        observedRefreshRef.current?.scope === refreshStorageKey &&
+        observedRefreshRef.current.id === refreshStatus.refreshId &&
+        publishedRefreshRef.current !== refreshStatus.refreshId;
+    const isRefreshing = refreshStarting || (verifiedRefreshScope === refreshStorageKey &&
+        (trackedRefreshId !== null || refreshStatus.status === "running" || waitingForPublishedSnapshot));
 
     const refreshRequest = useCallback(async (method: "POST" | "PATCH" | "GET", body?: Record<string, unknown>) => {
         const token = localStorage.getItem("jwtToken");
@@ -5621,16 +5320,31 @@ export default function DashboardPage() {
     useEffect(() => {
         let cancelled = false;
         setRefreshStatusChecking(true);
+        setRefreshStatusError(false);
         setVerifiedRefreshScope(null);
+        setTrackedRefreshId(null);
+        setRefreshStatus({ status: "idle", message: "" });
+        if (isMonthYearNA) {
+            setRefreshStatusChecking(false);
+            return;
+        }
+        let requestInFlight = false;
         const check = async () => {
+            if (requestInFlight) return;
+            requestInFlight = true;
             try {
                 const result = await refreshRequest("GET", refreshScope);
                 if (cancelled) return;
+                if (queueingRefreshRef.current) {
+                    refreshPollingActiveRef.current = true;
+                    return;
+                }
                 const state: "idle" | "running" | "completed" | "failed" =
                     result.status === "running" || result.status === "saving" ? "running" :
                         result.status === "completed" ? "completed" :
                             result.status === "failed" ? "failed" : "idle";
                 refreshPollingActiveRef.current = state === "running";
+                setRefreshStatusError(false);
                 setRefreshStatus({
                     status: state,
                     message: state === "running"
@@ -5639,7 +5353,6 @@ export default function DashboardPage() {
                             : state === "failed" ? String(result.error || "Refresh did not complete") : "",
                     completed: result.completed,
                     total: result.total,
-                    publishedPhase: result.published_phase ?? null,
                     refreshId: result.refresh_id ?? null,
                 });
                 const runId = state === "running" ? String(result.refresh_id || "") : "";
@@ -5648,16 +5361,17 @@ export default function DashboardPage() {
                     // Remove stale local locks on successful backend verification.
                     window.localStorage.removeItem(refreshStorageKey);
                 } else if (runId) {
+                    observedRefreshRef.current = { scope: refreshStorageKey, id: runId };
                     window.localStorage.setItem(refreshStorageKey, runId);
                 }
                 setVerifiedRefreshScope(refreshStorageKey);
             } catch (error) {
-                if (cancelled) return;
+                if (cancelled || queueingRefreshRef.current) return;
                 // Fail closed: API/auth errors must NEVER enable Refresh.
                 refreshPollingActiveRef.current = true;
-                setRefreshStatus({ status: "running", message: "Verifying refresh status; retrying..." });
-                setVerifiedRefreshScope(null);
+                setRefreshStatusError(true);
             } finally {
+                requestInFlight = false;
                 if (!cancelled) setRefreshStatusChecking(false);
             }
         };
@@ -5666,7 +5380,7 @@ export default function DashboardPage() {
             if (refreshPollingActiveRef.current) void check();
         }, 3000);
         return () => { cancelled = true; window.clearInterval(poll); };
-    }, [refreshStorageKey, refreshRequest, refreshScope]);
+    }, [refreshStorageKey, refreshRequest, refreshScope, isMonthYearNA]);
 
     const updateRefreshStep = useCallback(async (step: string, state: "running" | "completed" | "failed", error?: string) => {
         const refresh_id = refreshIdRef.current;
@@ -5674,10 +5388,8 @@ export default function DashboardPage() {
         const result = await refreshRequest("PATCH", { refresh_id, step, state, ...(error ? { error } : {}) });
         if (state === "running") refreshStepRef.current.add(step);
         else refreshStepRef.current.delete(step);
-        if (state === "failed") {
-            refreshStepRef.current.clear();
-            refreshPollingActiveRef.current = false;
-        }
+        if (state === "failed") refreshStepRef.current.clear();
+        if (currentRefreshScopeRef.current !== refreshStorageKey) return;
         setRefreshStatus({
             status: result.status === "failed" ? "failed" : "running",
             message: state === "running" ? `Updating ${step.replace(/_/g, " ")}...` :
@@ -5685,316 +5397,123 @@ export default function DashboardPage() {
             completed: result.completed,
             total: result.total,
         });
-    }, [refreshRequest]);
+    }, [refreshRequest, refreshStorageKey]);
 
-    const runDashboardLoadWithSteps = useCallback(async ({
-        dataOnlyRefresh = false,
-        forceAdsReportSync = false,
-        skipAdsSync = false,
-        forceInventoryInsightsRefresh = false,
-        trackStep,
-    }: {
-        dataOnlyRefresh?: boolean;
-        forceAdsReportSync?: boolean;
-        skipAdsSync?: boolean;
-        forceInventoryInsightsRefresh?: boolean;
-        trackStep?: (step: string, state: "running" | "completed") => Promise<void>;
-    } = {}) => {
-        if (isMonthYearNA) {
-            resetStepState();
-            return;
+    const runDashboardRefresh = useCallback(async (
+        draft: DashboardCachePayload,
+        signal: AbortSignal,
+        trackStep?: (step: string, state: "running" | "completed") => Promise<void>,
+    ) => {
+        const dashboardTargets = await fetchTargetSummary(undefined, signal, draft);
+        await fetchPrevTargetSummary(undefined, signal, draft);
+        if (platform === "global") {
+            await fetchPreviousSkuwiseGlobal(selectedStartDay, selectedEndDay, draft);
         }
+        if (signal.aborted) throw new Error(DASHBOARD_LOAD_CANCELLED_ERROR);
 
-        const runId = dashboardLoadRunIdRef.current + 1;
-        dashboardLoadRunIdRef.current = runId;
-        dashboardLoadCancelledRef.current = false;
-        setDashboardActionSourcesReadyKey(null);
-        const ensureDashboardLoadActive = () => {
-            if (
-                dashboardLoadCancelledRef.current ||
-                dashboardLoadRunIdRef.current !== runId
-            ) {
-                throw new Error(DASHBOARD_LOAD_CANCELLED_ERROR);
-            }
-        };
+        await trackStep?.("mtd_transactions", "running");
+        const dashboardMtdPayload = await fetchAmazon(true, false, draft);
+        if (shopifyStore?.shop_name && shopifyStore?.access_token) {
+            await fetchShopify(draft);
+            await fetchShopifyPrev(draft);
+        }
+        await trackStep?.("mtd_transactions", "completed");
 
-        setShowDashboardStepLoader(true);
-        setLoadingStartedAt(Date.now());
-        setDashboardBusy(true);
+        await trackStep?.("inventory_current", "running");
+        await fetchInventory(draft);
+        await fetchInventoryInsights(draft, signal);
+        if (signal.aborted) throw new Error(DASHBOARD_LOAD_CANCELLED_ERROR);
+        await trackStep?.("inventory_current", "completed");
 
-        setError(null);
-        setBiError(null);
-        setInvError("");
-        setMonthlySpError(null);
-        setShopifyError(null);
-        setAdsSeedError(null);
-
-        setCurrentStep(1);
-        setCompletedSteps(new Set());
-        setStepProgress({
-            active: true,
-            label: "",
-            percentage: 0,
-            detail: "",
-        });
-
-        try {
-            setStep(1, "MTD Fetching", 5, "Preparing dashboard refresh...");
-
-            setStep(1, "MTD Fetching", 10, "Fetching currency rates...");
-            await fetchFxRates();
-            ensureDashboardLoadActive();
-
-            setStep(1, "MTD Fetching", 15, "Fetching target summary...");
-            const dashboardTargets = await fetchTargetSummary();
-            ensureDashboardLoadActive();
-            await fetchPrevTargetSummary();
-            ensureDashboardLoadActive();
-
-            if (platform === "global") {
-                setStep(1, "MTD Fetching", 22, "Fetching SKU-wise global data...");
-                await fetchPreviousSkuwiseGlobal(selectedStartDay, selectedEndDay);
-                ensureDashboardLoadActive();
-            }
-
-            const jwtToken =
-                typeof window !== "undefined" ? localStorage.getItem("jwtToken") : null;
-
-            if (skipAdsSync) {
-                setStep(1, "MTD Fetching", 38, "Using saved Amazon Ads data...");
-            } else if (platform !== "shopify" && jwtToken) {
-                setStep(1, "MTD Fetching", 38, "Starting ads sync in background...");
-                if (forceAdsReportSync) {
-                    // Ads is expensive and can take minutes. Await ALL report downloads
-                    // and monthly/daily DB updates before preparing the final cache.
-                    // Start it in parallel with the sales/inventory portion below.
-                } else {
-                    void runAdsBackgroundSync({ forceReportSync: false });
-                }
-            } else {
-                setStep(1, "MTD Fetching", 48, "Skipping ads fetch for Shopify-only mode...");
-            }
-
-            setStep(1, "MTD Fetching", 62, "Fetching Amazon MTD data...");
-            if (trackStep) await trackStep("mtd_transactions", "running");
-            let dashboardMtdPayload = await fetchAmazon(Boolean(trackStep));
-            ensureDashboardLoadActive();
-
-            if (shopifyStore?.shop_name && shopifyStore?.access_token) {
-                setStep(1, "MTD Fetching", 90, "Fetching Shopify current month data...");
-                await fetchShopify();
-                ensureDashboardLoadActive();
-
-                setStep(1, "MTD Fetching", 96, "Fetching Shopify previous month data...");
-                await fetchShopifyPrev();
-                ensureDashboardLoadActive();
-            } else {
-                setStep(1, "MTD Fetching", 96, "Shopify not connected, skipping Shopify fetch...");
-            }
-
-            if (trackStep) await trackStep("mtd_transactions", "completed");
-            setStep(1, "MTD Fetching", 100, "MTD data ready");
-            markStepComplete(1);
-
-            setStep(2, "Inventory Fetch", 20, "Fetching current inventory...");
-            if (trackStep) await trackStep("inventory_current", "running");
-            await fetchInventory();
-            ensureDashboardLoadActive();
-
-            setStep(2, "Inventory Fetch", 60, "Fetching inventory insights");
-            await fetchInventoryInsights({ force: forceInventoryInsightsRefresh });
-            ensureDashboardLoadActive();
-
-            if (trackStep) await trackStep("inventory_current", "completed");
-            setStep(2, "Inventory Fetch", 100, "Inventory ready");
-            markStepComplete(2);
-
-            if (forceAdsReportSync && !skipAdsSync) {
-                await runAdsBackgroundSync({ forceReportSync: true, trackStep });
-                ensureDashboardLoadActive();
-                // Ads DB writes change profitability; rebuild MTD after Ads finishes.
-                dashboardMtdPayload = await fetchAmazon(Boolean(trackStep));
-                ensureDashboardLoadActive();
-            }
-
-            // ✅ Live BI runs AFTER inventory and, on manual refresh, Ads DB updates.
-            if (showLiveBI) {
-                setStep(3, "Plotting Graph", 20, "Fetching Live BI data.");
-
-                if (trackStep) await trackStep("live_mtd_bi", "running");
-                const countryKey = platform === "amazon-us" ? "us" : platform === "amazon-ca" ? "ca" : platform === "global" ? "global" : "uk";
-                const dashboardCurrent = dashboardMtdPayload?.dashboard_totals_global
-                    ?? dashboardMtdPayload?.dashboard_totals
-                    ?? dashboardMtdPayload?.totals
-                    ?? {};
-                const dashboardDerived = dashboardMtdPayload?.derived_totals_global
-                    ?? dashboardMtdPayload?.derived_totals
-                    ?? {};
-                const dashboardPrevious = dashboardMtdPayload?.previous_period?.totals ?? {};
-                const currentDashboardSkus = (dashboardMtdPayload?.skuwise_items ?? [])
-                    .filter((row: any) => {
-                        const sku = String(row?.sku ?? "").trim().toUpperCase();
-                        const name = String(row?.product_name ?? "").trim().toLowerCase();
-                        return !["TOTAL", "GRAND_TOTAL"].includes(sku) && !["total", "grand total"].includes(name);
-                    });
-                const previousDashboardSkus = dashboardMtdPayload?.previous_period?.sku_metrics ?? [];
-                const previousDashboardBySku = new Map(previousDashboardSkus.map((row: any) => [String(row?.sku ?? "").trim().toLowerCase(), row]));
-                const dashboardSkuHighlights = (() => {
-                    const normalized = currentDashboardSkus.map((row: any) => {
-                        const sku = String(row?.sku ?? "").trim();
-                        const previousRow: any = previousDashboardBySku.get(sku.toLowerCase());
-                        const sales = Number(row?.net_sales ?? 0);
-                        const previousSales = Number(previousRow?.net_sales);
-                        const growth = Number.isFinite(previousSales) && previousSales !== 0
-                            ? ((sales - previousSales) / Math.abs(previousSales)) * 100
-                            : null;
-                        return { row, sku, sales, growth };
-                    }).filter((item: any) => item.sku && Number.isFinite(item.sales));
-                    const top = [...normalized].sort((a: any, b: any) => b.sales - a.sales)[0];
-                    const growing = normalized.filter((item: any) => item.growth !== null)
-                        .sort((a: any, b: any) => b.growth - a.growth);
-                    const declining = [...growing].sort((a: any, b: any) => a.growth - b.growth);
-                    const toHighlight = (title: string, item: any) => item ? {
-                        title,
-                        sku: item.sku,
-                        name: item.row?.product_name ?? item.sku,
-                        units: item.row?.total_quantity ?? item.row?.quantity ?? item.row?.net_quantity,
-                        asp: item.row?.asp,
-                        net_sales: item.row?.net_sales,
-                        acos: item.row?.acos ?? item.row?.ads_acos,
-                        cm2_profit: item.row?.total_cm2_profit ?? item.row?.cm2_profit,
-                    } : null;
-                    return [
-                        toHighlight("Top Selling SKU", top),
-                        toHighlight("Highest Net Sales Growth", growing[0]),
-                        toHighlight("Lowest Net Sales Growth", declining[0]),
-                    ].filter(Boolean);
-                })();
-                const dashboardRecap = dashboardMtdPayload ? {
-                    target_sales: dashboardTargets?.[countryKey]?.target_sales,
-                    sku_highlights: dashboardSkuHighlights,
-                    current: {
-                        units: dashboardCurrent.quantity ?? dashboardCurrent.total_quantity,
-                        asp: dashboardDerived.asp ?? dashboardCurrent.asp,
-                        net_sales: dashboardDerived.net_sales ?? dashboardCurrent.net_sales,
-                        advertising: dashboardDerived.advertising_fees ?? dashboardCurrent.advertising_fees,
-                        tacos: (dashboardDerived.net_sales ?? dashboardCurrent.net_sales)
-                            ? ((dashboardDerived.advertising_fees ?? dashboardCurrent.advertising_fees ?? 0) / (dashboardDerived.net_sales ?? dashboardCurrent.net_sales)) * 100
-                            : 0,
-                        cm2_profit: dashboardDerived.cm2_profit ?? dashboardCurrent.cm2_profit,
-                    },
-                    previous: {
-                        units: dashboardPrevious.quantity ?? dashboardPrevious.total_quantity,
-                        asp: dashboardPrevious.asp,
-                        net_sales: dashboardPrevious.net_sales,
-                        advertising: dashboardPrevious.advertising_fees,
-                        tacos: dashboardPrevious.tacos
-                            ?? dashboardPrevious.tacos_total_advertising_cost_of_sale
-                            ?? (dashboardPrevious.net_sales
-                                ? ((dashboardPrevious.advertising_fees ?? 0) / dashboardPrevious.net_sales) * 100
-                                : undefined),
-                        cm2_profit: dashboardPrevious.cm2_profit,
-                    },
-                } : null;
-                await fetchLiveBiPayload({
-                    startDay: selectedStartDay,
-                    endDay: selectedEndDay,
-                    generateInsights: false,
-                    skipLoader: true,
-                    dashboardRecap,
-
-                    // ✅ Browser/page reload must fetch backend cached AI summary.
-                    // Do not preserve stale parent AI summary here.
-                    dataOnlyRefresh,
+        if (showLiveBI) {
+            await trackStep?.("live_mtd_bi", "running");
+            const countryKey = platform === "amazon-us" ? "us" : platform === "amazon-ca" ? "ca" : platform === "global" ? "global" : "uk";
+            const dashboardCurrent = dashboardMtdPayload?.dashboard_totals_global
+                ?? dashboardMtdPayload?.dashboard_totals
+                ?? dashboardMtdPayload?.totals
+                ?? {};
+            const dashboardDerived = dashboardMtdPayload?.derived_totals_global
+                ?? dashboardMtdPayload?.derived_totals
+                ?? {};
+            const dashboardPrevious = dashboardMtdPayload?.previous_period?.totals ?? {};
+            const currentDashboardSkus = (dashboardMtdPayload?.skuwise_items ?? [])
+                .filter((row: any) => {
+                    const sku = String(row?.sku ?? "").trim().toUpperCase();
+                    const name = String(row?.product_name ?? "").trim().toLowerCase();
+                    return !["TOTAL", "GRAND_TOTAL"].includes(sku) && !["total", "grand total"].includes(name);
                 });
-                ensureDashboardLoadActive();
-                // Warm the Last 30 days comparison while the dashboard refresh
-                // is already in progress. It is included in the shared save
-                // snapshot so opening that tab does not need another request.
-                try {
-                    await fetchAndCacheLast30Payload();
-                } catch (last30Error) {
-                    console.warn("Could not warm Last 30 days dashboard data:", last30Error);
-                }
-                ensureDashboardLoadActive();
-                if (trackStep) await trackStep("live_mtd_bi", "completed");
-            } else {
-                setStep(3, "Plotting Graph", 20, "Live BI not enabled, skipping");
+            const previousDashboardSkus = dashboardMtdPayload?.previous_period?.sku_metrics ?? [];
+            const previousDashboardBySku = new Map(previousDashboardSkus.map((row: any) => [String(row?.sku ?? "").trim().toLowerCase(), row]));
+            const dashboardSkuHighlights = (() => {
+                const normalized = currentDashboardSkus.map((row: any) => {
+                    const sku = String(row?.sku ?? "").trim();
+                    const previousRow: any = previousDashboardBySku.get(sku.toLowerCase());
+                    const sales = Number(row?.net_sales ?? 0);
+                    const previousSales = Number(previousRow?.net_sales);
+                    const growth = Number.isFinite(previousSales) && previousSales !== 0
+                        ? ((sales - previousSales) / Math.abs(previousSales)) * 100
+                        : null;
+                    return { row, sku, sales, growth };
+                }).filter((item: any) => item.sku && Number.isFinite(item.sales));
+                const top = [...normalized].sort((a: any, b: any) => b.sales - a.sales)[0];
+                const growing = normalized.filter((item: any) => item.growth !== null)
+                    .sort((a: any, b: any) => b.growth - a.growth);
+                const declining = [...growing].sort((a: any, b: any) => a.growth - b.growth);
+                const toHighlight = (title: string, item: any) => item ? {
+                    title,
+                    sku: item.sku,
+                    name: item.row?.product_name ?? item.sku,
+                    units: item.row?.total_quantity ?? item.row?.quantity ?? item.row?.net_quantity,
+                    asp: item.row?.asp,
+                    net_sales: item.row?.net_sales,
+                    acos: item.row?.acos ?? item.row?.ads_acos,
+                    cm2_profit: item.row?.total_cm2_profit ?? item.row?.cm2_profit,
+                } : null;
+                return [
+                    toHighlight("Top Selling SKU", top),
+                    toHighlight("Highest Net Sales Growth", growing[0]),
+                    toHighlight("Lowest Net Sales Growth", declining[0]),
+                ].filter(Boolean);
+            })();
+            const dashboardRecap = dashboardMtdPayload ? {
+                target_sales: dashboardTargets?.[countryKey]?.target_sales,
+                sku_highlights: dashboardSkuHighlights,
+                current: {
+                    units: dashboardCurrent.quantity ?? dashboardCurrent.total_quantity,
+                    asp: dashboardDerived.asp ?? dashboardCurrent.asp,
+                    net_sales: dashboardDerived.net_sales ?? dashboardCurrent.net_sales,
+                    advertising: dashboardDerived.advertising_fees ?? dashboardCurrent.advertising_fees,
+                    tacos: (dashboardDerived.net_sales ?? dashboardCurrent.net_sales)
+                        ? ((dashboardDerived.advertising_fees ?? dashboardCurrent.advertising_fees ?? 0) / (dashboardDerived.net_sales ?? dashboardCurrent.net_sales)) * 100
+                        : 0,
+                    cm2_profit: dashboardDerived.cm2_profit ?? dashboardCurrent.cm2_profit,
+                },
+                previous: {
+                    units: dashboardPrevious.quantity ?? dashboardPrevious.total_quantity,
+                    asp: dashboardPrevious.asp,
+                    net_sales: dashboardPrevious.net_sales,
+                    advertising: dashboardPrevious.advertising_fees,
+                    tacos: dashboardPrevious.tacos
+                        ?? dashboardPrevious.tacos_total_advertising_cost_of_sale
+                        ?? (dashboardPrevious.net_sales
+                            ? ((dashboardPrevious.advertising_fees ?? 0) / dashboardPrevious.net_sales) * 100
+                            : undefined),
+                    cm2_profit: dashboardPrevious.cm2_profit,
+                },
+            } : null;
+            await fetchLiveBiPayload({ skipLoader: true, dataOnlyRefresh: true, dashboardRecap, draft, signal });
+            try {
+                draft.last30BiPayload = await fetchAndCacheLast30Payload(false);
+            } catch (error) {
+                console.warn("Could not refresh the saved Last 30 Days data:", error);
             }
-
-            // All three Action Items inputs have now completed their refresh:
-            // P&L monthly data, current/aged inventory, and Live BI.
-            setDashboardActionSourcesReadyKey(inventoryInsightsRequestKey);
-
-            setStep(3, "Plotting Graph", 40, "Preparing charts and tables...");
-            await waitForPaint();
-            ensureDashboardLoadActive();
-
-            setStep(3, "Plotting Graph", 75, "Preparing charts and tables...");
-            await waitForPaint();
-            ensureDashboardLoadActive();
-
-            setStep(3, "Plotting Graph", 95, "Final render in progress...");
-            await waitForPaint();
-            ensureDashboardLoadActive();
-
-            setStep(3, "Plotting Graph", 100, "Dashboard ready");
-            markStepComplete(3);
-
-            await waitForPaint();
-            ensureDashboardLoadActive();
-
-            setStepProgress((prev) => ({
-                ...prev,
-                active: false,
-            }));
-
-            setLoadingStartedAt(null);
-            setDashboardBusy(false);
-        } catch (e: any) {
-            if (isDashboardLoadCancelledError(e)) {
-                throw e;
-            }
-
-            console.error("runDashboardLoadWithSteps failed:", e);
-            setError(e?.message || "Failed to load dashboard");
-            if (forceAdsReportSync) throw e;
-            setDashboardBusy(false);
-            setStepProgress((prev) => ({
-                ...prev,
-                active: false,
-            }));
-        } finally {
-            if (dashboardLoadRunIdRef.current === runId) {
-                setDashboardBusy(false);
-                setShowDashboardStepLoader(false);
-                setStepProgress((prev) => ({
-                    ...prev,
-                    active: false,
-                }));
-                setLoadingStartedAt(null);
-            }
+            await trackStep?.("live_mtd_bi", "completed");
         }
     }, [
-        isMonthYearNA,
-        platform,
-        showLiveBI,
-        selectedStartDay,
-        selectedEndDay,
-        shopifyStore,
-        fetchFxRates,
-        fetchTargetSummary,
-        fetchPrevTargetSummary,
-        fetchPreviousSkuwiseGlobal,
-        fetchAmazon,
-        fetchInventoryInsights,
-        fetchLiveBiPayload,
-        fetchAndCacheLast30Payload,
-        fetchShopify,
-        fetchShopifyPrev,
-        fetchInventory,
-        runAdsBackgroundSync,
-        inventoryInsightsRequestKey,
+        platform, selectedStartDay, selectedEndDay, shopifyStore, showLiveBI,
+        fetchTargetSummary, fetchPrevTargetSummary, fetchPreviousSkuwiseGlobal,
+        fetchAmazon, fetchShopify, fetchShopifyPrev, fetchInventory,
+        fetchInventoryInsights, fetchLiveBiPayload, fetchAndCacheLast30Payload,
     ]);
 
     const liveDashboardCountry = useMemo(() => {
@@ -6014,12 +5533,11 @@ export default function DashboardPage() {
     //     }
     // }, []);
 
-    const hasSavedRef = useRef(false);
     const didBootstrapRef = useRef<string | null>(null);
     const isRangeChangeRef = useRef(false);
 
     const saveDashboardCacheToBackend = useCallback(
-        async (payload: DashboardCachePayload): Promise<void> => {
+        async (payload: DashboardCachePayload, refreshId?: string): Promise<void> => {
             if (typeof window === "undefined") return;
 
             const token = localStorage.getItem("jwtToken");
@@ -6041,8 +5559,8 @@ export default function DashboardPage() {
                     startDay: selectedStartDay,
                     endDay: selectedEndDay,
                     savedAt: Date.now(),
-                    ...(refreshIdRef.current ? { refreshId: refreshIdRef.current } : {}),
-                    cachePayload: payload,
+                    ...(refreshId ? { refreshId } : {}),
+                    cachePayload: refreshId ? { ...payload, refreshRunId: refreshId, refreshPhase: "final" } : payload,
                 }),
             });
 
@@ -6103,26 +5621,33 @@ export default function DashboardPage() {
     }, []);
 
     const applyDashboardCachePayload = useCallback((parsed: any) => {
+        snapshotRevisionRef.current += 1;
         setData(parsed?.data ?? null);
-        setBiDailySeries(parsed?.biDailySeries ?? null);
-        setBiPeriods(parsed?.biPeriods ?? null);
-        setLiveBiPayload(parsed?.liveBiPayload ?? null);
-
-        setBiAlignedTotals(parsed?.biAlignedTotals ?? null);
+        mtdPayloadCacheRef.current = parsed?.liveBiPayload
+            ? { payload: parsed.liveBiPayload, totals: parsed?.biAlignedTotals ?? null }
+            : null;
+        fullMtdBiPayloadCacheRef.current = null;
         last30PayloadCacheRef.current = parsed?.last30BiPayload?.aligned_totals
             ? { payload: parsed.last30BiPayload, totals: parsed.last30BiPayload.aligned_totals }
             : null;
+        const wantsLast30Days = comparisonPeriodRef.current === "last30";
+        const last30 = wantsLast30Days ? last30PayloadCacheRef.current : null;
+        if (wantsLast30Days && !last30) setComparisonPeriod("mtd");
+
+        setLiveBiPayload(last30 ? last30.payload : parsed?.liveBiPayload ?? null);
+        setBiPeriods(last30 ? last30.payload.periods ?? null : parsed?.biPeriods ?? null);
+        setBiDailySeries(last30 ? last30.payload.daily_series ?? null : parsed?.biDailySeries ?? null);
+        setBiAlignedTotals(last30 ? last30.totals : parsed?.biAlignedTotals ?? null);
 
         setInvRows(parsed?.invRows ?? []);
         setInventoryAlerts(parsed?.inventoryAlerts ?? {});
-        setInventoryInsightsData(parsed?.inventoryInsightsData ?? null);
-        setInventoryInsightsDataKey(
-            parsed?.inventoryInsightsData ? inventoryInsightsRequestKey : null
-        );
-        setInventoryInsightResponses(parsed?.inventoryInsightResponses ?? []);
-        setInventoryAgeSummaryResponses(parsed?.inventoryAgeSummaryResponses ?? []);
-        setInventoryInsightsError(parsed?.inventoryInsightsError ?? null);
-        setInventoryUnavailableNotice(parsed?.inventoryUnavailableNotice ?? null);
+        const inventoryMatches = parsed?.inventoryInsightsRequestKey === inventoryInsightsRequestKey;
+        setInventoryInsightsData(inventoryMatches ? parsed?.inventoryInsightsData ?? null : null);
+        setInventoryInsightsDataKey(inventoryMatches && parsed?.inventoryInsightsData ? inventoryInsightsRequestKey : null);
+        setInventoryInsightResponses(inventoryMatches ? parsed?.inventoryInsightResponses ?? [] : []);
+        setInventoryAgeSummaryResponses(inventoryMatches ? parsed?.inventoryAgeSummaryResponses ?? [] : []);
+        setInventoryInsightsError(inventoryMatches ? parsed?.inventoryInsightsError ?? null : null);
+        setInventoryUnavailableNotice(inventoryMatches ? parsed?.inventoryUnavailableNotice ?? null : null);
         setSelectedAgeingTrendBucket(parsed?.selectedAgeingTrendBucket ?? "365+ days");
         setInventoryInsightsLoading(false);
         setMonthlySpRows(parsed?.monthlySpRows ?? []);
@@ -6138,6 +5663,7 @@ export default function DashboardPage() {
         setBackendInventorySummaryOverview(
             parsed?.backendInventorySummaryOverview ?? null
         );
+        setGlobalInventoryCountryMetrics(parsed?.globalInventoryCountryMetrics ?? {});
         const cachedActionSourceMetrics = parsed?.dashboardActionSourceMetrics;
         setDashboardActionSourceMetrics(
             cachedActionSourceMetrics && typeof cachedActionSourceMetrics === "object"
@@ -6158,9 +5684,7 @@ export default function DashboardPage() {
             normalizeRefreshTimestamp(parsed?.lastRefreshAt) ??
             normalizeRefreshTimestamp(parsed?.savedAt);
 
-        if (payloadRefreshAt) {
-            setLastRefreshAt(payloadRefreshAt);
-        }
+        setLastRefreshAt(payloadRefreshAt);
 
         setBiLoading(false);
         setSummaryLoading(false);
@@ -6223,15 +5747,12 @@ export default function DashboardPage() {
                 payload?.complete === true &&
                 Number(payload?.schemaVersion) >= DASHBOARD_CACHE_SCHEMA_VERSION &&
                 (isTrackedPublish || (!expectedRefresh &&
-                    payload?.inventoryInsightsRequestKey === inventoryInsightsRequestKey &&
-                    (platform !== "global" || hasConsistentGlobalComparisons(
-                        payload?.data,
-                        payload?.previousSkuwiseGlobalData
-                    ))))
+                    (payload?.data || payload?.liveBiPayload || payload?.invRows?.length)))
             );
 
             return {
                 found: Boolean(json?.found && payload && isUsablePayload),
+                hasTemplate: Boolean(json?.found && payload && typeof payload === "object"),
                 payload,
                 updatedAt: json?.data?.updated_at ?? json?.data?.created_at ?? null,
             };
@@ -6243,7 +5764,6 @@ export default function DashboardPage() {
         currYear,
         selectedStartDay,
         selectedEndDay,
-        inventoryInsightsRequestKey,
     ]);
 
     const loadRangeFromCache = useCallback(
@@ -6291,33 +5811,53 @@ export default function DashboardPage() {
         ]
     );
 
-    // Reconcile published snapshots with the Celery run ID. Polling can see
-    // published_phase before a cache GET sees the committed row; retry on each
-    // server status update instead of permanently consuming the first attempt.
-    const publishedAppliedRef = useRef<string | null>(null);
-    const publishedLoadingRef = useRef<string | null>(null);
     useEffect(() => {
-        if (verifiedRefreshScope !== refreshStorageKey || !refreshStatus.refreshId) return;
-        const phase: "core" | "final" | null =
-            refreshStatus.status === "completed" ? "final" :
-                refreshStatus.status === "running" && refreshStatus.publishedPhase === "core" ? "core" : null;
-        if (!phase) return;
-        const runId = refreshStatus.refreshId;
-        const key = `${refreshStorageKey}:${runId}:${phase}`;
-        if (publishedAppliedRef.current === key || publishedLoadingRef.current === key) return;
-        publishedLoadingRef.current = key;
-        void loadRangeFromCache(selectedStartDay, selectedEndDay, { id: runId, phase })
-            .then((loaded) => {
-                if (loaded) publishedAppliedRef.current = key;
-                // If false, leave it retryable. The next status poll triggers
-                // another effect pass without changing any underlying data.
-            })
-            .catch((error) => console.error(`Cannot load ${phase} dashboard cache`, error))
-            .finally(() => {
-                if (publishedLoadingRef.current === key) publishedLoadingRef.current = null;
-            });
-    }, [refreshStatus, verifiedRefreshScope, refreshStorageKey, loadRangeFromCache,
-        selectedStartDay, selectedEndDay]);
+        const id = refreshStatus.refreshId;
+        const observed = observedRefreshRef.current;
+        if (verifiedRefreshScope !== refreshStorageKey || refreshStatus.status !== "completed" ||
+            !id || observed?.scope !== refreshStorageKey || observed.id !== id ||
+            browserRefreshRef.current || publishedRefreshRef.current === id) return;
+
+        let cancelled = false;
+        let retry: number | undefined;
+        const loadPublishedSnapshot = async (attemptsRemaining: number) => {
+            try {
+                const result = await getDashboardCacheFromBackend(selectedStartDay, selectedEndDay, { id, phase: "final" });
+                if (cancelled || currentRefreshScopeRef.current !== refreshStorageKey) return;
+                if (result?.found && result.payload) {
+                    publishedRefreshRef.current = id;
+                    applyDashboardCachePayload(result.payload);
+                    setCacheState({ scope: refreshStorageKey, status: "ready", hasTemplate: true });
+                    return;
+                }
+                // A later save for the same dashboard can replace the completed run's row.
+                if (result?.hasTemplate && result.payload?.refreshRunId !== id) {
+                    const latest = await getDashboardCacheFromBackend(selectedStartDay, selectedEndDay);
+                    if (cancelled || currentRefreshScopeRef.current !== refreshStorageKey) return;
+                    if (latest?.found && latest.payload && latest.payload.refreshPhase !== "core") {
+                        publishedRefreshRef.current = id;
+                        applyDashboardCachePayload(latest.payload);
+                        setCacheState({ scope: refreshStorageKey, status: "ready", hasTemplate: true });
+                        return;
+                    }
+                }
+            } catch (error) {
+                console.error("Cannot load the published dashboard snapshot:", error);
+            }
+            if (!cancelled && attemptsRemaining > 0) {
+                retry = window.setTimeout(() => void loadPublishedSnapshot(attemptsRemaining - 1), 3000);
+            } else if (!cancelled) {
+                setRefreshStatus({ status: "failed", message: "The updated snapshot could not be loaded. The last saved data is still available." });
+            }
+        };
+
+        void loadPublishedSnapshot(2);
+        return () => {
+            cancelled = true;
+            window.clearTimeout(retry);
+        };
+    }, [refreshStatus, verifiedRefreshScope, refreshStorageKey, getDashboardCacheFromBackend,
+        applyDashboardCachePayload, selectedStartDay, selectedEndDay]);
 
     // const liveCacheKey = useMemo(() => {
     //     const country =
@@ -6789,234 +6329,43 @@ export default function DashboardPage() {
     }, []);
 
 
-    // Country refreshes use the durable backend task; Global refreshes must
-    // synchronize both marketplaces and rebuild their combined dashboard cache.
-    const handleHardRefresh = useCallback(async () => {
-        if (refreshStatusChecking || verifiedRefreshScope !== refreshStorageKey ||
-            trackedRefreshId || refreshStatus.status === "running" || pageLoading || dashboardBusy) return;
-        refreshPollingActiveRef.current = true;
-        setRefreshStatus({ status: "running", message: "Queuing background refresh..." });
-        try {
-            if (platform === "global") {
-                const steps = [
-                    "mtd_transactions",
-                    "inventory_current",
-                    "live_mtd_bi",
-                ];
-                let result: any;
-                try {
-                    result = await refreshRequest("POST", {
-                        ...refreshScope,
-                        steps,
-                        replace_active: platform === "global",
-                    });
-                } catch (error) {
-                    // A second tab (or a prior page instance) may already own
-                    // this exact Global refresh. Adopt its server run so this
-                    // tab can show progress and consume the published cache.
-                    if (!(error instanceof Error) || !error.message.includes("Refresh already in progress")) {
-                        throw error;
-                    }
-                    result = await refreshRequest("GET", refreshScope);
-                    if (!result.refresh_id || !["running", "saving"].includes(result.status)) {
-                        throw error;
-                    }
-                    const existingId = String(result.refresh_id);
-                    refreshPollingActiveRef.current = true;
-                    setTrackedRefreshId(existingId);
-                    window.localStorage.setItem(refreshStorageKey, existingId);
-                    setRefreshStatus({
-                        status: "running",
-                        message: result.current_step
-                            ? `Global refresh is updating ${String(result.current_step).replace(/_/g, " ")}...`
-                            : "Global refresh is already in progress...",
-                        completed: result.completed,
-                        total: result.total,
-                        refreshId: existingId,
-                        publishedPhase: result.published_phase ?? null,
-                    });
-                    return;
-                }
-                const rid = String(result.refresh_id);
-                refreshPollingActiveRef.current = true;
-                refreshIdRef.current = rid;
-                refreshStepRef.current.clear();
-                setTrackedRefreshId(rid);
-                window.localStorage.setItem(refreshStorageKey, rid);
-                window.localStorage.setItem("live-dashboard-refresh-scope", JSON.stringify(refreshScope));
-                setRefreshStatus({
-                    status: "running",
-                    message: "Refreshing Global dashboard...",
-                    completed: 0,
-                    total: steps.length,
-                    refreshId: rid,
-                });
-
-                try {
-                    await runDashboardLoadWithSteps({
-                        skipAdsSync: true,
-                        forceInventoryInsightsRefresh: true,
-                        trackStep: updateRefreshStep,
-                    });
-                    isManualRefreshRef.current = true;
-                    shouldPostCacheRef.current = true;
-                    setCacheSaveTick((tick) => tick + 1);
-                } catch (error) {
-                    const message = error instanceof Error ? error.message : "Global refresh failed";
-                    const failedStep = refreshStepRef.current.values().next().value || "mtd_transactions";
-                    try {
-                        await updateRefreshStep(failedStep, "failed", message);
-                    } catch (trackingError) {
-                        console.error("Could not record failed Global refresh step:", trackingError);
-                    }
-                    refreshIdRef.current = null;
-                    refreshStepRef.current.clear();
-                    setTrackedRefreshId(null);
-                    refreshPollingActiveRef.current = false;
-                    setRefreshStatus({ status: "failed", message, refreshId: rid });
-                }
-                return;
-            }
-
-            const token = window.localStorage.getItem("jwtToken");
-            if (!token) throw new Error("Session token missing");
-            const response = await fetch(`${baseURL}/amazon_api/live-dashboard/refresh/background`, {
-                method: "POST",
-                headers: { Authorization: `Bearer ${token}`, Accept: "application/json", "Content-Type": "application/json" },
-                body: JSON.stringify(refreshScope),
-                cache: "no-store",
-            });
-            const result = await response.json().catch(() => null);
-            if (!response.ok || result?.success !== true) {
-                if (response.status === 409) {
-                    // Another tab/session already queued the same cache key.
-                    refreshPollingActiveRef.current = true;
-                    setRefreshStatus({ status: "running", message: "Refresh already in progress..." });
-                    const active = await refreshRequest("GET", refreshScope);
-                    if (active.refresh_id) {
-                        setTrackedRefreshId(String(active.refresh_id));
-                        window.localStorage.setItem(refreshStorageKey, String(active.refresh_id));
-                    }
-                    return;
-                }
-                throw new Error(result?.error || `Failed to enqueue refresh (${response.status})`);
-            }
-            const rid = String(result.refresh_id);
-
-            refreshPollingActiveRef.current = true;
-            setTrackedRefreshId(rid);
-
-            window.localStorage.setItem(refreshStorageKey, rid);
-
-            // Save the refresh scope for the global toast listener.
-            window.localStorage.setItem(
-                "live-dashboard-refresh-scope",
-                JSON.stringify(refreshScope)
-            );
-            setRefreshStatus({ status: "running", message: "Background refresh started...", completed: 0, total: result.total });
-        } catch (error) {
-            refreshPollingActiveRef.current = false;
-            setRefreshStatus({ status: "failed", message: error instanceof Error ? error.message : "Refresh could not start" });
-        }
-    }, [refreshStatusChecking, verifiedRefreshScope, refreshStorageKey, trackedRefreshId,
-        refreshStatus.status, pageLoading, dashboardBusy, platform, refreshScope, refreshRequest,
-        runDashboardLoadWithSteps, updateRefreshStep]);
-
     useEffect(() => {
-
         if (isRangeChangeRef.current) {
             isRangeChangeRef.current = false;
             return;
         }
-
-        if (!fxReady) return;
-
-        const bootstrapKey = [
-            liveDashboardCountry,
-            platform,
-            activeDateRegion,
-            selectedStartDay ?? "na",
-            selectedEndDay ?? "na",
-        ].join(":");
-
-        if (didBootstrapRef.current === bootstrapKey) return;
+        if (isMonthYearNA || didBootstrapRef.current === refreshStorageKey) return;
 
         let cancelled = false;
-
-        const bootstrapDashboard = async () => {
+        const revision = snapshotRevisionRef.current;
+        const loadSavedDashboard = async () => {
             try {
-                const cacheResult = await getDashboardCacheFromBackend();
-
-                if (cancelled) return;
-
-                didBootstrapRef.current = bootstrapKey;
-
-                if (cacheResult?.found && cacheResult.payload) {
-                    shouldPostCacheRef.current = false;
-                    isManualRefreshRef.current = false;
-
-                    applyDashboardCachePayload(cacheResult.payload);
-                    // No source refresh runs on a cache hit. The persisted
-                    // monthly tables are therefore the current Action Items
-                    // source for this cached dashboard snapshot.
-                    setDashboardActionSourcesReadyKey(inventoryInsightsRequestKey);
-
-                    const cacheRefreshAt =
-                        normalizeRefreshTimestamp(cacheResult.payload?.lastUpdatedAt) ??
-                        normalizeRefreshTimestamp(cacheResult.payload?.lastRefreshAt) ??
-                        normalizeRefreshTimestamp(cacheResult.payload?.savedAt) ??
-                        normalizeRefreshTimestamp(cacheResult.updatedAt);
-
-                    setLastRefreshAt(cacheRefreshAt);
-
-                    setDashboardBusy(false);
-                    setShowDashboardStepLoader(false);
-                    setStepProgress((prev) => ({
-                        ...prev,
-                        active: false,
-                    }));
-
+                const cache = await getDashboardCacheFromBackend();
+                if (cancelled || currentRefreshScopeRef.current !== refreshStorageKey ||
+                    snapshotRevisionRef.current !== revision) return;
+                didBootstrapRef.current = refreshStorageKey;
+                if (!cache?.found || !cache.payload) {
+                    setCacheState({ scope: refreshStorageKey, status: "missing", hasTemplate: cache?.hasTemplate ?? false });
                     return;
                 }
 
-                await runDashboardLoadWithSteps();
-
-                if (cancelled) return;
-
-                isManualRefreshRef.current = true;
-                shouldPostCacheRef.current = true;
-                setCacheSaveTick((x) => x + 1);
-            } catch (err) {
-                if (isDashboardLoadCancelledError(err)) {
-                    return;
+                applyDashboardCachePayload(cache.payload);
+                if (cache.payload.lastUpdatedAt == null && cache.payload.lastRefreshAt == null && cache.payload.savedAt == null) {
+                    setLastRefreshAt(normalizeRefreshTimestamp(cache.updatedAt));
                 }
-
-                console.error("Dashboard bootstrap failed:", err);
-
-                didBootstrapRef.current = null;
-
-                resetStepState();
-                setDashboardBusy(false);
-                setShowDashboardStepLoader(false);
+                setCacheState({ scope: refreshStorageKey, status: "ready", hasTemplate: true });
+            } catch (error) {
+                if (cancelled || currentRefreshScopeRef.current !== refreshStorageKey ||
+                    snapshotRevisionRef.current !== revision) return;
+                console.error("Could not read the saved dashboard:", error);
+                setCacheState({ scope: refreshStorageKey, status: "error", hasTemplate: false });
             }
         };
 
-        bootstrapDashboard();
-
-        return () => {
-            cancelled = true;
-        };
-    }, [
-        fxReady,
-        liveDashboardCountry,
-        platform,
-        activeDateRegion,
-        getDashboardCacheFromBackend,
-        applyDashboardCachePayload,
-        normalizeRefreshTimestamp,
-        runDashboardLoadWithSteps,
-        inventoryInsightsRequestKey,
-    ]);
+        void loadSavedDashboard();
+        return () => { cancelled = true; };
+    }, [isMonthYearNA, refreshStorageKey, getDashboardCacheFromBackend,
+        applyDashboardCachePayload, normalizeRefreshTimestamp]);
 
     /* ===================== AMAZON DERIVED DATA ===================== */
     const totals = data?.totals || null;
@@ -9713,10 +9062,10 @@ export default function DashboardPage() {
             grandTotalPlatformFee: toNumber(globalTotal ? globalTotal.platform_fee : grandTotalRowDisplay?.platform_fee),
             shipmentCharges: toNumber(globalTotal ? globalSummary?.shipment_fees ?? globalTotal.shipment_fees : plSummaryTotals?.shipment_charges),
 
-            biDailySeries,
-            biPeriods,
-            liveBiPayload,
-            biAlignedTotals,
+            biDailySeries: comparisonPeriod === "last30" ? mtdPayloadCacheRef.current?.payload?.daily_series ?? null : biDailySeries,
+            biPeriods: comparisonPeriod === "last30" ? mtdPayloadCacheRef.current?.payload?.periods ?? null : biPeriods,
+            liveBiPayload: comparisonPeriod === "last30" ? mtdPayloadCacheRef.current?.payload ?? null : liveBiPayload,
+            biAlignedTotals: comparisonPeriod === "last30" ? mtdPayloadCacheRef.current?.totals ?? null : biAlignedTotals,
             last30BiPayload: last30PayloadCacheRef.current?.payload ?? null,
 
             invRows,
@@ -9740,6 +9089,7 @@ export default function DashboardPage() {
             previousSkuwiseGlobalData,
             globalCountryPayloads,
             dashboardActionItems,
+            globalInventoryCountryMetrics,
             backendInventorySummaryOverview,
             dashboardActionSourceMetrics,
             dashboardActionItemsError,
@@ -9782,6 +9132,7 @@ export default function DashboardPage() {
         previousSkuwiseGlobalData,
         globalCountryPayloads,
         dashboardActionItems,
+        globalInventoryCountryMetrics,
         backendInventorySummaryOverview,
         dashboardActionSourceMetrics,
         dashboardActionItemsError,
@@ -9870,13 +9221,156 @@ export default function DashboardPage() {
     // ]);
 
 
+    const handleHardRefresh = useCallback(async () => {
+        if (isMonthYearNA || refreshStatusChecking || refreshStatusError ||
+            verifiedRefreshScope !== refreshStorageKey || isRefreshing || queueingRefreshRef.current) return;
+        if (selectedStartDay == null && selectedEndDay == null && cacheState?.scope !== refreshStorageKey) return;
+
+        const token = localStorage.getItem("jwtToken");
+        if (!token) return;
+
+        const scope = refreshStorageKey;
+        const isCurrentScope = () => currentRefreshScopeRef.current === scope && localStorage.getItem("jwtToken") === token;
+        const controller = new AbortController();
+        let runId: string | null = null;
+        queueingRefreshRef.current = true;
+        shouldPostCacheRef.current = false;
+        isManualRefreshRef.current = false;
+        setRefreshStarting(true);
+        setRefreshStatus({ status: "running", message: "Starting refresh…" });
+
+        const adoptRun = (result: any) => {
+            const id = String(result?.refresh_id ?? "");
+            if (!id) throw new Error("Refresh did not return a run ID");
+            if (isCurrentScope()) {
+                observedRefreshRef.current = { scope, id };
+                refreshPollingActiveRef.current = true;
+                setTrackedRefreshId(id);
+                setRefreshStatus({
+                    status: "running",
+                    message: result.current_step
+                        ? `Updating ${String(result.current_step).replace(/_/g, " ")}…`
+                        : "Refresh in progress…",
+                    completed: result.completed,
+                    total: result.total,
+                    refreshId: id,
+                });
+            }
+            localStorage.setItem(scope, id);
+            localStorage.setItem("live-dashboard-refresh-scope", JSON.stringify(refreshScope));
+            return id;
+        };
+
+        try {
+            const countryWorker = platform === "amazon-uk" || platform === "amazon-us";
+            const hasTemplate = cacheState?.scope === scope && cacheState.hasTemplate;
+            if (countryWorker && hasTemplate) {
+                const response = await fetch(`${baseURL}/amazon_api/live-dashboard/refresh/background`, {
+                    method: "POST",
+                    headers: { Authorization: `Bearer ${token}`, Accept: "application/json", "Content-Type": "application/json" },
+                    body: JSON.stringify(refreshScope),
+                    cache: "no-store",
+                });
+                const result = await response.json().catch(() => null);
+                if (response.status === 409) {
+                    const active = await refreshRequest("GET", refreshScope);
+                    if (active.status !== "running" && active.status !== "saving") {
+                        throw new Error("The previous refresh ended. Click Refresh to start another.");
+                    }
+                    adoptRun(active);
+                } else {
+                    if (!response.ok || result?.success !== true) {
+                        throw new Error(result?.error || `Could not start refresh (${response.status})`);
+                    }
+                    adoptRun(result);
+                }
+                return;
+            }
+
+            browserRefreshRef.current = controller;
+            const steps = ["mtd_transactions", "inventory_current", ...(showLiveBI ? ["live_mtd_bi"] : [])];
+            try {
+                const result = await refreshRequest("POST", { ...refreshScope, steps });
+                runId = adoptRun(result);
+            } catch (error) {
+                if (!(error instanceof Error) || !error.message.includes("Refresh already in progress")) throw error;
+                const active = await refreshRequest("GET", refreshScope);
+                if (active.status !== "running" && active.status !== "saving") throw error;
+                adoptRun(active);
+                return;
+            }
+
+            refreshIdRef.current = runId;
+            refreshStepRef.current.clear();
+
+            const draft = cacheState?.scope === scope ? buildDashboardCachePayload() : {
+                ...buildDashboardCachePayload(),
+                data: null,
+                liveBiPayload: null,
+                last30BiPayload: null,
+                dashboardActionItems: [],
+                inventoryInsightsData: null,
+            };
+            await runDashboardRefresh(draft, controller.signal, updateRefreshStep);
+            try {
+                const actionData = await fetchDashboardActionItems(controller.signal);
+                if (actionData) Object.assign(draft, actionData);
+            } catch (error) {
+                draft.dashboardActionItemsError = error instanceof Error ? error.message : "Failed to refresh action items";
+            }
+
+            if (controller.signal.aborted || localStorage.getItem("jwtToken") !== token) {
+                throw new Error(DASHBOARD_LOAD_CANCELLED_ERROR);
+            }
+            draft.lastRefreshAt = Date.now();
+            draft.savedAt = draft.lastRefreshAt;
+            await saveDashboardCacheToBackend(draft, runId);
+            publishedRefreshRef.current = runId;
+            if (isCurrentScope()) {
+                didBootstrapRef.current = scope;
+                applyDashboardCachePayload(draft);
+                setCacheState({ scope, status: "ready", hasTemplate: true });
+                setRefreshStatus({ status: "completed", message: "Dashboard updated", refreshId: runId });
+            }
+        } catch (error) {
+            const message = error instanceof Error ? error.message : "Refresh failed";
+            if (runId && localStorage.getItem("jwtToken") === token) {
+                try {
+                    await updateRefreshStep(refreshStepRef.current.values().next().value ?? "mtd_transactions", "failed", message);
+                } catch (trackingError) {
+                    console.error("Could not record failed dashboard refresh:", trackingError);
+                }
+            }
+            if (isCurrentScope()) setRefreshStatus({ status: "failed", message });
+        } finally {
+            if (browserRefreshRef.current === controller) browserRefreshRef.current = null;
+            if (runId) {
+                if (localStorage.getItem(scope) === runId) localStorage.removeItem(scope);
+                refreshIdRef.current = null;
+                refreshStepRef.current.clear();
+                if (isCurrentScope()) {
+                    refreshPollingActiveRef.current = false;
+                    setTrackedRefreshId(null);
+                }
+            }
+            queueingRefreshRef.current = false;
+            setRefreshStarting(false);
+        }
+    }, [
+        isMonthYearNA, refreshStatusChecking, refreshStatusError, verifiedRefreshScope, refreshStorageKey,
+        isRefreshing, selectedStartDay, selectedEndDay, cacheState, platform, refreshScope, refreshRequest, showLiveBI,
+        buildDashboardCachePayload, runDashboardRefresh, fetchDashboardActionItems, updateRefreshStep,
+        saveDashboardCacheToBackend, applyDashboardCachePayload,
+    ]);
+
+    useEffect(() => () => browserRefreshRef.current?.abort(), []);
+
     useEffect(() => {
-        if (!shouldPostCacheRef.current || !isManualRefreshRef.current) return;
+        if (!shouldPostCacheRef.current || !isManualRefreshRef.current || queueingRefreshRef.current) return;
         if (!data && !liveBiPayload && !invRows.length) return;
 
         const shouldPersist =
             !pageLoading &&
-            !dashboardBusy &&
             !loading &&
             !biLoading &&
             !invLoading &&
@@ -9886,53 +9380,14 @@ export default function DashboardPage() {
 
         if (!shouldPersist) return;
 
-        // Do not publish an untracked snapshot during a tracked refresh.
-        const publishingRefreshId = refreshIdRef.current;
-        const payload = buildDashboardCachePayload();
-        // A tracked refresh creates a new dashboard snapshot. The cached
-        // lastRefreshAt can still contain the previous run's timestamp, so
-        // stamp this payload with the time of the snapshot being published.
-        // saveDashboardCacheToBackend rejects stale writes; only after it
-        // succeeds do we expose this timestamp in the UI.
-        const publishingTimestamp = publishingRefreshId ? Date.now() : null;
-        if (publishingTimestamp) {
-            payload.lastRefreshAt = publishingTimestamp;
-        }
-
-        saveDashboardCacheToBackend(payload)
-            .then(() => {
-                shouldPostCacheRef.current = false;
-                isManualRefreshRef.current = false;
-                if (publishingRefreshId) {
-                    if (window.localStorage.getItem(refreshStorageKey) === publishingRefreshId) {
-                        window.localStorage.removeItem(refreshStorageKey);
-                    }
-                    setTrackedRefreshId(null);
-                    refreshIdRef.current = null;
-                    refreshStepRef.current.clear();
-                    refreshPollingActiveRef.current = false;
-                    setLastRefreshAt(publishingTimestamp ?? Date.now());
-                    setRefreshStatus({ status: "completed", message: "All data updated successfully" });
-                }
-            })
-            .catch(async (err) => {
-                console.error("Failed to save dashboard cache to backend:", err);
-                shouldPostCacheRef.current = false;
-                isManualRefreshRef.current = false;
-                if (publishingRefreshId && window.localStorage.getItem(refreshStorageKey) === publishingRefreshId) {
-                    window.localStorage.removeItem(refreshStorageKey);
-                }
-                setTrackedRefreshId(null);
-                refreshIdRef.current = null;
-                refreshStepRef.current.clear();
-                refreshPollingActiveRef.current = false;
-                setRefreshStatus({ status: "failed", message: err?.message || "Cache save failed" });
-            });
+        shouldPostCacheRef.current = false;
+        isManualRefreshRef.current = false;
+        void saveDashboardCacheToBackend(buildDashboardCachePayload())
+            .catch((error) => console.error("Failed to save dashboard cache:", error));
     }, [
         buildDashboardCachePayload,
         saveDashboardCacheToBackend,
         pageLoading,
-        dashboardBusy,
         loading,
         biLoading,
         invLoading,
@@ -9947,7 +9402,6 @@ export default function DashboardPage() {
         dashboardActionItemsError,
         dashboardActionItemsLoading,
         cacheSaveTick,
-        refreshStorageKey,
     ]);
 
     const { todayDay: statsTodayDay } = getRegionDayInfo(activeDateRegion);
@@ -13844,10 +13298,6 @@ export default function DashboardPage() {
             return sales > 0 ? (profit / sales) * 100 : 0;
         })();
 
-    const remainingSteps = dashboardSteps.length - currentStep;
-
-    const secondsLeft = remainingSteps * 30;
-
     const marketplaceCards: AmazonStatCardProps[] = selectedMarketplace ? [
         { key: "units", label: "Units", className: "border-[#FDD36F] border-t-4" },
         { key: "asp", label: "ASP", className: "border-[#B75A5A] border-t-4" },
@@ -15803,18 +15253,6 @@ export default function DashboardPage() {
             />
             <HashScroll offset={80} />
 
-            {!shouldShowDummyUi &&
-                pageLoading &&
-                refreshStatus.status !== "running" &&
-                !showDashboardStepLoader &&
-                activeTab !== "action" && (
-                    <Loader
-                        fullscreen
-                        contained
-                        backgroundClass="bg-white/40"
-                    />
-                )}
-
             <DashboardGettingReadyPopup
                 show={shouldShowSalesDelayNotice && refreshStatus.status !== "running"}
                 onExploreOtherTabs={handleExploreOtherTabsFromSalesDelay}
@@ -15922,7 +15360,9 @@ export default function DashboardPage() {
                 countryName={countryName}
                 formattedMonthYear={formattedMonthYear}
                 handleHardRefresh={handleHardRefresh}
-                pageLoading={pageLoading || refreshStatusChecking || verifiedRefreshScope !== refreshStorageKey || trackedRefreshId !== null || refreshStatus.status === "running"}
+                pageLoading={isRefreshing}
+                refreshDisabled={refreshStatusChecking || refreshStatusError || verifiedRefreshScope !== refreshStorageKey ||
+                    isMonthYearNA || (selectedStartDay == null && selectedEndDay == null && cacheState?.scope !== refreshStorageKey)}
                 lastRefreshAt={lastRefreshAt}
                 lastUpdatedTimeText={lastUpdatedTimeText}
                 activeDateRegion={activeDateRegion}
@@ -15941,29 +15381,13 @@ export default function DashboardPage() {
                 comparisonPeriodLoading={last30Loading || biLoading}
             />
 
-            {/* Server-authoritative refresh progress, visible in overview and detail tabs.
-                Keep this separate from the blocking initial-load progress modal. */}
-            {/* {!shouldShowDummyUi && (refreshStatus.status === "running" || refreshStatus.status === "completed" || refreshStatus.status === "failed" || refreshStatusChecking) && (
-                <div
-                    role="status"
-                    aria-live="polite"
-                    aria-atomic="true"
-                    className="flex w-full items-center justify-end gap-2 px-1 pb-1 pt-1 text-right text-[11px] sm:text-xs"
-                >
-                    {refreshStatusChecking || verifiedRefreshScope !== refreshStorageKey ? (
-                        <span className="text-slate-500">Checking refresh status…</span>
-                    ) : refreshStatus.status === "running" ? (
-                        <span className="font-medium text-amber-700">
-                            ⏳ Refreshing: {typeof refreshStatus.completed === "number" ? refreshStatus.completed : 0}/{typeof refreshStatus.total === "number" ? refreshStatus.total : 8}
-                            {refreshStatus.message ? ` · ${refreshStatus.message}` : ""}
-                        </span>
-                    ) : refreshStatus.status === "completed" ? (
-                        <span className="font-medium text-emerald-700">✓ {refreshStatus.message || "All data updated successfully"}</span>
-                    ) : refreshStatus.status === "failed" ? (
-                        <span className="font-medium text-red-600">⚠ {refreshStatus.message || "Refresh failed"}</span>
-                    ) : null}
-                </div>
-            )} */}
+            {!shouldShowDummyUi && (isRefreshing || refreshStatusError || refreshStatus.status === "failed") && (
+                <p role="status" className={`mt-1 text-right text-xs ${refreshStatusError || refreshStatus.status === "failed" ? "text-red-700" : "text-slate-600"}`}>
+                    {refreshStatusError
+                        ? "Could not verify refresh status. Retrying…"
+                        : waitingForPublishedSnapshot ? "Loading the updated dashboard…" : refreshStatus.message}
+                </p>
+            )}
 
             <PreviewLockedSection
                 enabled={isUsingDummyData}
@@ -15972,7 +15396,16 @@ export default function DashboardPage() {
                 buttonText="Complete Setup"
                 onAction={handleConnectAmazonPreview}
             >
-                {!showDashboardDetails ? (
+                {!shouldShowDummyUi && selectedStartDay == null && selectedEndDay == null &&
+                    (cacheState?.scope !== refreshStorageKey || cacheState.status !== "ready") ? (
+                    <div role="status" className="mt-4 rounded-lg border border-slate-200 bg-white px-4 py-5 text-sm text-slate-600">
+                        {cacheState?.scope !== refreshStorageKey
+                            ? "Loading saved dashboard…"
+                            : cacheState.status === "error"
+                                ? "Could not load the saved dashboard. Use Refresh to update it."
+                                : "No saved dashboard data for this period. Use Refresh to load it."}
+                    </div>
+                ) : !showDashboardDetails ? (
                     <div className="mt-3 w-full min-w-0 sm:mt-4 2xl:mt-3">
                         <PnlSummaryOverview
                             data={overviewData}
@@ -16196,7 +15629,7 @@ export default function DashboardPage() {
                         {activeTab === "summary" && (
 
                             <div className="w-full overflow-x-hidden">
-                                {(!shouldShowDummyUi && (summaryLoading || !liveBiPayload)) ? (
+                                {(!shouldShowDummyUi && summaryLoading && !liveBiPayload) ? (
                                     <div className="flex min-h-[300px] items-center justify-center py-12 text-center">
                                         <Loader />
                                     </div>
