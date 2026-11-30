@@ -173,7 +173,7 @@ export default function DashboardPageHeader<TTab extends string = string>({
                         </div>
 
                         {/* PERIOD TOGGLE: fixed width, divider on desktop */}
-                        {onComparisonPeriodChange && (
+                        {onComparisonPeriodChange && activeTab !== "inventory" && activeTab !== "reviews" && (
                             <div className="order-2 flex shrink-0 items-center gap-3 lg:self-stretch">
                                 <span
                                     aria-hidden="true"
