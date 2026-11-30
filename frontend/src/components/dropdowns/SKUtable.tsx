@@ -1586,10 +1586,12 @@ const SKUtable: React.FC<SKUtableProps> = ({
     "promotional_rebates",
     "promotional_rebates_percentage",
   ].includes(activeDragSourceKey || "")
-    ? "Drag Promotions/Promotions % to Ads Spend"
+    ? effectivePromotionsPlacement.stage === "in_ads_spend"
+      ? "Drag Promotions/Promotions % out of Ads Spend to return"
+      : "Drag Promotions/Promotions % to Ads Spend"
     : ["amazon_breakdown", "amazon_fees_in_sales", "selling_fees", "fba_fees"].includes(activeDragSourceKey || "")
       ? activeAmazonFeesPlacement.stage === "in_net_sales"
-        ? "Drag Amazon Fees before Other Transactions"
+        ? "Drag Amazon Fees out of Sales to separate"
         : "Drag Amazon Fees to Sales"
       : "Drag Promotions to Ads Spend · Drag Amazon Fees to Sales";
 
@@ -4395,13 +4397,16 @@ const SKUtable: React.FC<SKUtableProps> = ({
                     activeAmazonFeesPlacement.stage === "in_net_sales" &&
                     sourceKey === "amazon_fees_in_sales"
                   ) {
-                    if (targetKey !== "other_transactions_breakdown") return false;
                     setDraftAmazonFeesPlacement({ anchor: "other_transactions_breakdown", side: "before", stage: "before_cm1" });
                     return true;
                   }
                   if (["promotional_rebates", "promotional_rebates_percentage", "promotions_breakdown"].includes(sourceKey)) {
                     if (adsSpendTargets.includes(targetKey)) {
                       setDraftPromotionsPlacement({ anchor: "ads_spend_breakdown", side: "before", stage: "in_ads_spend" });
+                      return true;
+                    }
+                    if (effectivePromotionsPlacement.stage === "in_ads_spend") {
+                      setDraftPromotionsPlacement({ anchor: "net_sales", side: "after", stage: "in_net_sales" });
                       return true;
                     }
                     if (targetKey === "sales" || targetKey === "net_sales") {

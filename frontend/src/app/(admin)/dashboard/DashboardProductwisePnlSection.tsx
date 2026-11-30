@@ -283,10 +283,12 @@ export default function DashboardProductwisePnlSection({
         "promotional_rebates",
         "promotional_rebates_percentage",
     ].includes(activeDragSourceKey || "")
-        ? "Drag Promotions/Promotions % to Ads Spend"
+        ? activePromotionsPlacement.stage === "in_ads_spend"
+            ? "Drag Promotions/Promotions % out of Ads Spend to return"
+            : "Drag Promotions/Promotions % to Ads Spend"
         : ["marketplace_fees", "amazon_breakdown", "amazon_fees_in_sales", "selling_fees", "fba_fees"].includes(activeDragSourceKey || "")
             ? activeAmazonFeesPlacement.stage === "in_net_sales"
-                ? "Drag Amazon Fees before Other Transactions"
+                ? "Drag Amazon Fees out of Sales to separate"
                 : "Drag Amazon Fees to Sales"
             : "Drag Promotions to Ads Spend · Drag Amazon Fees to Sales";
 
@@ -402,7 +404,6 @@ export default function DashboardProductwisePnlSection({
                 activeAmazonFeesPlacement.stage === "in_net_sales" &&
                 sourceKey === "amazon_fees_in_sales"
             ) {
-                if (targetKey !== "other_transactions") return false;
                 setDraftAmazonFeesPlacement({ anchor: "other_transactions", side: "before", stage: "before_cm1" });
                 return true;
             }
@@ -410,6 +411,10 @@ export default function DashboardProductwisePnlSection({
             if (isPromotionsSource) {
                 if (adsTargets.includes(targetKey)) {
                     setDraftPromotionsPlacement({ anchor: "ads_spend", side: "before", stage: "in_ads_spend" });
+                    return true;
+                }
+                if (activePromotionsPlacement.stage === "in_ads_spend") {
+                    setDraftPromotionsPlacement({ anchor: "sales", side: "before", stage: "in_net_sales" });
                     return true;
                 }
                 if (targetKey === "sales" || targetKey === "net_sales") {

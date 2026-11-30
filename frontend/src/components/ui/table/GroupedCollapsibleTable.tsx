@@ -283,24 +283,6 @@ export default function GroupedCollapsibleTable<RowT>({
     "marketplace_total",
     "amazon_fee",
   ]);
-  const feesReturnTargetKeys = new Set([
-    "other_transactions",
-    "other_transactions_breakdown",
-  ]);
-  const canDropOnColumn = (key: string) => {
-    if (
-      nonInteractiveDragKeys.has(key) ||
-      (!dropTargetGroupIds.includes(key) && !dropTargetColKeys.includes(key))
-    ) {
-      return false;
-    }
-    if (!draggingColumnKey || !amazonFeesDragKeys.has(draggingColumnKey)) {
-      return true;
-    }
-    return draggingColumnKey === "amazon_fees_in_sales"
-      ? feesReturnTargetKeys.has(key)
-      : key === "sales" || key === "net_sales";
-  };
   const salesTargetKeys = new Set([
     "sales",
     "net_sales",
@@ -309,6 +291,8 @@ export default function GroupedCollapsibleTable<RowT>({
     "refund_sales",
     "tex_and_credits",
     "net_sales_tax_and_credits",
+    "promotional_rebates",
+    "promotional_rebates_percentage",
   ]);
   const adsTargetKeys = new Set([
     "ads_spend_breakdown",
@@ -318,6 +302,53 @@ export default function GroupedCollapsibleTable<RowT>({
     "brand_spend",
   ]);
   const dragContextExemptKeys = new Set(["sno", "product_name", "sku"]);
+  const isPromotionDraggedFromAds = () => {
+    if (
+      !draggingSourceColumnKey ||
+      !promotionDragKeys.has(draggingSourceColumnKey)
+    ) {
+      return false;
+    }
+    return Boolean(
+      groups
+        .find((group) => ["ads_spend", "ads_spend_breakdown"].includes(group.id))
+        ?.expandedCols.some((column) => column.key === draggingSourceColumnKey)
+    );
+  };
+  const canDropOnColumn = (key: string) => {
+    // When Amazon Fees are embedded in Sales, any drop outside Sales is a
+    // separation gesture. The parent snaps the group back to its fixed slot.
+    if (draggingColumnKey === "amazon_fees_in_sales") {
+      return (
+        !dragContextExemptKeys.has(key) &&
+        !salesTargetKeys.has(key) &&
+        !amazonFeesDragKeys.has(key)
+      );
+    }
+    // Promotions embedded in Ads Spend return to their standard Sales
+    // placement when dropped anywhere outside Ads Spend.
+    if (isPromotionDraggedFromAds()) {
+      return (
+        !dragContextExemptKeys.has(key) &&
+        !adsTargetKeys.has(key) &&
+        !promotionDragKeys.has(key)
+      );
+    }
+    if (
+      nonInteractiveDragKeys.has(key) ||
+      (!dropTargetGroupIds.includes(key) && !dropTargetColKeys.includes(key))
+    ) {
+      return false;
+    }
+    if (!draggingColumnKey || !amazonFeesDragKeys.has(draggingColumnKey)) {
+      return true;
+    }
+    return key === "sales" || key === "net_sales";
+  };
+  const shouldShowDropTargetCue = (key: string) =>
+    draggingColumnKey !== "amazon_fees_in_sales" &&
+    !isPromotionDraggedFromAds() &&
+    canDropOnColumn(key);
   const isSourceColumn = (key: string) => {
     if (!draggingColumnKey) return false;
     if (key === draggingColumnKey || getDragSourceKey(key) === draggingColumnKey) return true;
@@ -333,6 +364,17 @@ export default function GroupedCollapsibleTable<RowT>({
   };
   const getDragContextClassName = (key: string) => {
     if (!draggingColumnKey || dragContextExemptKeys.has(key)) return "";
+    if (isPromotionDraggedFromAds()) {
+      const adsGroup = groups.find((group) =>
+        ["ads_spend", "ads_spend_breakdown"].includes(group.id)
+      );
+      const embeddedPromotionKeys = new Set(
+        adsGroup?.expandedCols
+          .map((column) => column.key)
+          .filter((columnKey) => promotionDragKeys.has(columnKey)) ?? []
+      );
+      return embeddedPromotionKeys.has(key) ? "" : "sku-drag-context-muted";
+    }
     if (
       promotionDragKeys.has(draggingColumnKey) &&
       draggingSourceColumnKey === "promotional_rebates"
@@ -354,11 +396,10 @@ export default function GroupedCollapsibleTable<RowT>({
         : "sku-drag-context-muted";
     }
     if (amazonFeesDragKeys.has(draggingColumnKey)) {
-      const validTargets =
-        draggingColumnKey === "amazon_fees_in_sales"
-          ? feesReturnTargetKeys
-          : salesTargetKeys;
-      return validTargets.has(key)
+      if (draggingColumnKey === "amazon_fees_in_sales") {
+        return isSourceColumn(key) ? "" : "sku-drag-context-muted";
+      }
+      return salesTargetKeys.has(key)
         ? ""
         : "sku-drag-context-muted";
     }
@@ -368,6 +409,27 @@ export default function GroupedCollapsibleTable<RowT>({
     draggableGroupIds.length > 0 ||
     draggableColKeys.length > 0 ||
     draggableColumnGroups.length > 0;
+  const dropColumnProps = (targetKey: string) => ({
+    onDragOver: (event: React.DragEvent<HTMLTableCellElement>) => {
+      if (!canDropOnColumn(targetKey)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+    },
+    onDrop: (event: React.DragEvent<HTMLTableCellElement>) => {
+      const draggedKey = event.dataTransfer.getData("text/plain");
+      if (!canDropOnColumn(targetKey) || !canDragColumn(draggedKey)) return;
+      event.preventDefault();
+      if (draggedKey !== getDragSourceKey(targetKey)) {
+        const bounds = event.currentTarget.getBoundingClientRect();
+        const side =
+          event.clientX < bounds.left + bounds.width / 2 ? "before" : "after";
+        onColumnDrop?.(draggedKey, targetKey, side);
+      }
+      setDraggingColumnKey(null);
+      setDraggingSourceColumnKey(null);
+      onDraggingColumnChange?.(null);
+    },
+  });
   const getDragBoundaryEdges = (
     colKey: string,
     isTableBottom = false,
@@ -440,25 +502,7 @@ export default function GroupedCollapsibleTable<RowT>({
       transparentDragImage.height = 1;
       event.dataTransfer.setDragImage(transparentDragImage, 0, 0);
     },
-    onDragOver: (event: React.DragEvent<HTMLTableCellElement>) => {
-      if (!canDropOnColumn(targetKey)) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = "move";
-    },
-    onDrop: (event: React.DragEvent<HTMLTableCellElement>) => {
-      const draggedKey = event.dataTransfer.getData("text/plain");
-      if (!canDropOnColumn(targetKey) || !canDragColumn(draggedKey)) return;
-      event.preventDefault();
-      if (draggedKey !== getDragSourceKey(targetKey)) {
-        const bounds = event.currentTarget.getBoundingClientRect();
-        const side =
-          event.clientX < bounds.left + bounds.width / 2 ? "before" : "after";
-        onColumnDrop?.(draggedKey, targetKey, side);
-      }
-      setDraggingColumnKey(null);
-      setDraggingSourceColumnKey(null);
-      onDraggingColumnChange?.(null);
-    },
+    ...dropColumnProps(targetKey),
     onDragEnd: () => {
       setDraggingColumnKey(null);
       setDraggingSourceColumnKey(null);
@@ -466,7 +510,7 @@ export default function GroupedCollapsibleTable<RowT>({
     },
     title: canDragColumn(sourceKey)
       ? "Drag to reposition"
-      : canDropOnColumn(targetKey)
+      : shouldShowDropTargetCue(targetKey)
         ? "Drop here to reposition"
         : undefined,
   });
@@ -1434,7 +1478,7 @@ export default function GroupedCollapsibleTable<RowT>({
                 colSpan={cols.length}
                 rowSpan={groupRowSpan}
                 style={itemIndex === 0 ? getStickyBoundaryNeighborStyle(stickyLeftCount) : undefined}
-                className={`${thBase} text-center ${getDragContextClassName(g.id)} ${canDragColumn(g.id) ? "cursor-grab sku-draggable-boundary-cell" : canDropOnColumn(g.id) ? "cursor-copy" : ""} ${draggingColumnKey && canDropOnColumn(g.id) ? "ring-2 ring-inset ring-[#f8edcf]" : ""} ${g.headerClassName || ""}`}
+                className={`${thBase} text-center ${getDragContextClassName(g.id)} ${canDragColumn(g.id) ? "cursor-grab sku-draggable-boundary-cell" : shouldShowDropTargetCue(g.id) ? "cursor-copy" : ""} ${draggingColumnKey && shouldShowDropTargetCue(g.id) ? "ring-2 ring-inset ring-[#f8edcf]" : ""} ${g.headerClassName || ""}`}
                 {...dragColumnProps(g.id, g.id)}
               >
                 <div className="flex w-full min-w-0 flex-col items-center justify-center gap-1 text-center leading-tight">
@@ -1512,7 +1556,7 @@ export default function GroupedCollapsibleTable<RowT>({
               {...dragBoundaryCellProps(c.key, false, true)}
               rowSpan={anyGroupExpanded ? 2 : 1}
               style={itemIndex === 0 ? getStickyBoundaryNeighborStyle(stickyLeftCount) : undefined}
-              className={`${thBase} ${alignClass(c.align)} ${getDragBoundaryEdges(c.key, false, true) ? "sku-draggable-boundary-cell" : ""} ${getDragContextClassName(c.key)} ${c.thClassName || ""} ${canDragColumn(c.key) ? "cursor-grab" : canDropOnColumn(c.key) ? "cursor-copy" : ""} ${draggingColumnKey && canDropOnColumn(c.key) ? "ring-2 ring-inset ring-[#f8edcf]" : ""} ${c.sortable ? "cursor-pointer select-none" : ""
+              className={`${thBase} ${alignClass(c.align)} ${getDragBoundaryEdges(c.key, false, true) ? "sku-draggable-boundary-cell" : ""} ${getDragContextClassName(c.key)} ${c.thClassName || ""} ${canDragColumn(c.key) ? "cursor-grab" : shouldShowDropTargetCue(c.key) ? "cursor-copy" : ""} ${draggingColumnKey && shouldShowDropTargetCue(c.key) ? "ring-2 ring-inset ring-[#f8edcf]" : ""} ${c.sortable ? "cursor-pointer select-none" : ""
                 }`}
               {...dragColumnProps(c.key, c.key)}
             >
@@ -1537,7 +1581,7 @@ export default function GroupedCollapsibleTable<RowT>({
               key={c.key}
               {...dragBoundaryCellProps(c.key, false, true)}
               style={colIndex === 0 ? getStickyBoundaryNeighborStyle(stickyLeftCount) : undefined}
-              className={`${thBase} ${alignClass(c.align)} ${getDragBoundaryEdges(c.key, false, true) ? "sku-draggable-boundary-cell" : ""} ${getDragContextClassName(c.key)} ${canDragColumn(c.key) ? "cursor-grab" : canDropOnColumn(c.key) ? "cursor-copy" : ""} ${draggingColumnKey && canDropOnColumn(c.key) ? "ring-2 ring-inset ring-[#f8edcf]" : ""} ${c.thClassName || ""}`}
+              className={`${thBase} ${alignClass(c.align)} ${getDragBoundaryEdges(c.key, false, true) ? "sku-draggable-boundary-cell" : ""} ${getDragContextClassName(c.key)} ${canDragColumn(c.key) ? "cursor-grab" : shouldShowDropTargetCue(c.key) ? "cursor-copy" : ""} ${draggingColumnKey && shouldShowDropTargetCue(c.key) ? "ring-2 ring-inset ring-[#f8edcf]" : ""} ${c.thClassName || ""}`}
               {...dragColumnProps(c.key, c.key)}
             >
               {renderHeaderContent(c)}
@@ -1588,6 +1632,7 @@ export default function GroupedCollapsibleTable<RowT>({
             <td
               key={c.key}
               {...dragBoundaryCellProps(c.key, Boolean(isTotalRow?.(row)))}
+              {...dropColumnProps(c.key)}
               data-sticky-col-index={colIndex < stickyLeftCount ? colIndex : undefined}
               style={getStickyLeftStyle(colIndex, "body") ?? getStickyBoundaryNeighborStyle(colIndex)}
               className={[
