@@ -2343,6 +2343,25 @@ export default function DashboardPage() {
     const salesDataEndISO = selectedMarketplace
         ? getRegionISODateFromTimestamp(dashboardDateAnchor, selectedMarketplace === "uk" ? "UK" : "US")
         : dashboardAllowedEndISO;
+    const salesChartEndISO = useMemo(() => {
+        if (!lastRefreshAt) return salesDataEndISO;
+
+        const chartRegion = selectedMarketplace
+            ? selectedMarketplace === "uk" ? "UK" : "US"
+            : dashboardTimeRegion;
+        const lastUpdatedDate = getRegionISODateFromTimestamp(lastRefreshAt, chartRegion);
+
+        // The sales chart must stop at the date represented by its cached data.
+        // Keep historical month views tied to their own period instead of the latest refresh date.
+        if (lastUpdatedDate.slice(0, 7) !== salesDataEndISO.slice(0, 7)) return salesDataEndISO;
+        return lastUpdatedDate < salesDataEndISO ? lastUpdatedDate : salesDataEndISO;
+    }, [
+        lastRefreshAt,
+        salesDataEndISO,
+        selectedMarketplace,
+        dashboardTimeRegion,
+        getRegionISODateFromTimestamp,
+    ]);
     const isCurrentPointAllowed = useCallback(
         (point?: DailyPoint) => {
             if (!point?.date) return false;
@@ -6531,7 +6550,9 @@ export default function DashboardPage() {
         const cachedMtd = hasSelectedRange ? fullMtdBiPayloadCacheRef.current : null;
         const points = (cachedMtd?.dailySeriesHome?.current_mtd ?? biDailySeriesHome?.current_mtd ?? [])
             .filter(isCurrentPointAllowed);
-        const today = points.find((point) => point.date === salesDataEndISO);
+        // "Today" follows the latest date present in the displayed cache, which
+        // can differ from the browser's current date near a marketplace midnight.
+        const today = points.find((point) => point.date === salesChartEndISO);
         if (today?.net_sales != null) return toNumber(today.net_sales);
 
         // Some MTD responses omit today's daily row even though the cached MTD
@@ -6552,13 +6573,13 @@ export default function DashboardPage() {
             platform === "global" ? "USD" : biSourceCurrency
         );
         const priorDaySales = points
-            .filter((point) => point.date < salesDataEndISO)
+            .filter((point) => point.date < salesChartEndISO)
             .reduce((total, point) => total + toNumber(point.net_sales), 0);
         return mtdNetSalesDisplay - priorDaySales;
     }, [
         biDailySeriesHome,
         isCurrentPointAllowed,
-        salesDataEndISO,
+        salesChartEndISO,
         comparisonPeriod,
         selectedStartDay,
         selectedEndDay,
@@ -15573,7 +15594,7 @@ export default function DashboardPage() {
                                 shopifyPrevDeriv={shopifyPrevDeriv}
                                 finalBiDailySeriesHome={finalBiDailySeriesHome}
                                 finalBiPeriods={finalBiPeriods}
-                                dashboardAllowedEndISO={salesDataEndISO}
+                                dashboardAllowedEndISO={salesChartEndISO}
                                 biUiLoading={biUiLoading}
                                 biError={biError}
                                 currencySymbol={currencySymbol}
