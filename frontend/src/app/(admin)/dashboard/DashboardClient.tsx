@@ -7287,7 +7287,7 @@ export default function DashboardPage() {
         };
     }, [biAlignedTotals, comparisonPeriod, last30CurrentSkuTotal, last30PreviousSkuTotal, liveBiPayload, biSelectedRangeTotals]);
 
-    const rangeActive = selectedStartDay != null && selectedEndDay != null;
+    const rangeActive = comparisonPeriod === "mtd" && selectedStartDay != null && selectedEndDay != null;
     const hasSelectedPeriodBiData = rangeActive || comparisonPeriod === "last30";
     const useBiCm2 = showLiveBI && hasSelectedPeriodBiData;
     const cm2Ready = useBiCm2 && !biLoading && !!biAlignedTotals;
@@ -10269,7 +10269,7 @@ export default function DashboardPage() {
     ]);
 
     const rangeCompletedPct = useMemo(() => {
-        if (selectedStartDay && selectedEndDay) {
+        if (comparisonPeriod === "mtd" && selectedStartDay && selectedEndDay) {
             const safeEndDay = Math.min(selectedEndDay, dashboardAllowedDay);
             const safeStartDay = Math.min(selectedStartDay, safeEndDay);
             const completedDays = safeEndDay - safeStartDay + 1;
@@ -10285,6 +10285,7 @@ export default function DashboardPage() {
     }, [
         selectedStartDay,
         selectedEndDay,
+        comparisonPeriod,
         dashboardAllowedDay,
         dashboardDaysInMonth,
     ]);
