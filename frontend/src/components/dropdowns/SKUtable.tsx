@@ -913,7 +913,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean> | undefined>(
     undefined
   );
-  const salesCollapsedBeforeRearranging = useRef<boolean | null>(null);
+  const collapsedGroupsBeforeRearranging = useRef<Record<string, boolean> | undefined>(undefined);
   useEffect(() => {
     if (isRearrangingColumns) return;
     setDraftPromotionsPlacement((current) =>
@@ -2232,28 +2232,25 @@ const SKUtable: React.FC<SKUtableProps> = ({
   const handleStartColumnRearrangement = () => {
     setDraftPromotionsPlacement(promotionsPlacement);
     setDraftAmazonFeesPlacement(amazonFeesPlacement);
-    if (isUsCountry && promotionsPlacement.stage === "in_net_sales") {
-      salesCollapsedBeforeRearranging.current = collapsedGroups?.sales ?? true;
-      setCollapsedGroups((current) => ({ ...current, sales: false }));
-    }
+    collapsedGroupsBeforeRearranging.current = collapsedGroups;
+    setCollapsedGroups((current) => ({
+      ...current,
+      sales: false,
+      ads_spend_breakdown: false,
+    }));
     setIsRearrangingColumns(true);
   };
 
-  const restoreSalesGroupCollapse = () => {
-    const previousCollapseState = salesCollapsedBeforeRearranging.current;
-    if (previousCollapseState === null) return;
-    setCollapsedGroups((current) => ({
-      ...current,
-      sales: previousCollapseState,
-    }));
-    salesCollapsedBeforeRearranging.current = null;
+  const restoreRearrangementGroupCollapse = () => {
+    setCollapsedGroups(collapsedGroupsBeforeRearranging.current);
+    collapsedGroupsBeforeRearranging.current = undefined;
   };
 
   const handleCancelColumnRearrangement = () => {
     setDraftPromotionsPlacement(promotionsPlacement);
     setDraftAmazonFeesPlacement(amazonFeesPlacement);
     setIsRearrangingColumns(false);
-    restoreSalesGroupCollapse();
+    restoreRearrangementGroupCollapse();
   };
 
   const handleConfirmColumnRearrangement = async () => {
@@ -2266,7 +2263,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
           draftAmazonFeesPlacement
         );
         setIsRearrangingColumns(false);
-        restoreSalesGroupCollapse();
+        restoreRearrangementGroupCollapse();
       } catch (error) {
         setColumnLayoutSaveError(
           error instanceof Error ? error.message : "Could not save column layout."
@@ -2293,7 +2290,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
       onAmazonFeesPlacementChange(draftAmazonFeesPlacement);
     }
     setIsRearrangingColumns(false);
-    restoreSalesGroupCollapse();
+    restoreRearrangementGroupCollapse();
   };
 
   const SINGLE_COLS: LeafCol<TableRow>[] = useMemo(
