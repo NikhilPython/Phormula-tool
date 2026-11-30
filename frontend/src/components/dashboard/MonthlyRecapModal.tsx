@@ -497,7 +497,7 @@ export default function MonthlyRecapModal({
                         <span />
                     )}
                     <div className="flex items-center gap-2">
-                        {onEmailRecap && (
+                        {/* {onEmailRecap && (
                             <button
                                 type="button"
                                 onClick={handleEmailRecap}
@@ -507,7 +507,7 @@ export default function MonthlyRecapModal({
                                 <Mail className="h-3.5 w-3.5" />
                                 {emailing ? "Sending…" : "Email recap"}
                             </button>
-                        )}
+                        )} */}
                         <button
                             ref={primaryBtnRef}
                             type="button"
