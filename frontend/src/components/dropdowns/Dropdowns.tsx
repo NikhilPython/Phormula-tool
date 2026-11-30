@@ -28,6 +28,9 @@ import { RiExpandDiagonalFill, RiCollapseDiagonalFill } from "react-icons/ri";
 import Productinfoinpopup from '@/components/businessInsight/Productinfoinpopup';
 import { useRouter, useSearchParams } from "next/navigation";
 import SegmentedToggle from "@/components/ui/SegmentedToggle";
+import { useAppSelector } from "@/lib/store";
+import { getAmazonConfigForPlatform } from "@/lib/utils/amazonMarketplaces";
+import { ALL_PLATFORM_DEFS, platformToCountryName } from "@/lib/utils/platforms";
 import ProductwisePerformance from "@/features/productwiseperformance/ProductwisePerformance";
 import CashFlowPage from "@/app/(admin)/cashflow/[countryName]/[month]/[year]/CashFlowClient";
 import { jwtDecode } from "jwt-decode";
@@ -4054,13 +4057,33 @@ const HASH_TO_FINANCE_TAB: Record<string, DashboardTab> = {
   "cash-flow": "cashFlow",
 };
 
-type FinanceMarket = "global" | "uk" | "us";
+function getFinanceMarketCurrencyOverride(country: string) {
+  return country === "uk" ? "usd" : undefined;
+}
 
-const FINANCE_MARKET_OPTIONS: { value: FinanceMarket; label: string }[] = [
-  { value: "global", label: "Global" },
-  { value: "uk", label: "UK" },
-  { value: "us", label: "US" },
-];
+function hasFinanceMarketPeriod(
+  periods: string[],
+  range: PeriodFilterRange,
+  month: string,
+  quarter: Quarter | "",
+  year: string,
+) {
+  if (range === "last12months") return periods.length > 0;
+
+  const selectedMonth = monthIndexMap[month.toLowerCase()] + 1;
+  const selectedQuarter = Number(quarter.slice(1));
+  const today = new Date();
+  const currentPeriod = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`;
+
+  return periods.some((period) => {
+    if (period.slice(0, 4) !== year) return false;
+
+    const monthNumber = Number(period.slice(5));
+    if (range === "monthly") return monthNumber === selectedMonth;
+    if (range === "quarterly") return Math.ceil(monthNumber / 3) === selectedQuarter;
+    return period < currentPeriod;
+  });
+}
 
 function supportsFinanceMarket(tab: DashboardTab) {
   return tab === "graphs" || tab === "skuBreakdown" || tab === "cashFlow";
@@ -6583,7 +6606,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
 
   const [activeTab, setActiveTab] = useState<DashboardTab>("businessSummary");
   const [showDashboardDetails, setShowDashboardDetails] = useState(false);
-  const [financeMarket, setFinanceMarket] = useState<FinanceMarket>("global");
+  const [financeMarket, setFinanceMarket] = useState("global");
 
   const isGlobalPage = routeCountryName.toLowerCase() === "global";
   const isDemoMode =
@@ -6591,10 +6614,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
     String(year).toUpperCase() === "NA";
   const showFinanceMarket = isGlobalPage && !isDemoMode &&
     showDashboardDetails && supportsFinanceMarket(activeTab);
-  const countryName = showFinanceMarket ? financeMarket : routeCountryName;
   const isCashFlowTab = showDashboardDetails && activeTab === "cashFlow";
-  const ukCurrencyOverride = showFinanceMarket && countryName === "uk" ? "usd" : undefined;
-  const financialCurrency = countryName.toLowerCase() === "global" ? homeCurrency : ukCurrencyOverride;
 
   const adsCountry = useMemo<"UK" | "US" | "CA">(() => {
     const c = routeCountryName.toLowerCase();
@@ -6835,10 +6855,6 @@ const Dropdowns: React.FC<DropdownsProps> = ({
   const inventoryPageCountry = isDemoMode ? "global" : routeCountryName;
   const inventoryPageHomeCurrency = isDemoMode ? "usd" : isGlobalPage ? homeCurrency : undefined;
 
-  const currencySymbol = isDemoMode
-    ? getCurrencySymbol("global")
-    : getCurrencySymbol(financialCurrency || countryName);
-
   const getInitialSelectedYear = () => {
     if (isDemoMode) return String(new Date().getFullYear());
 
@@ -6926,6 +6942,113 @@ const Dropdowns: React.FC<DropdownsProps> = ({
   const [selectedQuarter, setSelectedQuarter] = useState<Quarter | "">("");
   const [availablePeriods, setAvailablePeriods] =
     useState<FetchedPeriods | null>(null);
+
+  const financeAuthToken = useAppSelector((state) => state.auth.token);
+  const amazonFetchSucceeded = searchParams.get("amazonFetch") === "success";
+  const [financeMarketDataVersion, setFinanceMarketDataVersion] = useState(0);
+  const amazonConnections = useAppSelector((state) => state.amazon.connections);
+  const connectedFinanceMarkets = useMemo(() => {
+    const connectedIds = new Set(
+      amazonConnections
+        .filter((connection) => !("is_connected" in connection) || connection.is_connected !== false)
+        .map(({ marketplace_id }) => marketplace_id)
+    );
+
+    return ALL_PLATFORM_DEFS.flatMap(({ id, label }) => {
+      const marketplace = getAmazonConfigForPlatform(id);
+      if (!marketplace || !connectedIds.has(marketplace.marketplaceId)) return [];
+
+      return [{ value: platformToCountryName(id), label: label.replace(/^Amazon /, "") }];
+    });
+  }, [amazonConnections]);
+
+  const financeMarketEndpoint = isRolling12Months
+    ? isCashFlowTab
+      ? "/MonthsforBI/rolling-12-months/cashflow"
+      : "/MonthsforBI/rolling-12-months"
+    : "/MonthsforBI/available-periods";
+  const [financeMarketAvailability, setFinanceMarketAvailability] = useState<{
+    endpoint: string;
+    token: string;
+    periodsByMarket: Record<string, string[]>;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!showFinanceMarket || !financeAuthToken || connectedFinanceMarkets.length === 0) return;
+
+    const controller = new AbortController();
+    const loadAvailablePeriods = async (country: string) => {
+      const currency = getFinanceMarketCurrencyOverride(country);
+      const params = new URLSearchParams({
+        countryName: !isRolling12Months && currency ? `${country}_${currency}` : country,
+      });
+      if (isRolling12Months && currency) params.set("homeCurrency", currency);
+
+      try {
+        const response = await fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL}${financeMarketEndpoint}?${params}`, {
+          headers: { Authorization: `Bearer ${financeAuthToken}` },
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!response.ok) return [country, []] as const;
+
+        const payload = await response.json();
+        const periods: unknown = isRolling12Months ? payload?.current_period?.months_with_tables : payload?.periods;
+        return [
+          country,
+          Array.isArray(periods)
+            ? periods.filter((period): period is string => typeof period === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(period))
+            : [],
+        ] as const;
+      } catch {
+        return [country, []] as const;
+      }
+    };
+
+    void Promise.all(connectedFinanceMarkets.map(({ value }) => loadAvailablePeriods(value))).then((entries) => {
+      if (controller.signal.aborted) return;
+      setFinanceMarketAvailability({
+        endpoint: financeMarketEndpoint,
+        token: financeAuthToken,
+        periodsByMarket: Object.fromEntries(entries),
+      });
+    });
+
+    return () => controller.abort();
+  }, [
+    amazonFetchSucceeded,
+    connectedFinanceMarkets,
+    financeAuthToken,
+    financeMarketDataVersion,
+    financeMarketEndpoint,
+    isRolling12Months,
+    showFinanceMarket,
+  ]);
+
+  const financeMarketPeriods =
+    financeMarketAvailability?.endpoint === financeMarketEndpoint &&
+    financeMarketAvailability.token === financeAuthToken
+      ? financeMarketAvailability.periodsByMarket
+      : undefined;
+  const financeMarketOptions = [
+    { value: "global", label: "Global" },
+    ...connectedFinanceMarkets.filter(({ value }) => hasFinanceMarketPeriod(
+      financeMarketPeriods?.[value] ?? [],
+      isRolling12Months ? "last12months" : range,
+      selectedMonth,
+      selectedQuarter,
+      selectedYear,
+    )),
+  ];
+  const activeFinanceMarket = financeMarketOptions.some(({ value }) => value === financeMarket)
+    ? financeMarket
+    : "global";
+  const countryName = showFinanceMarket ? activeFinanceMarket : routeCountryName;
+  const ukCurrencyOverride = showFinanceMarket ? getFinanceMarketCurrencyOverride(countryName) : undefined;
+  const financialCurrency = countryName.toLowerCase() === "global" ? homeCurrency : ukCurrencyOverride;
+  const currencySymbol = isDemoMode
+    ? getCurrencySymbol("global")
+    : getCurrencySymbol(financialCurrency || countryName);
 
   const salesLast30DaysLabel = buildCurrentMonthUnitsSoldLabel(
     range,
@@ -11995,8 +12118,8 @@ const Dropdowns: React.FC<DropdownsProps> = ({
           {showFinanceMarket && (
             <div role="group" aria-label="Financial marketplace" className="shrink-0">
               <SegmentedToggle
-                value={financeMarket}
-                options={FINANCE_MARKET_OPTIONS}
+                value={activeFinanceMarket}
+                options={financeMarketOptions}
                 onChange={setFinanceMarket}
                 textSizeClass="text-[10px] sm:text-xs 2xl:text-sm"
                 compact
@@ -13295,6 +13418,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
             onClose={() => setShowUploadModal(false)}
             onComplete={() => {
               setShowUploadModal(false);
+              setFinanceMarketDataVersion((version) => version + 1);
               fetchUploadHistory(range, selectedMonth, selectedQuarter || "", selectedYear, countryName);
             }}
           />
