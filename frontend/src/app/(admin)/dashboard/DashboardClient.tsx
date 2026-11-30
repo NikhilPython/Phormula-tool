@@ -7176,8 +7176,7 @@ export default function DashboardPage() {
     const todaySalesRaw = useMemo(() => {
         const pts = (biDailySeriesHome?.current_mtd || []).filter(isCurrentPointAllowed);
         const today = pts.find((p) => p.date === salesDataEndISO);
-        const latest = pts.sort((a, b) => a.date.localeCompare(b.date)).at(-1);
-        return toNumber(today?.net_sales ?? latest?.net_sales);
+        return today?.net_sales == null ? 0 : toNumber(today.net_sales);
     }, [biDailySeriesHome, isCurrentPointAllowed, salesDataEndISO]);
 
 
