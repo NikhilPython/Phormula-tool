@@ -15402,13 +15402,13 @@ export default function DashboardPage() {
                 comparisonPeriodLoading={last30Loading || biLoading}
             />
 
-            {!shouldShowDummyUi && (isRefreshing || refreshStatusError || refreshStatus.status === "failed") && (
+            {/* {!shouldShowDummyUi && (isRefreshing || refreshStatusError || refreshStatus.status === "failed") && (
                 <p role="status" className={`mt-1 text-right text-xs ${refreshStatusError || refreshStatus.status === "failed" ? "text-red-700" : "text-slate-600"}`}>
                     {refreshStatusError
                         ? "Could not verify refresh status. Retrying…"
                         : waitingForPublishedSnapshot ? "Loading the updated dashboard…" : refreshStatus.message}
                 </p>
-            )}
+            )} */}
 
             <PreviewLockedSection
                 enabled={isUsingDummyData}
