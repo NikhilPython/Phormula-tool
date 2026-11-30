@@ -3000,6 +3000,7 @@ export default function DashboardPage() {
     const [last30Loading, setLast30Loading] = useState(false);
     const mtdPayloadCacheRef = useRef<{ payload: any; totals: BiAlignedTotals | null } | null>(null);
     const last30PayloadCacheRef = useRef<{ payload: any; totals: BiAlignedTotals | null } | null>(null);
+    const fullMtdBiPayloadCacheRef = useRef<{ payload: any; totals: BiAlignedTotals | null } | null>(null);
 
     const fetchAndCacheLast30Payload = useCallback(async () => {
         const token = typeof window !== "undefined" ? localStorage.getItem("jwtToken") : null;
@@ -7288,6 +7289,34 @@ export default function DashboardPage() {
     }, [biAlignedTotals, comparisonPeriod, last30CurrentSkuTotal, last30PreviousSkuTotal, liveBiPayload, biSelectedRangeTotals]);
 
     const rangeActive = comparisonPeriod === "mtd" && selectedStartDay != null && selectedEndDay != null;
+    const cacheFullMtdBiPayload = useCallback(() => {
+        if (comparisonPeriod !== "mtd" || rangeActive || !biDailySeries?.current_mtd?.length) return;
+
+        const payload = {
+            ...(liveBiPayload ?? {}),
+            daily_series: biDailySeries,
+            periods: biPeriods ?? liveBiPayload?.periods,
+            aligned_totals: biAlignedTotals ?? liveBiPayload?.aligned_totals,
+        };
+        const cacheEntry = { payload, totals: biAlignedTotals };
+        fullMtdBiPayloadCacheRef.current = cacheEntry;
+        mtdPayloadCacheRef.current = cacheEntry;
+    }, [comparisonPeriod, rangeActive, biDailySeries, liveBiPayload, biPeriods, biAlignedTotals]);
+    const restoreFullMtdBiPayload = useCallback(() => {
+        const cached = fullMtdBiPayloadCacheRef.current;
+        if (!cached) return false;
+
+        setLiveBiPayload(cached.payload);
+        setBiAlignedTotals(cached.totals ?? cached.payload?.aligned_totals ?? null);
+        setBiDailySeries(cached.payload?.daily_series ?? null);
+        setBiPeriods(cached.payload?.periods ?? null);
+        setBiStatus("ready");
+        setBiLoading(false);
+        setBiError(null);
+        setLiveBiReady(true);
+        mtdPayloadCacheRef.current = cached;
+        return true;
+    }, []);
     const hasSelectedPeriodBiData = rangeActive || comparisonPeriod === "last30";
     const useBiCm2 = showLiveBI && hasSelectedPeriodBiData;
     const cm2Ready = useBiCm2 && !biLoading && !!biAlignedTotals;
@@ -15985,6 +16014,8 @@ export default function DashboardPage() {
                                 setSelectedStartDay={setSelectedStartDay}
                                 setSelectedEndDay={setSelectedEndDay}
                                 setBiError={setBiError}
+                                cacheFullMtdBiPayload={cacheFullMtdBiPayload}
+                                restoreFullMtdBiPayload={restoreFullMtdBiPayload}
                                 loadRangeFromCache={loadRangeFromCache}
                                 fetchLiveBiPayload={fetchLiveBiPayload}
                                 shouldShowDummyUi={shouldShowDummyUi}

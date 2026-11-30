@@ -28,6 +28,8 @@ export default function DashboardLiveSalesTab({
     setSelectedStartDay,
     setSelectedEndDay,
     setBiError,
+    cacheFullMtdBiPayload,
+    restoreFullMtdBiPayload,
     loadRangeFromCache,
     fetchLiveBiPayload,
     shouldShowDummyUi,
@@ -130,18 +132,14 @@ export default function DashboardLiveSalesTab({
         setBiError(null);
 
         try {
+            if (restoreFullMtdBiPayload()) return;
+
             const restoredFullMtd = await loadRangeFromCache(null, null);
             if (restoredFullMtd) return;
 
-            await fetchLiveBiPayload({
-                startDay: null,
-                endDay: null,
-                generateInsights: false,
-                skipLoader: false,
-                dataOnlyRefresh: false,
-            });
+            setBiError("Full MTD data is not available in the dashboard cache.");
         } catch {
-            // fetchLiveBiPayload records and displays its own error state.
+            setBiError("Could not restore full MTD data from the dashboard cache.");
         }
     };
     const formatAmountWithPct = (
@@ -217,6 +215,7 @@ export default function DashboardLiveSalesTab({
                                             onSubmit={async (s, e) => {
 
                                                 isRangeChangeRef.current = true;
+                                                cacheFullMtdBiPayload();
 
                                                 setSelectedStartDay(s);
                                                 setSelectedEndDay(e);
