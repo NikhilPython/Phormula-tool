@@ -94,6 +94,13 @@ const monthTickLabel = (p?: PeriodInfo) => {
   return `${MONTH_NAMES[mi]}'${y.slice(-2)}`;
 };
 
+const monthRangeLegend = (monthKey: string, startDay: number, endDay: number) => {
+  if (!/^\d{4}-\d{2}$/.test(monthKey)) return "";
+  const [year, month] = monthKey.split("-").map(Number);
+  const monthLabel = `${MONTH_NAMES[month - 1]}'${String(year).slice(-2)}`;
+  return `${monthLabel} ${startDay}-${endDay}`;
+};
+
 const clampDay = (d: number) => Math.max(1, Math.min(31, d));
 
 type TooltipSeriesParam = {
@@ -157,6 +164,19 @@ const LiveLineChart: React.FC<{
       const day = getDay(currentDataEndDate || "");
       return Number.isFinite(day) ? clampDay(day) : null;
     }, [currentDataEndDate]);
+    const currentMonthKey = currentDataEndDate?.slice(0, 7) || getPeriodMonthKey(currentPeriod, currLabel);
+    const previousMonthKey = useMemo(() => {
+      if (!/^\d{4}-\d{2}$/.test(currentMonthKey)) return "";
+      const [year, month] = currentMonthKey.split("-").map(Number);
+      const previous = new Date(Date.UTC(year, month - 2, 1));
+      return `${previous.getUTCFullYear()}-${String(previous.getUTCMonth() + 1).padStart(2, "0")}`;
+    }, [currentMonthKey]);
+    const isCurrentMtdPoint = (point: DailyPoint) =>
+      isLast30Days ||
+      ((!currentMonthKey || point.date.slice(0, 7) === currentMonthKey) &&
+        (!currentDataEndDate || point.date <= currentDataEndDate));
+    const isPreviousMtdPoint = (point: DailyPoint) =>
+      isLast30Days || !previousMonthKey || point.date.slice(0, 7) === previousMonthKey;
     const shiftIsoDate = (isoDate: string | null | undefined, days: number) => {
       if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return "";
       const date = new Date(`${isoDate}T00:00:00.000Z`);
@@ -188,11 +208,7 @@ const LiveLineChart: React.FC<{
       if (!Number.isFinite(pointTime) || !Number.isFinite(startTime)) return NaN;
       return Math.floor((pointTime - startTime) / 86400000) + 1;
     };
-    const shouldCapCurrentToDataEnd = useMemo(() => {
-      if (isLast30Days) return false;
-      if (!currentDataEndDate) return false;
-      return getPeriodMonthKey(currentPeriod, currLabel) === currentDataEndDate.slice(0, 7);
-    }, [isLast30Days, currentDataEndDate, currentPeriod, currLabel]);
+    const shouldCapCurrentToDataEnd = !isLast30Days && !!currentDataEndDate;
     const expectedCurrentEndDay = useMemo(() => {
       if (isLast30Days) return currentDataEndDate ? last30DayCount : null;
       const explicitEndDay = getDay(getPeriodEndDate(currentPeriod));
@@ -320,14 +336,14 @@ const LiveLineChart: React.FC<{
       const currDays = dataCurr
         .filter((point) =>
           hasRealMetricValue(point) &&
-          (!shouldCapCurrentToDataEnd || !currentDataEndDate || point.date <= currentDataEndDate)
+          isCurrentMtdPoint(point)
         )
         .map((point) => getSeriesAxisDay(point, true))
         .filter((day) => Number.isFinite(day) && (!isLast30Days || (day >= 1 && day <= last30DayCount)))
         .sort((a, b) => a - b);
 
       const prevDays = dataPrev
-        .filter(hasRealMetricValue)
+        .filter((point) => hasRealMetricValue(point) && isPreviousMtdPoint(point))
         .map((point) => getSeriesAxisDay(point, false))
         .filter((day) => Number.isFinite(day) && (!isLast30Days || (day >= 1 && day <= last30DayCount)))
         .sort((a, b) => a - b);
@@ -348,9 +364,7 @@ const LiveLineChart: React.FC<{
               (point) =>
                 getSeriesAxisDay(point, true) === onlyDay &&
                 hasRealMetricValue(point) &&
-                (!shouldCapCurrentToDataEnd ||
-                  !currentDataEndDate ||
-                  point.date <= currentDataEndDate)
+                isCurrentMtdPoint(point)
             ));
         const previousHasValue =
           showPrevious &&
@@ -380,7 +394,7 @@ const LiveLineChart: React.FC<{
       if (rangeActive && s != null && e != null) {
         const maxFetchedCurrentDay = maxCurrentVisibleDay ?? e;
 
-        const finalEndDay = fullMonthMode ? e : Math.min(e, maxFetchedCurrentDay);
+        const finalEndDay = Math.min(e, maxFetchedCurrentDay);
 
         if (finalEndDay < s) return [];
 
@@ -394,7 +408,10 @@ const LiveLineChart: React.FC<{
       // but current month will naturally remain blank/null after current MTD.
       if (fullMonthMode && prevDays.length) {
         const minDay = Math.min(prevDays[0], currDays[0] ?? prevDays[0]);
-        const maxDay = prevDays[prevDays.length - 1];
+        const maxDay = Math.min(
+          prevDays[prevDays.length - 1],
+          currentDataEndDay ?? prevDays[prevDays.length - 1]
+        );
 
         return withSingleDayLineSpan(
           Array.from({ length: maxDay - minDay + 1 }, (_, i) => minDay + i)
@@ -422,7 +439,7 @@ const LiveLineChart: React.FC<{
       }
 
       return [];
-    }, [rangeActive, s, e, dataPrev, dataCurr, metric, fullMonthMode, expectedCurrentEndDay, currentPeriodStartDay, shouldCapCurrentToDataEnd, currentDataEndDate, showCurrent, showPrevious, isLast30Days, getSeriesAxisDay]);
+    }, [rangeActive, s, e, dataPrev, dataCurr, metric, fullMonthMode, expectedCurrentEndDay, currentPeriodStartDay, shouldCapCurrentToDataEnd, currentDataEndDate, showCurrent, showPrevious, isLast30Days, getSeriesAxisDay, currentDataEndDay, currentMonthKey, previousMonthKey, isCurrentMtdPoint, isPreviousMtdPoint]);
 
     const xAxis = useMemo(
       () => axisDays.map(({ day }) => {
@@ -446,10 +463,12 @@ const LiveLineChart: React.FC<{
       return axisDays.map(({ day, __isPad }) => {
         if (__isPad) return null;
 
-        const pt = dataPrev.find((point) => getSeriesAxisDay(point, false) === day);
+        const pt = dataPrev.find(
+          (point) => getSeriesAxisDay(point, false) === day && isPreviousMtdPoint(point)
+        );
         return pickValue(pt);
       });
-    }, [axisDays, dataPrev, metric, getSeriesAxisDay]);
+    }, [axisDays, dataPrev, metric, getSeriesAxisDay, previousMonthKey, isLast30Days, isPreviousMtdPoint]);
 
     const currData = useMemo(() => {
       return axisDays.map(({ day, __isPad }) => {
@@ -458,12 +477,12 @@ const LiveLineChart: React.FC<{
         const pt = dataCurr.find(
           (d) =>
             getSeriesAxisDay(d, true) === day &&
-            (!shouldCapCurrentToDataEnd || !currentDataEndDate || d.date <= currentDataEndDate)
+            isCurrentMtdPoint(d)
         );
         const value = pickValue(pt);
         return day === expectedCurrentEndDay && value == null ? 0 : value;
       });
-    }, [axisDays, dataCurr, metric, expectedCurrentEndDay, shouldCapCurrentToDataEnd, currentDataEndDate, getSeriesAxisDay]);
+    }, [axisDays, dataCurr, metric, expectedCurrentEndDay, shouldCapCurrentToDataEnd, currentDataEndDate, getSeriesAxisDay, currentMonthKey, isLast30Days, isCurrentMtdPoint]);
 
     /**
      * ✅ Critical fix:
@@ -876,6 +895,24 @@ export default function LiveBiLineChartPanel({
     [periodMode, periods, rangeSuffix]
   );
 
+  const alignedMtdLegends = useMemo(() => {
+    if (periodMode === "last30" || !currentDataEndDate) return null;
+    const currentMonthKey = currentDataEndDate.slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(currentMonthKey)) return null;
+    const [year, month, day] = currentDataEndDate.split("-").map(Number);
+    const previousDate = new Date(Date.UTC(year, month - 2, 1));
+    const startDay = Math.max(1, Math.min(selectedStartDay ?? 1, day));
+    const endDay = Math.max(startDay, Math.min(selectedEndDay ?? day, day));
+    const previousMonthKey = `${previousDate.getUTCFullYear()}-${String(previousDate.getUTCMonth() + 1).padStart(2, "0")}`;
+    return {
+      previous: monthRangeLegend(previousMonthKey, startDay, endDay),
+      current: monthRangeLegend(currentMonthKey, startDay, endDay),
+    };
+  }, [periodMode, currentDataEndDate, selectedStartDay, selectedEndDay]);
+
+  const displayPrevLegend = alignedMtdLegends?.previous || prevLegend;
+  const displayCurrLegend = alignedMtdLegends?.current || currLegend;
+
   return (
     <div className="w-full">
       <div className="flex flex-row md:items-start justify-between gap-3">
@@ -922,12 +959,12 @@ export default function LiveBiLineChartPanel({
         {[
           {
             key: "previous" as const,
-            label: prevLegend,
+            label: displayPrevLegend,
             color: "#CECBC7",
           },
           {
             key: "current_mtd" as const,
-            label: currLegend,
+            label: displayCurrLegend,
             color: "#ED9F50",
           },
         ].map(({ key, label, color }) => {
@@ -991,14 +1028,10 @@ export default function LiveBiLineChartPanel({
               dataCurr={dailySeries.current_mtd || []}
               metric={chartMetric}
               prevLabel={
-                isExpanded
-                  ? stripDayRange(periods?.previous?.label || monthTickLabel(periods?.previous))
-                  : prevLegend
+                displayPrevLegend
               }
               currLabel={
-                isExpanded
-                  ? stripDayRange(periods?.current_mtd?.label || monthTickLabel(periods?.current_mtd))
-                  : currLegend
+                displayCurrLegend
               }
               currentPeriod={periods?.current_mtd}
               periodMode={periodMode}

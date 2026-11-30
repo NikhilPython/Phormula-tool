@@ -508,10 +508,10 @@ export default function DashboardLiveSalesTab({
                                         current={
                                             shouldShowDummyUi
                                                 ? dummyStatData.asp.current
-                                                : platform !== "global" && productwiseCardTotals
-                                                    ? productwiseCardTotals.asp
-                                                    : useBiForAmazonCards
-                                                        ? biCardKpis.curr.asp
+                                                : useBiForAmazonCards
+                                                    ? biCardKpis.curr.asp
+                                                    : platform !== "global" && productwiseCardTotals
+                                                        ? productwiseCardTotals.asp
                                                         : convertToDisplayCurrency(uk.aspGBP ?? 0, amazonDataCurrency)
                                         }
                                         previous={
@@ -538,10 +538,10 @@ export default function DashboardLiveSalesTab({
                                         current={
                                             shouldShowDummyUi
                                                 ? dummyStatData.grossSales.current
-                                                : platform !== "global" && productwiseCardTotals
-                                                    ? productwiseCardTotals.grossSales
-                                                    : useBiForAmazonCards
-                                                        ? biCardKpis.curr.grossSales
+                                                : useBiForAmazonCards
+                                                    ? biCardKpis.curr.grossSales
+                                                    : platform !== "global" && productwiseCardTotals
+                                                        ? productwiseCardTotals.grossSales
                                                         : convertToDisplayCurrency(uk.grossSalesGBP ?? 0, amazonDataCurrency)
                                         }
                                         previous={
@@ -561,9 +561,11 @@ export default function DashboardLiveSalesTab({
                                         loading={!shouldShowDummyUi && (loading || biLoading)}
                                         formatter={(val) => formatDisplayAmount(val, "Gross Sales")}
                                         previousFormatter={(val) => formatDisplayAmount(val, "Gross Sales")}
-                                        currentPerUnit={platform !== "global" && productwiseCardTotals?.grossSalesPerUnit != null
-                                            ? productwiseCardTotals.grossSalesPerUnit
-                                            : mtdGrossSalesCurrentPerUnitDisplay}
+                                        currentPerUnit={useBiForAmazonCards
+                                            ? mtdGrossSalesCurrentPerUnitDisplay
+                                            : platform !== "global" && productwiseCardTotals?.grossSalesPerUnit != null
+                                                ? productwiseCardTotals.grossSalesPerUnit
+                                                : mtdGrossSalesCurrentPerUnitDisplay}
                                         previousPerUnit={mtdGrossSalesPreviousPerUnitDisplay}
                                         perUnitFormatter={formatDisplayAmountNoDecimals}
                                         bottomLabel={prevLabel}
@@ -575,10 +577,10 @@ export default function DashboardLiveSalesTab({
                                         current={
                                             shouldShowDummyUi
                                                 ? dummyStatData.netSales.current
-                                                : platform !== "global" && productwiseCardTotals
-                                                    ? productwiseCardTotals.netSales
-                                                    : useBiForAmazonCards
-                                                        ? biCardKpis.curr.netSales
+                                                : useBiForAmazonCards
+                                                    ? biCardKpis.curr.netSales
+                                                    : platform !== "global" && productwiseCardTotals
+                                                        ? productwiseCardTotals.netSales
                                                         : convertToDisplayCurrency(uk.netSalesGBP ?? 0, amazonDataCurrency)
                                         }
                                         previous={
@@ -596,9 +598,11 @@ export default function DashboardLiveSalesTab({
                                         loading={!shouldShowDummyUi && (loading || biLoading)}
                                         formatter={(val) => formatDisplayAmount(val, "Net Sales")}
                                         previousFormatter={(val) => formatDisplayAmount(val, "Net Sales")}
-                                        currentPerUnit={platform !== "global" && productwiseCardTotals?.netSalesPerUnit != null
-                                            ? productwiseCardTotals.netSalesPerUnit
-                                            : mtdNetSalesCurrentPerUnitDisplay}
+                                        currentPerUnit={useBiForAmazonCards
+                                            ? mtdNetSalesCurrentPerUnitDisplay
+                                            : platform !== "global" && productwiseCardTotals?.netSalesPerUnit != null
+                                                ? productwiseCardTotals.netSalesPerUnit
+                                                : mtdNetSalesCurrentPerUnitDisplay}
                                         previousPerUnit={mtdNetSalesPreviousPerUnitDisplay}
                                         perUnitFormatter={formatDisplayAmountNoDecimals}
                                         bottomLabel={prevLabel}
