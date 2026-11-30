@@ -3000,7 +3000,11 @@ export default function DashboardPage() {
     const [last30Loading, setLast30Loading] = useState(false);
     const mtdPayloadCacheRef = useRef<{ payload: any; totals: BiAlignedTotals | null } | null>(null);
     const last30PayloadCacheRef = useRef<{ payload: any; totals: BiAlignedTotals | null } | null>(null);
-    const fullMtdBiPayloadCacheRef = useRef<{ payload: any; totals: BiAlignedTotals | null } | null>(null);
+    const fullMtdBiPayloadCacheRef = useRef<{
+        payload: any;
+        totals: BiAlignedTotals | null;
+        dailySeriesHome: GraphDailySeries | null;
+    } | null>(null);
 
     const fetchAndCacheLast30Payload = useCallback(async () => {
         const token = typeof window !== "undefined" ? localStorage.getItem("jwtToken") : null;
@@ -4341,11 +4345,14 @@ export default function DashboardPage() {
 
     const formatDisplayAmount = useCallback(
         (value: number | null | undefined, label?: string) => {
-            const n = toNumberSafe(value ?? 0);
+            const raw = toNumberSafe(value ?? 0);
 
             const shouldRound =
                 label &&
                 ["Gross Sales", "Net Sales", "Cost of Ads", "CM2 Profit", "Promotions"].includes(label);
+
+            const precision = shouldRound ? 0 : 2;
+            const n = Number(raw.toFixed(precision)) === 0 ? 0 : raw;
 
             const options = shouldRound
                 ? {
@@ -7174,10 +7181,47 @@ export default function DashboardPage() {
 
     /* ===================== ✅ RANGE KPIs FOR CARDS (FROM SAME BI DATA AS GRAPH) ===================== */
     const todaySalesRaw = useMemo(() => {
-        const pts = (biDailySeriesHome?.current_mtd || []).filter(isCurrentPointAllowed);
-        const today = pts.find((p) => p.date === salesDataEndISO);
-        return today?.net_sales == null ? 0 : toNumber(today.net_sales);
-    }, [biDailySeriesHome, isCurrentPointAllowed, salesDataEndISO]);
+        const hasSelectedRange = comparisonPeriod === "mtd" && selectedStartDay != null && selectedEndDay != null;
+        const cachedMtd = hasSelectedRange ? fullMtdBiPayloadCacheRef.current : null;
+        const points = (cachedMtd?.dailySeriesHome?.current_mtd ?? biDailySeriesHome?.current_mtd ?? [])
+            .filter(isCurrentPointAllowed);
+        const today = points.find((point) => point.date === salesDataEndISO);
+        if (today?.net_sales != null) return toNumber(today.net_sales);
+
+        // Some MTD responses omit today's daily row even though the cached MTD
+        // total includes it. Reconcile the current-day remainder instead of
+        // displaying yesterday's sales as today's value.
+        const cachedPayload = cachedMtd?.payload;
+        const alignedCountryTotals = platform === "global" && selectedMarketplace
+            ? cachedPayload?.[`aligned_totals_${selectedMarketplace}`]
+            : null;
+        const mtdTotals = cachedMtd?.totals ?? biAlignedTotals;
+        const mtdNetSales = toNumber(
+            alignedCountryTotals?.total_current_net_sales ?? mtdTotals?.total_current_net_sales
+        );
+        if (!Number.isFinite(mtdNetSales)) return 0;
+
+        const mtdNetSalesDisplay = convertToDisplayCurrency(
+            mtdNetSales,
+            platform === "global" ? "USD" : biSourceCurrency
+        );
+        const priorDaySales = points
+            .filter((point) => point.date < salesDataEndISO)
+            .reduce((total, point) => total + toNumber(point.net_sales), 0);
+        return mtdNetSalesDisplay - priorDaySales;
+    }, [
+        biDailySeriesHome,
+        isCurrentPointAllowed,
+        salesDataEndISO,
+        comparisonPeriod,
+        selectedStartDay,
+        selectedEndDay,
+        biAlignedTotals,
+        platform,
+        selectedMarketplace,
+        convertToDisplayCurrency,
+        biSourceCurrency,
+    ]);
 
 
     const last30CurrentSkuTotal = useMemo(() => {
@@ -7297,10 +7341,10 @@ export default function DashboardPage() {
             periods: biPeriods ?? liveBiPayload?.periods,
             aligned_totals: biAlignedTotals ?? liveBiPayload?.aligned_totals,
         };
-        const cacheEntry = { payload, totals: biAlignedTotals };
+        const cacheEntry = { payload, totals: biAlignedTotals, dailySeriesHome: biDailySeriesHome };
         fullMtdBiPayloadCacheRef.current = cacheEntry;
         mtdPayloadCacheRef.current = cacheEntry;
-    }, [comparisonPeriod, rangeActive, biDailySeries, liveBiPayload, biPeriods, biAlignedTotals]);
+    }, [comparisonPeriod, rangeActive, biDailySeries, liveBiPayload, biPeriods, biAlignedTotals, biDailySeriesHome]);
     const restoreFullMtdBiPayload = useCallback(() => {
         const cached = fullMtdBiPayloadCacheRef.current;
         if (!cached) return false;
