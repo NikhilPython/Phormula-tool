@@ -120,6 +120,30 @@ export default function DashboardLiveSalesTab({
     const RangePicker = DashboardRangePicker;
     const useSelectedPeriodCards = comparisonPeriod === "last30";
     const selectedPeriodPreviousLabel = useSelectedPeriodCards ? "Previous 30 days" : prevLabel;
+    const clearSelectedMtdRange = async () => {
+        const hadSelectedRange = selectedStartDay != null || selectedEndDay != null;
+        if (!hadSelectedRange) return;
+
+        isRangeChangeRef.current = true;
+        setSelectedStartDay(null);
+        setSelectedEndDay(null);
+        setBiError(null);
+
+        try {
+            const restoredFullMtd = await loadRangeFromCache(null, null);
+            if (restoredFullMtd) return;
+
+            await fetchLiveBiPayload({
+                startDay: null,
+                endDay: null,
+                generateInsights: false,
+                skipLoader: false,
+                dataOnlyRefresh: false,
+            });
+        } catch {
+            // fetchLiveBiPayload records and displays its own error state.
+        }
+    };
     const formatAmountWithPct = (
         amount: number | null | undefined,
         pct: number | null | undefined,
@@ -219,16 +243,7 @@ export default function DashboardLiveSalesTab({
                                                 });
 
                                             }}
-                                            onClear={() => {
-                                                setSelectedStartDay(null);
-                                                setSelectedEndDay(null);
-                                                setBiError(null);
-                                            }}
-                                            onCloseReset={() => {
-                                                setSelectedStartDay(null);
-                                                setSelectedEndDay(null);
-                                                setBiError(null);
-                                            }}
+                                            onClear={clearSelectedMtdRange}
                                         />
                                     </div>
                                 )}

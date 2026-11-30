@@ -12,14 +12,12 @@ export default function DashboardRangePicker({
     label,
     onSubmit,
     onClear,
-    onCloseReset,
 }: {
     selectedStartDay: number | null;
     selectedEndDay: number | null;
     label: string;
     onSubmit: (s: number | null, e: number | null) => void;
     onClear: () => void;
-    onCloseReset: () => void;
 }) {
     const today = new Date();
     const yesterday = new Date(today);
@@ -104,18 +102,12 @@ export default function DashboardRangePicker({
 
             if (!el.contains(e.target as Node)) {
                 setShowCalendar(false);
-                setCalendarRange([{ startDate: null, endDate: null, key: "selection" }]);
-                setPendingStartDay(null);
-                setPendingEndDay(null);
-                setPendingStartDate(null);
-                setPendingEndDate(null);
-                onCloseReset();
             }
         };
 
         document.addEventListener("pointerdown", onPointerDown, true);
         return () => document.removeEventListener("pointerdown", onPointerDown, true);
-    }, [showCalendar, onCloseReset]);
+    }, [showCalendar]);
 
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
@@ -171,16 +163,6 @@ export default function DashboardRangePicker({
         setPendingStartDate(null);
         setPendingEndDate(null);
         onClear();
-    };
-
-    const closeAndReset = () => {
-        setCalendarRange([{ startDate: null, endDate: null, key: "selection" }]);
-        setPendingStartDay(null);
-        setPendingEndDay(null);
-        setPendingStartDate(null);
-        setPendingEndDate(null);
-        setShowCalendar(false);
-        onCloseReset();
     };
 
     return (
@@ -258,7 +240,7 @@ export default function DashboardRangePicker({
                             </button>
                             <button
                                 type="button"
-                                onClick={closeAndReset}
+                                onClick={() => setShowCalendar(false)}
                                 className="text-xs px-2 py-1 rounded text-charcoal-500 border border-charcoal-500"
                             >
                                 Close
