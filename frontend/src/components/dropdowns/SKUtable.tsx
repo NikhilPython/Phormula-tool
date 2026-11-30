@@ -1566,13 +1566,6 @@ const SKUtable: React.FC<SKUtableProps> = ({
         width: isMonthWiseView ? "9%" : "17%",
         tdClassName: "!whitespace-normal !text-clip break-words align-middle",
       },
-      ...(!isGlobalPage && !isMonthWiseView ? [{
-        key: "sku",
-        label: "SKU",
-        align: "left" as const,
-        width: "11%",
-        wideMinWidth: 155,
-      }] : []),
     ],
     [isGlobalPage, isMonthWiseView]
   );
@@ -1609,6 +1602,13 @@ const SKUtable: React.FC<SKUtableProps> = ({
         },
       ],
       expandedCols: [
+        ...(!isGlobalPage && !isMonthWiseView ? [{
+          key: "sku",
+          label: "SKU",
+          align: "left" as const,
+          width: "11%",
+          wideMinWidth: 155,
+        }] : []),
         {
           key: "units_sold",
           label: "Units Sold",
