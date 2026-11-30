@@ -2441,6 +2441,33 @@ export default function InventoryFlowPage() {
     router.push(`/profile/${countryName}/NA/NA`);
   };
 
+  const marketplaceToggle = countryName === 'global' && !isDemoMode ? (
+    <div
+      role="group"
+      aria-label="Inventory forecast marketplace"
+      className="inline-flex shrink-0 items-center rounded-xl border border-gray-300 bg-white p-1"
+    >
+      {(['global', 'uk', 'us'] as const).map((market) => {
+        const active = forecastViewCountry === market;
+        return (
+          <button
+            key={market}
+            type="button"
+            aria-pressed={active}
+            onClick={() => setForecastViewCountry(market)}
+            className={`min-w-[48px] rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+              active
+                ? 'bg-[#5EA68E] text-white shadow-sm'
+                : 'text-slate-800 hover:bg-slate-50'
+            }`}
+          >
+            {market === 'global' ? 'Global' : market.toUpperCase()}
+          </button>
+        );
+      })}
+    </div>
+  ) : null;
+
   return (
     <>
       <style jsx>{`
@@ -2575,6 +2602,7 @@ export default function InventoryFlowPage() {
 
               {(activeTab === 'dispatch' || activeTab === 'purchaseOrder') && (
                 <div className="flex flex-wrap items-center gap-3 justify-start md:justify-end">
+                  {marketplaceToggle}
                   <MonthYearPickerTable
                     month={sharedMonth}
                     year={sharedYear}
@@ -2594,32 +2622,7 @@ export default function InventoryFlowPage() {
                 className="w-fit shrink-0"
               />
 
-              {countryName === 'global' && !isDemoMode && (
-                <div
-                  role="group"
-                  aria-label="Inventory forecast marketplace"
-                  className="ml-auto inline-flex shrink-0 items-center rounded-xl border border-gray-300 bg-white p-1"
-                >
-                  {(['global', 'uk', 'us'] as const).map((market) => {
-                    const active = forecastViewCountry === market;
-                    return (
-                      <button
-                        key={market}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => setForecastViewCountry(market)}
-                        className={`min-w-[48px] rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
-                          active
-                            ? 'bg-[#5EA68E] text-white shadow-sm'
-                            : 'text-slate-800 hover:bg-slate-50'
-                        }`}
-                      >
-                        {market === 'global' ? 'Global' : market.toUpperCase()}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+              {activeTab === 'inventory' && marketplaceToggle}
 
               {(activeTab === 'dispatch' || activeTab === 'purchaseOrder') && (
                 <div className="ml-auto flex shrink-0 items-center gap-2">

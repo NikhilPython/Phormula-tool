@@ -11980,7 +11980,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
           </p>
         </div>
 
-        <div className="flex w-full mb-2 sm:mb-0 md:w-auto justify-start md:justify-end">
+        <div className="mb-2 flex w-full flex-wrap items-center justify-start gap-2 sm:mb-0 md:w-auto md:justify-end">
           {/* <PeriodFiltersTable
             range={range === "" ? "yearly" : (range as "monthly" | "quarterly" | "yearly")}
             selectedMonth={selectedMonth}
@@ -11992,6 +11992,17 @@ const Dropdowns: React.FC<DropdownsProps> = ({
             onQuarterChange={handleQuarterChange}
             onYearChange={handleYearChange}
           /> */}
+          {showFinanceMarket && (
+            <div role="group" aria-label="Financial marketplace" className="shrink-0">
+              <SegmentedToggle
+                value={financeMarket}
+                options={FINANCE_MARKET_OPTIONS}
+                onChange={setFinanceMarket}
+                textSizeClass="text-[10px] sm:text-xs 2xl:text-sm"
+                compact
+              />
+            </div>
+          )}
           <PeriodFiltersTable
             range={
               isRolling12Months &&
@@ -12100,17 +12111,6 @@ const Dropdowns: React.FC<DropdownsProps> = ({
                   Back to overview
                 </button>
               </div>
-              {showFinanceMarket && (
-                <div role="group" aria-label="Financial marketplace" className="flex justify-end pt-1">
-                  <SegmentedToggle
-                    value={financeMarket}
-                    options={FINANCE_MARKET_OPTIONS}
-                    onChange={setFinanceMarket}
-                    textSizeClass="text-[10px] sm:text-xs 2xl:text-sm"
-                    compact
-                  />
-                </div>
-              )}
             </div>
 
             {/* ===================== SUMMARY CARDS (OPTIONAL: ALWAYS SHOW) ===================== */}
