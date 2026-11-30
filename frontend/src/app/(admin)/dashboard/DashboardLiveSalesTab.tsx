@@ -889,7 +889,9 @@ export default function DashboardLiveSalesTab({
                             currentReimbursement={finalTargetsReimbursement.current}
                             previousReimbursement={finalTargetsReimbursement.previous}
                             biAlignedTotals={shouldShowDummyUi ? null : salesTargetBiAlignedTotals}
-                            biEnabled={shouldShowDummyUi ? false : biCardsReady}
+                            // Range totals are already supplied through the range-aware KPI props.
+                            // Don't let the asynchronously refreshed BI aggregate replace them.
+                            biEnabled={shouldShowDummyUi ? false : biCardsReady && !rangeActive}
                             currentMonthLabel={formattedMonthYear}
                             previousMonthLabel={prevLabel}
                             currentMonthName={currentDisplayMonth.monthName}

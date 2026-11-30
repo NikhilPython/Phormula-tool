@@ -5572,8 +5572,7 @@ export default function DashboardPage() {
     const refreshStorageKey = useMemo(() => [
         "phormula:dashboard-refresh:v1", String(platform),
         String(activeDateRegion), String(currYear), String(currMonthName),
-        String(selectedStartDay ?? "all"), String(selectedEndDay ?? "all"),
-    ].join(":"), [platform, activeDateRegion, currYear, currMonthName, selectedStartDay, selectedEndDay]);
+    ].join(":"), [platform, activeDateRegion, currYear, currMonthName]);
     // The server is authoritative, including after logout (which can clear storage).
     // Lock on the very first render until the authenticated status lookup resolves.
     const refreshScope = useMemo(() => ({
@@ -5582,9 +5581,7 @@ export default function DashboardPage() {
         region: String(activeDateRegion || ""),
         month: monthToNumber(currMonthName.toLowerCase()),
         year: currYear,
-        startDay: selectedStartDay,
-        endDay: selectedEndDay,
-    }), [platform, activeDateRegion, currMonthName, currYear, selectedStartDay, selectedEndDay]);
+    }), [platform, activeDateRegion, currMonthName, currYear]);
     const [refreshStatusChecking, setRefreshStatusChecking] = useState(true);
     const [verifiedRefreshScope, setVerifiedRefreshScope] = useState<string | null>(null);
     const [trackedRefreshId, setTrackedRefreshId] = useState<string | null>(null);
@@ -10103,20 +10100,41 @@ export default function DashboardPage() {
     ]);
 
     const targetKpisFromBi = useMemo(() => {
-        if (!rangeActive || !liveBiPayload) return null;
+        if (!rangeActive) return null;
+
+        const rangeCurrentSales = biSelectedRangeTotals
+            ? convertToDisplayCurrency(
+                biSelectedRangeTotals.current.netSales,
+                platform === "global" ? "USD" : biSourceCurrency
+            )
+            : liveBiPayload?.period_sales_home;
+        const rangePreviousSales = biSelectedRangeTotals
+            ? convertToDisplayCurrency(
+                biSelectedRangeTotals.previous.netSales,
+                platform === "global" ? "USD" : biSourceCurrency
+            )
+            : liveBiPayload?.last_month_to_date_home;
+        if (!liveBiPayload && !biSelectedRangeTotals) return null;
 
         return {
-            todayHome: liveBiPayload.today_sales_home ?? 0,
-            mtdHome: liveBiPayload.period_sales_home ?? 0, // range total (or MTD if no range)
-            lastMonthTotalHome: liveBiPayload.last_month_total_home ?? 0,
-            lastMonthToDateHome: liveBiPayload.last_month_to_date_home ?? 0,
+            todayHome: liveBiPayload?.today_sales_home ?? 0,
+            mtdHome: rangeCurrentSales ?? 0,
+            lastMonthTotalHome: liveBiPayload?.last_month_total_home ?? 0,
+            lastMonthToDateHome: rangePreviousSales ?? 0,
 
             reimbursement: {
-                current: liveBiPayload.reimbursement_current_home ?? 0,
-                previous: liveBiPayload.reimbursement_previous_home ?? 0,
+                current: liveBiPayload?.reimbursement_current_home ?? 0,
+                previous: liveBiPayload?.reimbursement_previous_home ?? 0,
             },
         };
-    }, [rangeActive, liveBiPayload]);
+    }, [
+        rangeActive,
+        liveBiPayload,
+        biSelectedRangeTotals,
+        convertToDisplayCurrency,
+        platform,
+        biSourceCurrency,
+    ]);
 
     const readCountryCache = useCallback(
         (country: "uk" | "us") => {
@@ -10151,7 +10169,7 @@ export default function DashboardPage() {
     const targets_mtdHome =
         platform === "global"
             ? globalTargetCardTotals.currentNetSales
-            : targetKpisFromBi?.mtdHome || stats_mtdHome;
+            : targetKpisFromBi?.mtdHome ?? stats_mtdHome;
 
     const targets_lastMonthTotalHome =
         platform === "global"
@@ -10161,7 +10179,7 @@ export default function DashboardPage() {
     const targets_lastMonthToDateHome =
         platform === "global"
             ? globalTargetCardTotals.previousNetSales
-            : targetKpisFromBi?.lastMonthToDateHome || stats_lastMtdHome;
+            : targetKpisFromBi?.lastMonthToDateHome ?? stats_lastMtdHome;
 
     const targets_reimbursement = useMemo(() => {
         if (platform === "global") {
