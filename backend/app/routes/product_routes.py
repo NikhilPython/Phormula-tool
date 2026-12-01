@@ -22,7 +22,11 @@ from sqlalchemy import text
 import pandas as pd
 from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
 from datetime import date, datetime, timezone
-from app.utils.fba_fee_calculator import estimate_fba_fee, number as fba_number, resolve_fba_measurements
+from app.utils.fba_fee_calculator import (
+    estimate_fba_fee, estimate_uk_fba_fee, estimate_delivery_chargeback,
+    number as fba_number, resolve_fba_measurements,
+)
+from app.utils.uk_referral_fee_calculator import calculate_uk_referral_fee
 from app.utils.dashboard_card_metrics import (
     add_per_unit_fields,
     build_pnl_card_metrics,
@@ -70,12 +74,37 @@ MONTHS = [
     "january", "february", "march", "april", "may", "june",
     "july", "august", "september", "october", "november", "december"
 ]
-EXPENSE_RECONCILIATION_CACHE_VERSION = "expense_reconciliation_v32_unavailable_fba_zero_totals"
+EXPENSE_RECONCILIATION_CACHE_VERSION = "expense_reconciliation_v36_fba_delivery_and_uk_rates"
+UK_REFERRAL_CACHE_VERSION = "expense_reconciliation_v36_uk_fba_delivery_and_rates"
 US_MINIMUM_REFERRAL_FEE_PER_UNIT = Decimal("0.30")
-UK_FBA_SURCHARGE_START = date(2026, 4, 17)
-UK_FBA_SURCHARGE_INCREASE = date(2026, 11, 2)
 _expense_reconciliation_locks = {}
 _expense_reconciliation_locks_guard = threading.Lock()
+
+
+def _reconciliation_cache_version(country):
+    if str(country or "").strip().lower() in {"uk", "global"}:
+        return UK_REFERRAL_CACHE_VERSION
+    return EXPENSE_RECONCILIATION_CACHE_VERSION
+
+
+def _recalculate_uk_referral_source_fees(frame, user_id):
+    """Rebuild all UK source fees before order grouping, including saved answers."""
+    from app.models.user_models import Product
+
+    frame = frame.copy()
+    products = Product.query.filter(
+        Product.user_id == user_id,
+        Product.marketplace_id == "A1F83G8C2ARO7P",
+        Product.sku.in_(frame["sku"].dropna().astype(str).str.strip().unique().tolist()),
+    ).all() if not frame.empty else []
+    channels = {str(product.sku).strip(): product.fulfillment_channel for product in products}
+    estimates = [
+        calculate_uk_referral_fee(row, channels.get(str(row.get("sku", "")).strip()))
+        for row in frame.to_dict("records")
+    ]
+    for index, column in enumerate(("total_value", "referral_fee", "answer")):
+        frame[column] = [estimate[index] for estimate in estimates]
+    return frame
 
 
 def _restore_reconciliation_product_names(frame, user_id, country, monthly_rows=None):
@@ -169,35 +198,17 @@ def _recalculate_fba_source_fees(frame, user_id, country):
         "package_dimensions", "package_weight_value", "package_weight_unit", "attributes",
     )
     catalog = {p.sku: {field: getattr(p, field) for field in fields} for p in products}
-    uk_fee_per_unit = {}
-    if marketplace == "A1F83G8C2ARO7P" and not frame.empty:
-        fee_rows = Fee.query.filter(
-            Fee.user_id == user_id,
-            Fee.marketplace_id == marketplace,
-            Fee.sku.in_(frame["sku"].dropna().astype(str).str.strip().unique().tolist()),
-        ).all()
-        uk_fee_per_unit = {
-            str(fee.sku).strip(): (
-                fba_number(fee.expected_domestic_fulfilment_fee_per_unit),
-                (
-                    getattr(fee, "synced_at", None)
-                    or getattr(fee, "updated_at", None)
-                    or getattr(fee, "created_at", None)
-                ),
-            )
-            for fee in fee_rows
-            if fba_number(fee.expected_domestic_fulfilment_fee_per_unit) is not None
-        }
-    if catalog and str(country or "").strip().lower() == "us":
-        preview_fields = ("user_id", "sku", "asin", "marketplace_id", "longest_side", "median_side",
-                          "shortest_side", "unit_of_dimension", "item_package_weight", "unit_of_weight")
-        previews = Fee.query.filter(
-            Fee.user_id == user_id, Fee.marketplace_id == marketplace,
-            Fee.sku.in_(list(catalog)),
-        ).all()
-        for preview in previews:
-            catalog[preview.sku] = resolve_fba_measurements(
-                catalog[preview.sku], {field: getattr(preview, field) for field in preview_fields},
+    preview_fields = ("user_id", "sku", "asin", "marketplace_id", "longest_side", "median_side",
+                      "shortest_side", "unit_of_dimension", "item_package_weight", "unit_of_weight")
+    previews = Fee.query.filter(
+        Fee.user_id == user_id, Fee.marketplace_id == marketplace,
+        Fee.sku.in_(list(catalog)),
+    ).all() if catalog else []
+    for preview in previews:
+        sku = str(preview.sku).strip()
+        if sku in catalog:
+            catalog[sku] = resolve_fba_measurements(
+                catalog[sku], {field: getattr(preview, field) for field in preview_fields},
             )
     amounts, reasons = [], []
     for row in frame.to_dict("records"):
@@ -206,62 +217,42 @@ def _recalculate_fba_source_fees(frame, user_id, country):
         price = sales / quantity if sales is not None and quantity and quantity > 0 else None
         raw_date = next((row.get(key) for key in ("shipment_date", "posted_date", "date_time", "date")
                          if pd.notna(row.get(key)) and row.get(key)), None)
-        timestamp = pd.to_datetime(raw_date, errors="coerce")
+        # Settlement exports use local suffixes such as PDT/PST. Pandas versions
+        # disagree about these abbreviations; the fee uses the reported local
+        # shipment date, so remove the suffix before parsing rather than losing
+        # the entire date or shifting a midnight shipment to another day.
+        date_input = re.sub(r"\s+(?:PDT|PST|GMT|BST|UTC)$", "", raw_date, flags=re.IGNORECASE) if isinstance(raw_date, str) else raw_date
+        timestamp = pd.to_datetime(date_input, errors="coerce")
         shipped_on = timestamp.date() if pd.notna(timestamp) else None
         channel = next((row.get(key) for key in ("fulfillment", "fulfilment", "fulfillment_channel")
                         if pd.notna(row.get(key)) and str(row.get(key)).strip().lower()
                         not in {"", "none", "null", "nan", "0", "0.0"}), None)
+        product = catalog.get(str(row.get("sku", "")).strip())
+        channel = str(channel or (product or {}).get("fulfillment_channel") or "").strip().upper()
         if marketplace == "A1F83G8C2ARO7P":
-            transaction_type = str(row.get("type") or "order").strip().lower()
-            normalized_channel = str(
-                channel or catalog.get(str(row.get("sku", "")).strip(), {}).get("fulfillment_channel") or ""
-            ).strip().upper()
-            if transaction_type not in {"order", "shipment", "shipped", "sale"}:
-                amount, reason = 0.0, "not_fulfillment_sale"
-            elif quantity is None or quantity <= 0:
-                amount, reason = (0.0, "no_shipped_units") if quantity == 0 else (None, "invalid_quantity")
-            elif normalized_channel in {"MERCHANT", "MFN", "FBM", "DEFAULT", "SELLER"}:
-                amount, reason = 0.0, "merchant_fulfilled"
-            else:
-                fee_preview = uk_fee_per_unit.get(str(row.get("sku", "")).strip())
-                if fee_preview is None:
-                    amount, reason = None, "missing_uk_fee_preview"
-                elif shipped_on is None:
-                    amount, reason = None, "missing_shipment_date"
-                elif fee_preview[1] is None:
-                    amount, reason = None, "missing_uk_fee_preview_date"
-                else:
-                    fee_per_unit, preview_synced_at = fee_preview
-                    preview_date = pd.to_datetime(preview_synced_at, errors="coerce")
-                    if pd.isna(preview_date):
-                        amount, reason = None, "missing_uk_fee_preview_date"
-                    else:
-                        preview_date = preview_date.date()
-                        target_surcharge = (
-                            Decimal("0.02") if shipped_on >= UK_FBA_SURCHARGE_INCREASE
-                            else Decimal("0.015") if shipped_on >= UK_FBA_SURCHARGE_START
-                            else Decimal("0")
-                        )
-                        preview_surcharge = (
-                            Decimal("0.02") if preview_date >= UK_FBA_SURCHARGE_INCREASE
-                            else Decimal("0.015") if preview_date >= UK_FBA_SURCHARGE_START
-                            else Decimal("0")
-                        )
-                        base_fee = fee_per_unit / (Decimal("1") + preview_surcharge)
-                        historical_fee = base_fee * (Decimal("1") + target_surcharge)
-                        amount = float(
-                            historical_fee.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-                            * quantity
-                        )
-                        reason = "uk_fee_preview_historical_surcharge_adjusted"
-            amounts.append(amount)
-            reasons.append(reason)
-            continue
-        amount, reason = estimate_fba_fee(
-            catalog.get(str(row.get("sku", "")).strip()), quantity=quantity,
-            unit_price=price, shipped_on=shipped_on, marketplace_id=marketplace,
-            fulfillment_channel=channel, transaction_type=row.get("type", "order"),
-        )
+            # UK low-price eligibility uses the VAT-inclusive item price after
+            # item promotions, with free-delivery rebates offset separately.
+            # Referral's fee base uses these same signed tax/promotion inputs.
+            item_price_row = {**row, "gift_wrap_credits": 0, "giftwrap_credits_tax": 0}
+            price = calculate_uk_referral_fee(item_price_row, channel)[0] if quantity and quantity > 0 else None
+            amount, reason = estimate_uk_fba_fee(
+                product, quantity=quantity, unit_price=price, shipped_on=shipped_on,
+                fulfillment_channel=channel, transaction_type=row.get("type", "order"),
+            )
+        else:
+            amount, reason = estimate_fba_fee(
+                product, quantity=quantity, unit_price=price, shipped_on=shipped_on,
+                marketplace_id=marketplace, fulfillment_channel=channel,
+                transaction_type=row.get("type", "order"),
+            )
+        # The importer includes ShippingChargeback in fba_fees. Compare the
+        # same components, adding delivery once per row rather than per unit.
+        sale = str(row.get("type") or "order").strip().lower() in {"order", "shipment", "shipped", "sale"}
+        if amount is not None and sale and channel in {"AMAZON", "AMAZON_EU", "AMAZON_NA", "AFN", "FBA"}:
+            delivery, delivery_basis = estimate_delivery_chargeback(row)
+            amount = float(Decimal(str(amount)) + Decimal(str(delivery)))
+            if delivery:
+                reason += "; " + delivery_basis
         amounts.append(amount)
         reasons.append(reason)
     frame["fbaanswer"] = pd.Series(amounts, index=frame.index, dtype="float64")
@@ -287,7 +278,9 @@ def _fba_refund_records(frame):
             "sku": str(row.get("sku", "") or ""),
             "product_name": str(row.get("product_name", "") or ""),
             "units": -float(abs(units)), "fba_quantity": -float(abs(units)),
-            "fba_fees_charged": float(charged), "fba_fees_applicable": None,
+            # A posted credit reduces both period columns; it is not an
+            # independently estimated fulfilment charge or an order variance.
+            "fba_fees_charged": float(charged), "fba_fees_applicable": float(charged),
             "fba_estimate_status": "refund_credit_not_comparable", "status": "noreferallfee",
         })
     return records
@@ -890,6 +883,7 @@ def _materialize_expense_reconciliation_table(
                 })
             )
 
+        pnl_referral_charged_by_sku = pd.Series(dtype="float64")
         if sku_monthly_rows and not rows.empty:
             monthly_df = pd.DataFrame(sku_monthly_rows).copy()
             if "sku" in monthly_df.columns:
@@ -927,6 +921,10 @@ def _materialize_expense_reconciliation_table(
                         "_expense_referral_fees_charged",
                     ]
                 ].sum()
+                # These are the same net selling fees shown in P&L, including
+                # refund credits. Order diagnostics below exclude refunds and
+                # must not replace these period totals with shipment-only fees.
+                pnl_referral_charged_by_sku = monthly_totals["_expense_referral_fees_charged"]
                 row_sku_keys = rows["sku"].fillna("").astype(str).str.strip().str.lower()
                 mapped_units = row_sku_keys.map(monthly_totals["_expense_units"])
                 mapped_net_sales = row_sku_keys.map(monthly_totals["_expense_net_sales"])
@@ -1017,6 +1015,7 @@ def _materialize_expense_reconciliation_table(
                 "_sku_key",
                 as_index=True,
             )["referral_fees_charged"].sum()
+            corrected_charged_by_sku.update(pnl_referral_charged_by_sku)
             row_sku_keys = rows["sku"].fillna("").astype(str).str.strip().str.lower()
             mapped_corrected_charged = row_sku_keys.map(corrected_charged_by_sku)
             rows.loc[
@@ -1025,6 +1024,37 @@ def _materialize_expense_reconciliation_table(
             ] = mapped_corrected_charged[mapped_corrected_charged.notna()]
 
             status_rows = status_rows.drop(columns=["_sku_key"])
+
+        # Period charged fees already include posted referral credits from
+        # refunds. Apply those same ledger credits to the gross shipment
+        # estimate, so Applicable and Charged compare the same transactions.
+        # Do not infer a credit from their difference: genuine order variances
+        # must remain visible even when no refund credit was posted.
+        if fba_adjustments_df is not None and not fba_adjustments_df.empty:
+            referral_refunds = fba_adjustments_df.copy()
+            refund_types = referral_refunds.get(
+                "type", pd.Series("", index=referral_refunds.index)
+            ).fillna("").astype(str).str.strip().str.lower()
+            referral_refunds = referral_refunds.loc[refund_types.eq("refund")].copy()
+            if "sku" in referral_refunds.columns and "selling_fees" in referral_refunds.columns:
+                referral_refunds["_sku_key"] = (
+                    referral_refunds["sku"].fillna("").astype(str).str.strip().str.lower()
+                )
+                referral_refunds["_credit"] = pd.to_numeric(
+                    referral_refunds["selling_fees"], errors="coerce"
+                ).fillna(0)
+                credits_by_sku = referral_refunds.groupby("_sku_key")["_credit"].sum()
+                row_sku_keys = rows["sku"].fillna("").astype(str).str.strip().str.lower()
+                credits = row_sku_keys.map(credits_by_sku).fillna(0)
+                rows["referral_fees_applicable"] = (
+                    rows["referral_fees_applicable"] - credits
+                ).round(2)
+                # If no P&L row is available, net the shipment charge here too.
+                # P&L values must not have their credits subtracted twice.
+                without_pnl = ~row_sku_keys.isin(pnl_referral_charged_by_sku.index)
+                rows.loc[without_pnl, "referral_fees_charged"] = (
+                    rows.loc[without_pnl, "referral_fees_charged"] - credits[without_pnl]
+                ).round(2)
 
         if not rows.empty:
             total = {
@@ -1202,8 +1232,17 @@ def _materialize_expense_reconciliation_table(
         cached_status_rows["fba_fees_applicable"] = float("nan")
 
     if fba_adjustments_df is not None and not fba_adjustments_df.empty:
+        refund_records = _fba_refund_records(fba_adjustments_df)
+        credits_by_sku = {}
+        for record in refund_records:
+            sku_key = str(record["sku"]).strip().lower()
+            credits_by_sku[sku_key] = credits_by_sku.get(sku_key, 0.0) + record["fba_fees_applicable"]
+        is_grand = rows["product_name"].eq("Grand Total")
+        sku_keys = rows["sku"].fillna("").astype(str).str.strip().str.lower()
+        rows.loc[~is_grand, "fba_fees_applicable"] += sku_keys[~is_grand].map(credits_by_sku).fillna(0)
+        rows.loc[is_grand, "fba_fees_applicable"] += sum(credits_by_sku.values())
         cached_status_rows = pd.concat([
-            cached_status_rows, pd.DataFrame(_fba_refund_records(fba_adjustments_df)),
+            cached_status_rows, pd.DataFrame(refund_records),
         ], ignore_index=True)
 
     create_database_if_not_exists(db_url2)
@@ -1225,7 +1264,7 @@ def _materialize_expense_reconciliation_table(
         for cached_table_name in (table_name, status_table_name):
             conn.execute(text(
                 f'COMMENT ON TABLE public."{cached_table_name}" '
-                f"IS '{EXPENSE_RECONCILIATION_CACHE_VERSION}'"
+                f"IS '{_reconciliation_cache_version(country)}'"
             ))
 
     return {
@@ -1272,7 +1311,7 @@ def _load_expense_reconciliation_table(*, user_id, country, month, year, range_,
                     cached_table_name,
                     schema="public",
                 ).get("text")
-                if table_comment != EXPENSE_RECONCILIATION_CACHE_VERSION:
+                if table_comment != _reconciliation_cache_version(country):
                     return None
             rows = pd.read_sql(text(f'SELECT * FROM "{table_name}"'), conn)
             status_rows = pd.read_sql(text(f'SELECT * FROM "{status_table_name}"'), conn)
@@ -1704,7 +1743,8 @@ def _expense_reconciliation_api_response(
                 "product_name": str(row.get("product_name", "") or ""),
                 "fba_quantity": float(row.get("units", 0) or 0),
                 "fba_fees": float(row.get("fba_fees_charged", 0) or 0),
-                "fbaanswer": None, "fba_estimate_status": "refund_credit_not_comparable",
+                "fbaanswer": _nullable_fee(row.get("fba_fees_applicable")),
+                "fba_estimate_status": "refund_credit_not_comparable",
                 "transaction_type": "Refund",
             })
             continue
@@ -4886,15 +4926,6 @@ def get_table_data(file_name):
         else:
             df["errorstatus"] = ""
 
-        # Preserve which expected referral fees were actually supplied. Filling
-        # nulls below is useful for other calculations, but a missing UK source
-        # answer must be recalculated from the order instead of treated as £0.
-        source_answer_mask = (
-            pd.to_numeric(df["answer"], errors="coerce").notna()
-            if "answer" in df.columns
-            else pd.Series(False, index=df.index)
-        )
-
         numeric_cols = [
             "product_sales", "shipping_credits", "gift_wrap_credits", "promotional_rebates", "other",
             "selling_fees", "answer", "difference", "quantity", "return_quantity",
@@ -4934,7 +4965,6 @@ def get_table_data(file_name):
         df["total_quantity"] = pd.to_numeric(df["total_quantity"], errors="coerce").fillna(0).clip(lower=0)
 
         reconciliation_country = str(country or "").strip().lower()
-        source_answer_available = "answer" in df.columns
         fba_adjustments_df = df.loc[
             df.get("type", pd.Series("", index=df.index)).astype(str).str.strip().str.lower().eq("refund")
         ].copy()
@@ -4969,59 +4999,7 @@ def get_table_data(file_name):
         df = _recalculate_fba_source_fees(df, user_id, country)
 
         if reconciliation_country == "uk":
-            # Repair only rows whose source report omitted the expected fee.
-            # UK referral fees use the buyer-paid amount (item price, tax,
-            # delivery and promotion adjustments) and the supplied category
-            # rate; keep valid source answers unchanged.
-            missing_answer = ~source_answer_mask.reindex(df.index, fill_value=False)
-            if missing_answer.any():
-                fallback_qty = pd.to_numeric(
-                    df.get("quantity", pd.Series(0, index=df.index)),
-                    errors="coerce",
-                ).fillna(0).where(lambda values: values != 0, 1)
-                referral_rates = pd.to_numeric(
-                    df.get("referral_fee", pd.Series(0, index=df.index)),
-                    errors="coerce",
-                ).fillna(0)
-                buyer_paid = pd.Series(0.0, index=df.index)
-                for column in (
-                    "product_sales",
-                    "product_sales_tax",
-                    "shipping_credits",
-                    "gift_wrap_credits",
-                    "promotional_rebates",
-                ):
-                    buyer_paid = buyer_paid.add(
-                        pd.to_numeric(df.get(column, 0), errors="coerce").fillna(0)
-                        if isinstance(df.get(column, 0), pd.Series)
-                        else float(df.get(column, 0) or 0),
-                        fill_value=0,
-                    )
-                unit_values = buyer_paid.div(fallback_qty).clip(lower=0)
-                per_unit_estimate = [
-                    max(
-                        float((
-                            Decimal(str(unit_value)) * Decimal(str(rate)) / Decimal("100")
-                        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
-                        0.25,
-                    ) if rate > 0 and unit_value > 0 else 0.0
-                    for unit_value, rate in zip(unit_values, referral_rates)
-                ]
-                calculated_answers = pd.Series(
-                    [
-                        fee * quantity if sales != 0 else 0.0
-                        for fee, quantity, sales in zip(
-                            per_unit_estimate,
-                            fallback_qty,
-                            pd.to_numeric(
-                                df.get("product_sales", pd.Series(0, index=df.index)),
-                                errors="coerce",
-                            ).fillna(0),
-                        )
-                    ],
-                    index=df.index,
-                )
-                df.loc[missing_answer, "answer"] = calculated_answers.loc[missing_answer]
+            df = _recalculate_uk_referral_source_fees(df, user_id)
 
         if reconciliation_country in {"us", "uk"} and "order_id" in df.columns:
             order_ids = df["order_id"].fillna("").astype(str).str.strip()
@@ -5170,51 +5148,8 @@ def get_table_data(file_name):
             )
 
             if reconciliation_country == "uk":
-                for column in (
-                    "product_sales",
-                    "product_sales_tax",
-                    "shipping_credits",
-                    "promotional_rebates",
-                    "referral_fee",
-                ):
-                    if column not in df.columns:
-                        df[column] = 0
-                    df[column] = pd.to_numeric(df[column], errors="coerce").fillna(0)
-
-                qty_for_calc = pd.to_numeric(df["quantity"], errors="coerce").fillna(0)
-                qty_for_calc = qty_for_calc.where(qty_for_calc != 0, 1)
-                applicable_base = (
-                    df["product_sales"]
-                    + df["product_sales_tax"]
-                    + df["shipping_credits"]
-                    + pd.to_numeric(
-                        df.get("gift_wrap_credits", pd.Series(0, index=df.index)),
-                        errors="coerce",
-                    ).fillna(0)
-                    + df["promotional_rebates"]
-                )
-                df["total_value"] = [
-                    _round_half_up(base / quantity)
-                    for base, quantity in zip(applicable_base, qty_for_calc)
-                ]
-                if source_answer_available:
-                    df["answer"] = pd.to_numeric(df["answer"], errors="coerce").fillna(0)
-                else:
-                    applicable_per_unit = [
-                        max(
-                            _round_half_up(total_value * (rate / 100.0)),
-                            0.25,
-                        ) if rate > 0 else 0.0
-                        for total_value, rate in zip(df["total_value"], df["referral_fee"])
-                    ]
-                    df["answer"] = [
-                        fee * quantity if product_sales != 0 else 0.0
-                        for fee, quantity, product_sales in zip(
-                            applicable_per_unit,
-                            qty_for_calc,
-                            df["product_sales"],
-                        )
-                    ]
+                # UK fees were rebuilt per source shipment, before grouping.
+                # Do not replace those answers with legacy import calculations.
                 charged_for_diff = pd.to_numeric(
                     df["selling_fees"],
                     errors="coerce",

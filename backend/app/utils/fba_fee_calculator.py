@@ -1,4 +1,4 @@
-"""Independent US standard-size, non-apparel FBA fulfillment estimates.
+"""Independent US/UK non-apparel FBA fulfillment estimates.
 
 Rates: Amazon 2026 US FBA fulfillment fee changes, checked 2026-10-05:
 https://sellercentral.amazon.com/help/hub/reference/external/GABBX6GZPA8MSZGW
@@ -18,6 +18,7 @@ from pathlib import Path
 
 D = Decimal
 US_MARKETPLACE = "ATVPDKIKX0DER"
+UK_MARKETPLACE = "A1F83G8C2ARO7P"
 VERIFIED_MEASUREMENTS = None
 NON_APPAREL_TYPES = {
     "BEAUTY", "CONDITIONER", "SKIN_CLEANING_AGENT", "SKIN_CLEANING_WIPE",
@@ -132,6 +133,109 @@ def resolve_fba_measurements(product, fee_preview=None):
     return product
 
 
+def estimate_uk_fba_fee(product, *, quantity, unit_price, shipped_on,
+                        fulfillment_channel=None, transaction_type="order"):
+    """UK domestic 2026 non-apparel envelope/parcel rates, in GBP.
+
+    Beauty retains the VAT-inclusive GBP10 Low-Price FBA boundary. Rates are
+    from Amazon's Europe 2026 rate card (pages 5-7), before fuel surcharge:
+    https://m.media-amazon.com/images/G/02/sell/images/261014-FBA-Rate-Card-EN.pdf
+    Current package measurements remain historical estimates; do not reuse a
+    single current preview amount for transactions in different price bands.
+    """
+    if str(transaction_type or "").strip().lower() not in {"order", "shipment", "shipped", "sale"}:
+        return 0.0, "not_fulfillment_sale"
+    units = number(quantity)
+    if units is None or units < 0 or units != units.to_integral_value():
+        return None, "invalid_quantity"
+    if units == 0:
+        return 0.0, "no_shipped_units"
+    channel = str(fulfillment_channel or (product or {}).get("fulfillment_channel") or "").strip().upper()
+    if channel in {"MERCHANT", "MFN", "FBM", "DEFAULT", "SELLER"}:
+        return 0.0, "merchant_fulfilled"
+    if channel not in {"AMAZON", "AMAZON_EU", "AFN", "FBA"}:
+        return None, "unrecognized_fulfillment_channel"
+    if not product or product.get("marketplace_id") != UK_MARKETPLACE:
+        return None, "missing_product_for_marketplace"
+    if isinstance(shipped_on, datetime):
+        shipped_on = shipped_on.date()
+    if not isinstance(shipped_on, date) or not date(2026, 1, 15) <= shipped_on <= date(2027, 1, 14):
+        return None, "unsupported_rate_date"
+    if str(product.get("product_type") or "").upper() not in NON_APPAREL_TYPES:
+        return None, "unsupported_product_type"
+    regulations = json_object(product.get("attributes")).get("supplier_declared_dg_hz_regulation") or []
+    if isinstance(regulations, dict):
+        regulations = [regulations]
+    if any(str(r.get("value", "")).lower() not in {"", "not_applicable", "none"}
+           for r in regulations if isinstance(r, dict)):
+        return None, "dangerous_goods_require_separate_rates"
+    price = number(unit_price)
+    if price is None or price <= 0:
+        return None, "missing_transaction_price"
+    product = resolve_fba_measurements(product)
+    dimensions = json_object(product.get("package_dimensions"))
+    inches = [_inches(dimensions.get(axis)) for axis in ("length", "width", "height")]
+    pounds = _pounds(product.get("package_weight_value"), product.get("package_weight_unit"))
+    if any(side is None for side in inches) or pounds is None:
+        return None, "missing_package_dimensions_or_weight"
+    longest, median, shortest = sorted((side * D("2.54") for side in inches), reverse=True)
+    grams = pounds * D("453.59237")
+    low = price <= 10
+    peak = shipped_on >= date(2026, 10, 15)
+    base = None
+    dim_grams = longest * median * shortest / D(5)
+    if longest <= 33 and median <= 23 and shortest <= D("2.5") and grams <= 460:
+        rates = [(20, "1.46", "1.83"), (40, "1.50", "1.87"), (60, "1.52", "1.89"),
+                 (80, "1.67", "2.07"), (100, "1.70", "2.08"), (210, "1.73", "2.10"),
+                 (460, "1.87", "2.16")]
+        base = next((D(row[1 if low else 2]) for row in rates if grams <= row[0]), None)
+    elif longest <= 33 and median <= 23 and shortest <= 6 and grams <= 960:
+        if shortest <= 4:
+            base = D("2.42") if low else D("2.79" if peak else "2.72")
+        else:
+            base = D("2.65") if low else D("3.01" if peak else "2.94")
+    elif (longest <= 35 and median <= 25 and shortest <= 12 and grams <= 3900
+          and ((low and grams <= 400) or dim_grams <= 2100)):
+        if low and grams <= 400:
+            base = D("2.67" if grams <= 150 else "2.70")
+        elif dim_grams <= 2100:
+            shipping_grams = max(grams, dim_grams)
+            parcel_rates = [(150, "2.91", "3.02"), (400, "3.00", "3.11"),
+                            (900, "3.04", "3.15"), (1400, "3.05", "3.16"),
+                            (1900, "3.25", "3.37"), (3900, "3.27", "3.39")]
+            base = next((D(row[2 if peak else 1]) for row in parcel_rates if shipping_grams <= row[0]), None)
+    elif longest <= 45 and median <= 34 and shortest <= 26 and grams <= 11900:
+        dim_grams = longest * median * shortest / D(5)
+        if dim_grams <= 7960:
+            shipping_grams = max(grams, dim_grams)
+            parcel_rates = [(150, "2.94", "3.05"), (400, "3.01", "3.12"),
+                            (900, "3.06", "3.18"), (1400, "3.26", "3.38"),
+                            (1900, "3.48", "3.61"), (2900, "3.49", "3.62"),
+                            (3900, "3.54", "3.67"), (5900, "3.56", "3.69"),
+                            (8900, "3.57", "3.70"), (11900, "3.58", "3.71")]
+            base = next((D(row[2 if peak else 1]) for row in parcel_rates if shipping_grams <= row[0]), None)
+    if base is None:
+        return None, "unsupported_uk_size_or_weight"
+    surcharge = D("1.02") if shipped_on >= date(2026, 11, 2) else D("1.015") if shipped_on >= date(2026, 4, 17) else D(1)
+    return float((base * surcharge).quantize(D("0.01"), rounding=ROUND_HALF_UP) * units), "uk_2026_package_rate_card_historical_estimate"
+
+
+def estimate_delivery_chargeback(row):
+    """Delivery expense included by our FBA ledger importer, once per source row.
+
+    Prefer a separate chargeback component when supplied. Legacy reports merge
+    item and delivery promotions, so their net-delivery amount is an estimate;
+    it must not be derived from the charged FBA fee or forced to match it.
+    Shipping taxes are separate ledger components, not fulfilment charges.
+    """
+    for key in ("shipping_chargeback", "shipping_chargebacks"):
+        if key in row and number(row.get(key)) is not None:
+            return float(abs(number(row[key]))), "delivery_chargeback_component"
+    shipping = number(row.get("shipping_credits")) or D(0)
+    promotions = number(row.get("promotional_rebates")) or D(0)
+    return float(max(shipping + min(promotions, D(0)), D(0))), "estimated_net_delivery_chargeback"
+
+
 def estimate_fba_fee(product, *, quantity, unit_price, shipped_on, marketplace_id,
                      fulfillment_channel=None, transaction_type="order"):
     """Return (total currency amount or None, explanation). Quantity is sold units.
@@ -177,7 +281,7 @@ def estimate_fba_fee(product, *, quantity, unit_price, shipped_on, marketplace_i
            for r in regulations if isinstance(r, dict)):
         return None, "dangerous_goods_require_separate_rates"
     price = number(unit_price)
-    if price is None or price < 0:
+    if price is None or price <= 0:
         return None, "missing_transaction_price"
     # Verified Amazon shipping measurements take precedence over current catalog
     # inputs only for the configured seller, SKU/ASIN, marketplace and period.
