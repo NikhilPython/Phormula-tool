@@ -3673,11 +3673,13 @@ export default function ReferralFeesDashboard(): JSX.Element {
       feeSummaryRows,
       productRows: skuTableAll as Record<string, any>[],
       ordersByStatus: allOrdersByStatus as Record<string, any>[],
+      fbaOrders: fbaOrders as Record<string, any>[],
       cardSummary: card6,
       totalFeeRow,
     });
   }, [
     allOrdersByStatus,
+    fbaOrders,
     card6,
     brandName,
     companyName,
