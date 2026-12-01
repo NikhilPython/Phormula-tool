@@ -28,6 +28,7 @@ export type SkuSheetModel = {
   columns: readonly string[];
   extraRows: string[][];
   headerRow: Record<string, string>;
+  headerGroups?: Record<string, string | null>;
   signRow?: Record<string, string>;   // ✅ optional
   rows: Array<Record<string, string | number>>;
   summaryRows: Array<Record<string, string | number> & { __bold?: boolean }>;

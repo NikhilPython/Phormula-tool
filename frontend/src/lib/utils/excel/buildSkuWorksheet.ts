@@ -13,6 +13,7 @@ const {
   columns: originalColumns,
   extraRows,
   headerRow,
+  headerGroups,
   signRow,
   rows,
   summaryRows,
@@ -269,16 +270,22 @@ cm2_profit: {
 },
 };
 
+const getGroupForColumn = (key: string) =>
+  headerGroups && Object.prototype.hasOwnProperty.call(headerGroups, key)
+    ? headerGroups[key] || undefined
+    : HEADER_META[key]?.group;
+
+const getSubHeaderForColumn = (key: string) =>
+  HEADER_META[key]?.subHeader || headerRow?.[key] || key;
+
 const groupHeaderValues = columns.map((k) => {
   const meta = HEADER_META[k];
-  if (!meta) return headerRow?.[k] ?? k;
-  return meta.group || meta.subHeader;
+  return getGroupForColumn(k) || meta?.subHeader || headerRow?.[k] || k;
 });
 
 const subHeaderValues = columns.map((k) => {
   const meta = HEADER_META[k];
-  if (!meta) return "";
-  return meta.group ? meta.subHeader : "";
+  return getGroupForColumn(k) ? getSubHeaderForColumn(k) : "";
 });
 
 const signValues = columns.map((k) => signRow?.[k] ?? "");
@@ -295,7 +302,7 @@ const signRowNo = signExcelRow.number;
 let c = 1;
 while (c <= columns.length) {
   const key = columns[c - 1];
-  const group = HEADER_META[key]?.group;
+  const group = getGroupForColumn(key);
 
   if (!group) {
     ws.mergeCells(groupHeaderRowNo, c, subHeaderRowNo, c);
@@ -306,7 +313,7 @@ while (c <= columns.length) {
   let end = c;
   while (
     end + 1 <= columns.length &&
-    HEADER_META[columns[end]]?.group === group
+    getGroupForColumn(columns[end]) === group
   ) {
     end++;
   }

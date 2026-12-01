@@ -11312,6 +11312,109 @@ export default function DashboardPage() {
                 };
             });
 
+            const availableExportColumns = Object.keys(dataRows[0] || {});
+            let exportColumnOrder = [...availableExportColumns];
+            const promotionColumns = ["Promotions", "Promotions %"];
+            const moveExportColumns = (
+                columnsToMove: string[],
+                anchorColumns: string[],
+                side: "before" | "after"
+            ) => {
+                const moving = columnsToMove.filter((column) => exportColumnOrder.includes(column));
+                if (!moving.length) return;
+                exportColumnOrder = exportColumnOrder.filter((column) => !moving.includes(column));
+                const anchorIndexes = anchorColumns
+                    .map((column) => exportColumnOrder.indexOf(column))
+                    .filter((index) => index >= 0);
+                const insertAt = anchorIndexes.length
+                    ? side === "before"
+                        ? Math.min(...anchorIndexes)
+                        : Math.max(...anchorIndexes) + 1
+                    : exportColumnOrder.length;
+                exportColumnOrder.splice(insertAt, 0, ...moving);
+            };
+
+            if (dashboardPromotionsPlacement.stage === "in_ads_spend") {
+                moveExportColumns(promotionColumns, ["Ads Spend"], "before");
+            } else if (
+                dashboardPromotionsPlacement.stage !== "in_net_sales" &&
+                dashboardPromotionsPlacement.stage !== "before_cm1" &&
+                dashboardPromotionsPlacement.stage !== "after_cm1"
+            ) {
+                moveExportColumns(promotionColumns, ["COGS"], "before");
+            } else if (
+                dashboardPromotionsPlacement.stage === "before_cm1" ||
+                dashboardPromotionsPlacement.stage === "after_cm1"
+            ) {
+                const promotionAnchorColumns: Record<string, string[]> = {
+                    sales: ["Gross Sales", "Sales - Refund", "Net Sales"],
+                    net_sales: ["Net Sales"],
+                    cogs: ["COGS"],
+                    marketplace_fees: ["Selling Fees", "FBA Fees", "Total Fees", "Marketplace Fees"],
+                    other_transactions: ["Net Taxes", "Net Credits", "Misc. Transactions", "Other Transactions", "Tax", "Credits", "Tax & Credits"],
+                    profit: ["CM1 Profit Per Unit", "CM1 Profit %", "CM1 Profit"],
+                    ads_spend: ["Sponsored Product", "Sponsored Display", "Ads Spend"],
+                    cm2_profit: ["CM2 Profit Per Unit", "CM2 Profit %", "CM2 Profit"],
+                };
+                const anchor = promotionAnchorColumns[dashboardPromotionsPlacement.anchor] || ["Net Sales"];
+                const moving = promotionColumns.filter((column) => exportColumnOrder.includes(column));
+                exportColumnOrder = exportColumnOrder.filter((column) => !moving.includes(column));
+                const anchorIndexes = anchor
+                    .map((column) => exportColumnOrder.indexOf(column))
+                    .filter((index) => index >= 0);
+                const salesEnd = ["Gross Sales", "Sales - Refund", "Net Sales"]
+                    .map((column) => exportColumnOrder.indexOf(column))
+                    .filter((index) => index >= 0);
+                const profitIndexes = ["CM1 Profit Per Unit", "CM1 Profit %", "CM1 Profit"]
+                    .map((column) => exportColumnOrder.indexOf(column))
+                    .filter((index) => index >= 0);
+                const requestedIndex = anchorIndexes.length
+                    ? dashboardPromotionsPlacement.side === "before"
+                        ? Math.min(...anchorIndexes)
+                        : Math.max(...anchorIndexes) + 1
+                    : exportColumnOrder.length;
+                let insertion = Math.max(
+                    requestedIndex,
+                    salesEnd.length ? Math.max(...salesEnd) + 1 : 0
+                );
+                const cm2Index = exportColumnOrder.indexOf("CM2 Profit Per Unit") >= 0
+                    ? exportColumnOrder.indexOf("CM2 Profit Per Unit")
+                    : exportColumnOrder.indexOf("CM2 Profit");
+                if (dashboardPromotionsPlacement.stage === "after_cm1") {
+                    if (profitIndexes.length) insertion = Math.max(insertion, Math.max(...profitIndexes) + 1);
+                    if (cm2Index >= 0) insertion = Math.min(insertion, cm2Index);
+                } else if (profitIndexes.length) {
+                    insertion = Math.min(insertion, Math.min(...profitIndexes));
+                }
+                exportColumnOrder.splice(insertion, 0, ...moving);
+            }
+
+            if (dashboardAmazonFeesPlacement.stage === "in_net_sales") {
+                moveExportColumns(["Selling Fees", "FBA Fees", "Total Fees", "Marketplace Fees"], ["Net Sales"], "before");
+                exportColumnOrder = exportColumnOrder.filter((column) => column !== "Total Fees" && column !== "Marketplace Fees");
+            }
+
+            const exportHeaderGroups: Record<string, string | null> = {};
+            if (dashboardAmazonFeesPlacement.stage === "in_net_sales") {
+                exportHeaderGroups["Selling Fees"] = "Sales";
+                exportHeaderGroups["FBA Fees"] = "Sales";
+            }
+            if (dashboardPromotionsPlacement.stage === "in_ads_spend") {
+                exportHeaderGroups["Promotions"] = "Ads Spend";
+                exportHeaderGroups["Promotions %"] = "Ads Spend";
+            } else if (dashboardPromotionsPlacement.stage === "in_net_sales") {
+                if (isUsPnlSkuLayout) {
+                    exportHeaderGroups["Promotions"] = "Sales";
+                    exportHeaderGroups["Promotions %"] = null;
+                } else {
+                    exportHeaderGroups["Promotions"] = "Promotions";
+                    exportHeaderGroups["Promotions %"] = "Promotions";
+                }
+            } else {
+                exportHeaderGroups["Promotions"] = "Promotions";
+                exportHeaderGroups["Promotions %"] = "Promotions";
+            }
+
             const visibilityAds =
                 n(totalRow?.brand_spend); // Visibility - Ads (-)
 
@@ -11566,6 +11669,8 @@ export default function DashboardPage() {
                 brandName: String(brandName || ""),
                 homeCurrencyCode: pnlMarketplace ? displayCurrency : profileHomeCurrency,
                 isUsLayout: isUsPnlSkuLayout,
+                columnOrder: exportColumnOrder,
+                headerGroups: exportHeaderGroups,
                 dataRows,
                 summaryRows,
             });
@@ -11596,6 +11701,8 @@ export default function DashboardPage() {
         userData,
         brandName,
         profileHomeCurrency,
+        dashboardPromotionsPlacement,
+        dashboardAmazonFeesPlacement,
     ]);
 
 

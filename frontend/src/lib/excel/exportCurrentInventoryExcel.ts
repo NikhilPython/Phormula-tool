@@ -647,6 +647,8 @@ export function exportPnLProductwiseBreakdownMtdExcel(params: {
 
   homeCurrencyCode?: string;
   isUsLayout?: boolean;
+  columnOrder?: string[];
+  headerGroups?: Record<string, string | null>;
   dataRows: Record<string, any>[];
 
   // ✅ now supports nested-like rows via indent + bold
@@ -663,13 +665,18 @@ export function exportPnLProductwiseBreakdownMtdExcel(params: {
     brandName,
     homeCurrencyCode,
     isUsLayout = false,
+    columnOrder,
+    headerGroups,
     dataRows,
     summaryRows,
   } = params;
 
   if (!dataRows?.length) return;
 
-  const headers = Object.keys(dataRows[0] || {});
+  const availableHeaders = Object.keys(dataRows[0] || {});
+  const headers = columnOrder?.length
+    ? columnOrder.filter((header) => availableHeaders.includes(header))
+    : availableHeaders;
   const headerCount = headers.length || 1;
   const isUsPnlLayout = Boolean(isUsLayout);
 
@@ -843,12 +850,17 @@ export function exportPnLProductwiseBreakdownMtdExcel(params: {
   },
 };
 
+const getGroupForHeader = (header: string) =>
+  headerGroups && Object.prototype.hasOwnProperty.call(headerGroups, header)
+    ? headerGroups[header] || undefined
+    : COLUMN_META[header]?.group;
+
 const groupHeaderRow = headers.map(
-  (h) => COLUMN_META[h]?.group || COLUMN_META[h]?.subHeader || h
+  (h) => getGroupForHeader(h) || COLUMN_META[h]?.subHeader || h
 );
 
 const subHeaderRow = headers.map((h) =>
-  COLUMN_META[h]?.group ? COLUMN_META[h]?.subHeader || h : ""
+  getGroupForHeader(h) ? COLUMN_META[h]?.subHeader || h : ""
 );
 
 const signRow = headers.map((h) => COLUMN_META[h]?.sign || "");
@@ -1123,7 +1135,7 @@ const sheetAoA = [
 let c = 0;
 while (c < headers.length) {
   const header = headers[c];
-  const group = COLUMN_META[header]?.group;
+  const group = getGroupForHeader(header);
 
   if (!group) {
     merges.push({
@@ -1138,7 +1150,7 @@ while (c < headers.length) {
 
   while (
     end + 1 < headers.length &&
-    COLUMN_META[headers[end + 1]]?.group === group
+    getGroupForHeader(headers[end + 1]) === group
   ) {
     end++;
   }

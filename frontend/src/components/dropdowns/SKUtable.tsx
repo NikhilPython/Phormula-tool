@@ -2457,15 +2457,63 @@ const SKUtable: React.FC<SKUtableProps> = ({
         ...cm2Columns,
       ];
 
-    // optional: remove duplicates if any
+    const orderedByKey = new Map(ordered.map((column) => [column.key, column]));
+    const visibleLayoutColumns: LeafCol<TableRow>[] = [
+      ...LEFT_COLS,
+      ...tableLayout.flatMap((item) => {
+        if (item.type === "group") {
+          return groups.find((group) => group.id === item.id)?.expandedCols ?? [];
+        }
+        return SINGLE_COLS.filter((column) => column.key === item.key);
+      }),
+    ].map((column) => {
+      const fallback = orderedByKey.get(column.key);
+      return {
+        ...fallback,
+        ...column,
+        label:
+          column.key === "promotional_rebates_percentage"
+            ? "Promotions %"
+            : typeof column.label === "string"
+              ? column.label
+              : fallback?.label ?? column.key,
+      } as LeafCol<TableRow>;
+    });
+
+    // Follow the same group and leaf ordering as the rendered table.
     const seen = new Set<string>();
-    return ordered.filter((c) => {
+    return visibleLayoutColumns.filter((c) => {
       if (!c.key) return false;
       if (seen.has(c.key)) return false;
       seen.add(c.key);
       return true;
     });
-  }, [hasCm2Data, isUsCountry, isGlobalPage, isMonthWiseView]);
+  }, [
+    hasCm2Data,
+    isUsCountry,
+    isGlobalPage,
+    isMonthWiseView,
+    LEFT_COLS,
+    groups,
+    tableLayout,
+    SINGLE_COLS,
+  ]);
+
+  const buildExcelHeaderGroupsFromUI = useCallback(() => {
+    const headerGroups: Record<string, string | null> = {};
+    tableLayout.forEach((item) => {
+      if (item.type === "group") {
+        const group = groups.find((candidate) => candidate.id === item.id);
+        const label = typeof group?.label === "string" ? group.label : item.id;
+        group?.expandedCols.forEach((column) => {
+          headerGroups[column.key] = label;
+        });
+        return;
+      }
+      headerGroups[item.key] = null;
+    });
+    return headerGroups;
+  }, [groups, tableLayout]);
 
 
   const INT_KEYS = useMemo(() => new Set(["quantity", "units_sold", "return_units", "net_units_sold"]), []);
@@ -3134,6 +3182,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
         columns: colKeys as readonly string[],
         extraRows: getExtraRows(),
         headerRow,
+        headerGroups: buildExcelHeaderGroupsFromUI(),
         signRow,
         rows: rowsForExcel,
         summaryRows: normalizedSummaryRows,
@@ -3155,6 +3204,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
       getExtraRows,
       getDisplayProductNameFromRow,
       buildExcelColumnsFromUI,
+      buildExcelHeaderGroupsFromUI,
       getSignForCol,
       getBackendOtherTransactionsValue,
       resolveAspForRow,
@@ -3477,20 +3527,10 @@ const SKUtable: React.FC<SKUtableProps> = ({
     } as TableRow;
     const monthRowsForExport = [...monthRowsWithoutTotal, monthTotalRow];
 
-    // Export the Month-wise table's complete column structure: left columns,
-    // every group's expanded breakdown plus its summary column, and standalone
-    // columns. This prevents Month-wise-only UI columns from disappearing in Excel.
+    // Keep the same ordered layout as the table. Add Month-wise-only fields
+    // afterward when the current on-screen table is Product-wise.
     const monthColumnsRaw: LeafCol<TableRow>[] = [
-      ...LEFT_COLS,
-      ...groups.flatMap((group) => {
-        const expanded = group.expandedCols || [];
-        const expandedKeys = new Set(expanded.map((column) => column.key));
-        const summaryOnly = (group.collapsedCols || []).filter(
-          (column) => !expandedKeys.has(column.key)
-        );
-        return [...expanded, ...summaryOnly];
-      }),
-      ...SINGLE_COLS,
+      ...buildExcelColumnsFromUI(),
       // These columns exist only in the Month-wise table, or are hidden in
       // Product-wise yearly mode. Include them even when Product-wise is active
       // at the moment the user clicks Download.
@@ -3529,6 +3569,32 @@ const SKUtable: React.FC<SKUtableProps> = ({
     });
 
     const monthColumnKeysOrdered = monthColumns.map((column) => column.key);
+    const monthHeaderGroups = buildExcelHeaderGroupsFromUI();
+    const supplementalMonthHeaderGroups: Record<string, string> = {
+      product_spend: "Ads Spend",
+      display_spend: "Ads Spend",
+      brand_spend: "Ads Spend",
+      dealsvouchar_ads: "Ads Spend",
+      ads_spend: "Ads Spend",
+      other_charges_total: "Other Charges",
+      shipping_charges_total: "Other Charges",
+      storage_fees_total: "Other Charges",
+      inventory_charges_and_reimbursement: "Other Charges",
+      other_fees_total: "Other Charges",
+      net_reimbursement: "Net Reimbursement",
+      debt_payment: "Net Reimbursement",
+      disbursement: "Net Reimbursement",
+      reimbursement_vs_sales: "Net Reimbursement",
+      rembursment_vs_cm2_margins: "Net Reimbursement",
+      unit_wise_cm2_profitability: "CM2 Profit",
+      cm2_margins: "CM2 Profit",
+      cm2_profit: "CM2 Profit",
+    };
+    monthColumns.forEach((column) => {
+      if (!Object.prototype.hasOwnProperty.call(monthHeaderGroups, column.key)) {
+        monthHeaderGroups[column.key] = supplementalMonthHeaderGroups[column.key] ?? null;
+      }
+    });
     const monthHeaderRow: Record<string, string> = {};
     monthColumns.forEach((column) => {
       monthHeaderRow[column.key] =
@@ -3618,6 +3684,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
         ["Platform: Amazon"],
       ],
       headerRow: monthHeaderRow,
+      headerGroups: monthHeaderGroups,
       signRow: monthSignRow,
       rows: monthExportRows,
       summaryRows: [],
@@ -3642,6 +3709,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
   }, [
     buildSkuSheetModel,
     buildExcelColumnsFromUI,
+    buildExcelHeaderGroupsFromUI,
     LEFT_COLS,
     groups,
     SINGLE_COLS,
