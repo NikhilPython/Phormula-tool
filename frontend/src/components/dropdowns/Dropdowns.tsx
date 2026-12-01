@@ -7268,8 +7268,14 @@ const Dropdowns: React.FC<DropdownsProps> = ({
     Record<string, "Active" | "Discontinued">
   >({});
 
-  const [monthWiseSkuRows, setMonthWiseSkuRows] = useState<TableRow[]>([]);
-  const [monthWiseSkuLoading, setMonthWiseSkuLoading] = useState(false);
+  const monthWiseScope = JSON.stringify([countryName, range, selectedYear, isRolling12Months]);
+  const [monthWiseSnapshot, setMonthWiseSnapshot] = useState<{
+    scope: string;
+    rows: TableRow[];
+  } | null>(null);
+  const monthWiseSkuRows = monthWiseSnapshot?.scope === monthWiseScope
+    ? monthWiseSnapshot.rows
+    : [];
 
   const [skuRowsLoading, setSkuRowsLoading] = useState(false);
   const [skuRowsError, setSkuRowsError] = useState<string | null>(null);
@@ -8077,7 +8083,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
     setBargraphLoading(!isCashFlowTab);
     setGraphPageUploads([]);
     setGraphPageError(null);
-    setMonthWiseSkuRows([]);
+    setMonthWiseSnapshot(null);
     setPerformanceTrend(null);
     setTargetSummary(null);
     setAiPanel(null);
@@ -8288,22 +8294,39 @@ const Dropdowns: React.FC<DropdownsProps> = ({
 
   // Fetch monthly total rows for the optional Month-wise P&L table view.
   useEffect(() => {
+    if (activeTab !== "skuBreakdown" || !allDropdownsSelected || !selectedYear || !countryName || isDemoMode) {
+      setMonthWiseSnapshot(null);
+      return;
+    }
+
     const controller = new AbortController();
     const { signal } = controller;
+    const authToken = financeAuthToken || token;
+    const publishRows = (rows: TableRow[]) => {
+      if (!signal.aborted) setMonthWiseSnapshot({ scope: monthWiseScope, rows });
+    };
+
     const loadMonthWiseTotals = async () => {
-      if (activeTab !== "skuBreakdown" || !allDropdownsSelected || !selectedYear || !countryName || isDemoMode) {
-        setMonthWiseSkuRows([]);
-        setMonthWiseSkuLoading(false);
+      if (!authToken) {
+        publishRows([]);
         return;
       }
-      setMonthWiseSkuLoading(true);
-      const token = typeof window !== "undefined" ? localStorage.getItem("jwtToken") : null;
+      const headers = { Authorization: `Bearer ${authToken}` };
 
-      if (isRolling12Months) {
-        try {
+      try {
+        // Live refresh also writes SKU tables. Upload history identifies fetched reports.
+        const historyUrl = new URL(`${process.env.NEXT_PUBLIC_API_BASE_URL}/upload_history`);
+        historyUrl.searchParams.set("country", countryName);
+        historyUrl.searchParams.set("periodsOnly", "true");
+        const historyResponse = await fetch(historyUrl.toString(), { headers, cache: "no-store", signal });
+        if (!historyResponse.ok) throw new Error(`Upload history request failed: ${historyResponse.status}`);
+        const history = await historyResponse.json();
+        const fetchedPeriods = buildFetchedPeriodsFromUploads(history?.uploads);
+
+        if (isRolling12Months) {
           const payload = await fetchRolling12Months(
             countryName,
-            token,
+            authToken,
             true,
             signal
           );
@@ -8314,7 +8337,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
               const [yearValue, monthValue] = period.split("-");
               const monthIndex = Number(monthValue) - 1;
               const monthName = monthNames[monthIndex];
-              if (!yearValue || !monthName) return [];
+              if (!monthName || !fetchedPeriods[yearValue]?.includes(monthName.toLowerCase())) return [];
               const totals = rawTotals as Record<string, unknown>;
               const otherTransactions =
                 toNum(totals.other_transaction_fees) ||
@@ -8340,62 +8363,63 @@ const Dropdowns: React.FC<DropdownsProps> = ({
               }];
             });
 
-          if (!signal.aborted) {
-            setMonthWiseSkuRows(rollingRows as TableRow[]);
-          }
-        } catch {
-          if (!signal.aborted) setMonthWiseSkuRows([]);
-        } finally {
-          if (!signal.aborted) setMonthWiseSkuLoading(false);
+          publishRows(rollingRows as TableRow[]);
+          return;
         }
-        return;
-      }
 
-      const allMonthsForYear = monthNames.map((name) => name.toLowerCase());
-      const now = new Date();
-      // Always use the year currently selected in the Yearly filter.
-      const selectedYearNumber = Number(selectedYear);
-      // Current year: only completed months. Past years: all 12 months.
-      const months = selectedYearNumber === now.getFullYear()
-        ? allMonthsForYear.slice(0, now.getMonth())
-        : allMonthsForYear;
-      const results = await Promise.all(months.map(async (monthName) => {
-        try {
-          const url = buildMonthlySkuUrl(
-            monthName,
-            String(selectedYear),
-            countryName,
-            promotionsPlacement,
-            amazonFeesPlacement,
-            true
-          );
-          const response = await fetch(url.toString(), {
-            method: "GET",
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
-            cache: "no-store",
-            signal,
-          });
-          if (!response.ok) return null;
-          const payload = await response.json();
-          const rawRows = payload?.current_data ?? payload?.data ?? [];
-          if (!Array.isArray(rawRows) || rawRows.length === 0) return null;
-          const total = rawRows.find((row: any) => String(row?.product_name ?? "").trim().toLowerCase() === "total" || String(row?.sku ?? "").trim().toLowerCase() === "total") ?? null;
-          if (!total) return null;
-          const numericValues = Object.values(total).some((value) => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(String(value).replace(/,/g, ""))) && Number(value) !== 0);
-          if (!numericValues) return null;
-          return { ...total, product_name: monthNames[months.indexOf(monthName)], sku: monthName, _month_index: months.indexOf(monthName) };
-        } catch {
-          return null;
-        }
-      }));
-      if (!signal.aborted) {
-        setMonthWiseSkuRows(results.filter(Boolean).sort((a: any, b: any) => a._month_index - b._month_index) as TableRow[]);
-        setMonthWiseSkuLoading(false);
+        const now = new Date();
+        const selectedYearNumber = Number(selectedYear);
+        const months = (fetchedPeriods[selectedYear] ?? []).filter((monthName) =>
+          selectedYearNumber < now.getFullYear() ||
+          (selectedYearNumber === now.getFullYear() && monthIndexMap[monthName] < now.getMonth())
+        );
+        const results = await Promise.all(months.map(async (monthName): Promise<TableRow | null> => {
+          try {
+            const url = buildMonthlySkuUrl(
+              monthName,
+              selectedYear,
+              countryName,
+              promotionsPlacement,
+              amazonFeesPlacement,
+              true
+            );
+            const response = await fetch(url.toString(), {
+              headers,
+              cache: "no-store",
+              signal,
+            });
+            if (!response.ok) return null;
+            const payload = await response.json();
+            const rawRows = payload?.current_data ?? payload?.data;
+            if (!Array.isArray(rawRows)) return null;
+            const total = rawRows.find((row) =>
+              String(row?.product_name ?? "").trim().toLowerCase() === "total" ||
+              String(row?.sku ?? "").trim().toLowerCase() === "total"
+            );
+            if (!total) return null;
+            const monthIndex = monthIndexMap[monthName];
+            return {
+              ...total,
+              product_name: monthNames[monthIndex],
+              sku: monthName,
+              _month_index: monthIndex,
+            };
+          } catch {
+            return null;
+          }
+        }));
+        publishRows(results.filter((row): row is TableRow => row !== null));
+      } catch {
+        publishRows([]);
       }
     };
     void loadMonthWiseTotals();
     return () => controller.abort();
-  }, [allDropdownsSelected, selectedYear, countryName, isDemoMode, homeCurrency, promotionsPlacement, amazonFeesPlacement, range, activeTab, isRolling12Months]);
+  }, [
+    activeTab, allDropdownsSelected, selectedYear, countryName, isDemoMode, monthWiseScope,
+    financeAuthToken, token, homeCurrency, ukCurrencyOverride, promotionsPlacement,
+    amazonFeesPlacement, isRolling12Months, amazonFetchSucceeded, financeMarketDataVersion,
+  ]);
 
   const getPreviousMonthYear = (monthVal: string, yearVal: string) => {
     const idx = monthIndexMap[monthVal.toLowerCase()];

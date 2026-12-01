@@ -7,7 +7,7 @@ from werkzeug.utils import secure_filename
 import pandas as pd
 from sqlalchemy import create_engine, Table, MetaData, Column, Integer, String, Float, DateTime, text
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy import inspect
+from sqlalchemy import func, inspect
 import os
 import io, re
 import base64
@@ -1962,6 +1962,25 @@ def upload_history():
     home_currency = (request.args.get('homeCurrency') or "").strip().lower()
     if country_param == "uk" and home_currency == "usd":
         country_param = "uk_usd"
+
+    # Month-wise P&L only needs to know which historical reports were fetched.
+    if request.args.get("periodsOnly", "").strip().lower() == "true":
+        country_column = func.lower(func.trim(UploadHistory.country))
+        periods = UploadHistory.query.filter_by(user_id=user_id).with_entities(
+            UploadHistory.year, UploadHistory.month
+        )
+
+        if country_param == "global":
+            periods = periods.filter(country_column.in_(("uk", "us")))
+        elif country_param:
+            periods = periods.filter(country_column == country_param)
+
+        return jsonify({
+            "uploads": [
+                {"year": year, "month": month}
+                for year, month in periods.distinct().all()
+            ],
+        }), 200
 
     # (Optional) If you want "latest" logic stable
     uploads = (
