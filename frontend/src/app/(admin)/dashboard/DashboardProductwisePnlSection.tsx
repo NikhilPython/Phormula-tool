@@ -22,7 +22,8 @@ import {
     RiExpandDiagonalFill,
 
 } from "react-icons/ri";
-import { Check, ArrowLeftRight, X } from "lucide-react";
+import { Check, ArrowLeftRight, LoaderCircle, X } from "lucide-react";
+import Loader from "@/components/loader/Loader";
 
 
 
@@ -266,6 +267,7 @@ export default function DashboardProductwisePnlSection({
     const [activeDragSourceKey, setActiveDragSourceKey] = React.useState<string | null>(null);
     const [isApplyingColumnPlacements, setIsApplyingColumnPlacements] = React.useState(false);
     const [columnPlacementError, setColumnPlacementError] = React.useState("");
+    const isColumnPlacementBusy = isApplyingColumnPlacements || columnPlacementLoading;
     const salesCollapsedBeforeRearranging = React.useRef<boolean | null>(null);
     const [draftPromotionsPlacement, setDraftPromotionsPlacement] =
         React.useState<DashboardColumnPlacement>(promotionsPlacement);
@@ -2167,17 +2169,21 @@ export default function DashboardProductwisePnlSection({
                             <button
                                 type="button"
                                 onClick={handleConfirmColumnPlacements}
-                                disabled={isApplyingColumnPlacements || columnPlacementLoading}
-                                title="Apply column arrangement"
-                                aria-label="Apply column arrangement"
-                                className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-green-500 bg-green-500 text-yellow-200 transition-all duration-200 ease-out hover:-translate-y-[2px] hover:shadow-lg active:translate-y-0 active:shadow-md"
+                                disabled={isColumnPlacementBusy}
+                                title={isColumnPlacementBusy ? "Updating P&L calculations" : "Apply column arrangement"}
+                                aria-label={isColumnPlacementBusy ? "Updating P&L calculations" : "Apply column arrangement"}
+                                className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-green-500 bg-green-500 text-yellow-200 transition-all duration-200 ease-out hover:-translate-y-[2px] hover:shadow-lg active:translate-y-0 active:shadow-md disabled:cursor-wait disabled:opacity-80"
                             >
-                                <Check size={18} />
+                                {isColumnPlacementBusy ? (
+                                    <LoaderCircle size={18} className="animate-spin" aria-hidden="true" />
+                                ) : (
+                                    <Check size={18} />
+                                )}
                             </button>
                             <button
                                 type="button"
                                 onClick={handleCancelColumnPlacements}
-                                disabled={isApplyingColumnPlacements}
+                                disabled={isColumnPlacementBusy}
                                 title="Cancel column arrangement"
                                 aria-label="Cancel column arrangement"
                                 className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-[#B75A5A] bg-[#B75A5A] text-yellow-200 transition-all duration-200 ease-out hover:-translate-y-[2px] hover:shadow-lg active:translate-y-0 active:shadow-md"
@@ -2453,7 +2459,7 @@ export default function DashboardProductwisePnlSection({
 
                     className={[
 
-                        "w-full max-w-full rounded-xl border border-gray-300",
+                        "relative w-full max-w-full rounded-xl border border-gray-300",
 
                         !isActionSkuFilterActive && shouldScrollMtdProductwiseTable
 
@@ -3074,6 +3080,17 @@ export default function DashboardProductwisePnlSection({
                         />
 
                     </div>
+
+                    {isApplyingColumnPlacements && (
+                        <div
+                            className="absolute inset-0 z-20 flex items-center justify-center rounded-xl bg-white/70"
+                            role="status"
+                            aria-live="polite"
+                            aria-label="Updating P&L table and recalculating values"
+                        >
+                            <Loader transparent />
+                        </div>
+                    )}
 
                 </div>
 
