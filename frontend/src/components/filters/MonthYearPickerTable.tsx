@@ -214,6 +214,7 @@ export interface MonthYearPickerTableProps {
   onYearChange: (value: string) => void;
   valueMode?: ValueMode;
   className?: string;
+  controlClassName?: string;
   monthsOverride?: string[];
 }
 
@@ -227,6 +228,7 @@ const MonthYearPickerTable: React.FC<MonthYearPickerTableProps> = ({
   onYearChange,
   valueMode = "preserve",
   className = "",
+  controlClassName = "",
   monthsOverride,
 }) => {
   const DEFAULT_MONTHS = [
@@ -287,7 +289,8 @@ const MonthYearPickerTable: React.FC<MonthYearPickerTableProps> = ({
   const wrapCls =
     "relative inline-flex items-center rounded-md sm:rounded-lg border border-gray-300 bg-white " +
     "px-2 py-1 2xl:px-3 2xl:py-1.5 " +
-    "text-[10px] sm:text-xs lg:text-sm 2xl:text-sm shadow-sm";
+    "text-[10px] sm:text-xs lg:text-sm 2xl:text-sm shadow-sm " +
+    controlClassName;
 
   const selectCls =
     "appearance-none bg-transparent text-center text-[#414042] focus:outline-none cursor-pointer " +

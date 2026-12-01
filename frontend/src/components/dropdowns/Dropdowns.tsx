@@ -12116,7 +12116,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
             onYearChange={handleYearChange}
           /> */}
           {showFinanceMarket && (
-            <div role="group" aria-label="Financial marketplace" className="shrink-0">
+            <div role="group" aria-label="Financial marketplace" className="flex shrink-0 [&>div]:flex [&>div>div]:flex">
               <SegmentedToggle
                 value={activeFinanceMarket}
                 options={financeMarketOptions}
@@ -12127,6 +12127,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
             </div>
           )}
           <PeriodFiltersTable
+            compact
             range={
               isRolling12Months &&
               supportsFinanceMarket(activeTab)

@@ -171,6 +171,25 @@ const DASHBOARD_ACTION_ITEMS_ENDPOINT = `${baseURL}/dashboard/action-items`;
 const DASHBOARD_CARD_DELTAS_ENDPOINT = `${baseURL}/dashboard/card-deltas`;
 const LIVE_DASHBOARD_CACHE_ENDPOINT = `${baseURL}/amazon_api/live-dashboard/save`;
 const DASHBOARD_CACHE_SCHEMA_VERSION = 10;
+
+function isUsableDashboardCachePayload(payload: any): boolean {
+    if (payload?.complete !== true) return false;
+
+    const version = Number(payload.schemaVersion);
+    if (version >= DASHBOARD_CACHE_SCHEMA_VERSION) {
+        return Boolean(payload.data || payload.liveBiPayload || payload.invRows?.length);
+    }
+
+    // The worker preserves the version of the saved integration snapshot it refreshes.
+    if (!Number.isInteger(version) || version < 2 ||
+        (payload.source !== "amazon_financial_dashboard" &&
+            payload.source !== "celery_refresh_dashboard_background")) {
+        return false;
+    }
+
+    const isRecord = (value: unknown) => value !== null && typeof value === "object" && !Array.isArray(value);
+    return isRecord(payload.data?.totals) && isRecord(payload.liveBiPayload?.aligned_totals);
+}
 const COUNTRY_TIMEZONE_ENDPOINT = `${baseURL}/country-timezone`;
 
 const MONTHLY_SP_ENDPOINT = `${baseURL}/api/ads/monthly_sp_sd_to_db`;
@@ -5753,24 +5772,13 @@ export default function DashboardPage() {
             }
 
             const payload = json?.data?.payload ?? null;
-            // For a tracked Celery refresh, accept ONLY the exact run/phase.
-            // The worker copies the previous inventory request key, which can
-            // differ from the browser-derived key during initial rehydration.
-            // A normal page bootstrap still retains the original strict checks.
-            const isTrackedPublish = Boolean(
-                expectedRefresh &&
+            const matchesRefresh = !expectedRefresh || (
                 payload?.refreshRunId === expectedRefresh.id &&
                 payload?.refreshPhase === expectedRefresh.phase
             );
-            const isUsablePayload = Boolean(
-                payload?.complete === true &&
-                Number(payload?.schemaVersion) >= DASHBOARD_CACHE_SCHEMA_VERSION &&
-                (isTrackedPublish || (!expectedRefresh &&
-                    (payload?.data || payload?.liveBiPayload || payload?.invRows?.length)))
-            );
 
             return {
-                found: Boolean(json?.found && payload && isUsablePayload),
+                found: Boolean(json?.found && matchesRefresh && isUsableDashboardCachePayload(payload)),
                 hasTemplate: Boolean(json?.found && payload && typeof payload === "object"),
                 payload,
                 updatedAt: json?.data?.updated_at ?? json?.data?.created_at ?? null,
@@ -5962,13 +5970,7 @@ export default function DashboardPage() {
 
         const json = await res.json().catch(() => null);
         const payload = json?.data?.payload;
-        if (
-            !res.ok ||
-            !json?.success ||
-            !payload ||
-            payload?.complete !== true ||
-            Number(payload?.schemaVersion) < DASHBOARD_CACHE_SCHEMA_VERSION
-        ) return null;
+        if (!res.ok || !json?.success || !json?.found || !isUsableDashboardCachePayload(payload)) return null;
 
         return payload;
     }, [selectedStartDay, selectedEndDay]);

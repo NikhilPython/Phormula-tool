@@ -20,6 +20,7 @@ interface Props {
   onQuarterChange: (v: string) => void;
   onYearChange: (v: string) => void;
   allowedRanges?: Range[];
+  compact?: boolean;
   availablePeriods?: AvailablePeriods | null;
 }
 
@@ -70,6 +71,7 @@ const PeriodFiltersTable: React.FC<Props> = (props) => {
     onQuarterChange,
     onYearChange,
     allowedRanges = ALL_RANGES,
+    compact = false,
     availablePeriods,
   } = props;
 
@@ -423,13 +425,13 @@ const PeriodFiltersTable: React.FC<Props> = (props) => {
   /* -------- UI classes -------- */
   const wrapCls =
     "relative inline-flex items-center rounded-md sm:rounded-lg border border-gray-300 bg-white " +
-    "px-2 py-1 2xl:px-3 2xl:py-1.5 " +
-    "text-[10px] sm:text-xs lg:text-sm 2xl:text-sm shadow-sm";
+    "px-2 2xl:px-3 text-[10px] sm:text-xs lg:text-sm 2xl:text-sm shadow-sm " +
+    (compact ? "h-8 sm:h-[34px] 2xl:h-9" : "py-1 2xl:py-1.5");
 
   const selectCls =
     "appearance-none bg-transparent text-center text-[#414042] focus:outline-none cursor-pointer " +
-    "px-1 py-0.5 pr-5 sm:px-1.5 sm:py-1 sm:pr-7 2xl:px-2 2xl:py-1 2xl:pr-6 " +
-    "text-[10px] sm:text-xs 2xl:text-sm";
+    "px-1 pr-5 sm:px-1.5 sm:pr-7 2xl:px-2 2xl:pr-6 text-[10px] sm:text-xs 2xl:text-sm " +
+    (compact ? "h-full py-0 leading-none" : "py-0.5 sm:py-1");
 
 
   return (

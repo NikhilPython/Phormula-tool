@@ -142,7 +142,7 @@ const HEADER_META: Record<string, HeaderMeta> = {
     subHeader: isUsSkuLayout ? "Sno." : "S.No",
   },
   product_name: {
-    subHeader: "Product Name",
+    subHeader: headerRow?.product_name ?? "Product Name",
   },
   sku: {
     group: isUsSkuLayout ? "Units" : undefined,

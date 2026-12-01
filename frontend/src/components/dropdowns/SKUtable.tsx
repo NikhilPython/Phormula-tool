@@ -848,6 +848,24 @@ function computeTotalsFromTotalRow(rows: TableRow[]): Totals {
 
 /* ---------- Component ---------- */
 
+const getLeftColumns = (isMonthWiseView: boolean): LeafCol<TableRow>[] =>
+  [
+    {
+      key: "sno",
+      label: "S.No.",
+      align: "center",
+      width: "6%",
+    },
+    {
+      key: "product_name",
+      label: isMonthWiseView ? "Month" : "Product Name",
+      info: isMonthWiseView ? undefined : <InfoTip text={TERM_DEFINITIONS.product_name} />,
+      align: "left",
+      width: isMonthWiseView ? "9%" : "17%",
+      tdClassName: "!whitespace-normal !text-clip break-words align-middle",
+    },
+  ];
+
 const SKUtable: React.FC<SKUtableProps> = ({
   range,
   isRolling12Months = false,
@@ -953,14 +971,16 @@ const SKUtable: React.FC<SKUtableProps> = ({
   ].includes(normalizedCountryName);
 
 
-  const tableData = useMemo(() => {
-    const sourceRows = (isMonthWiseView ? monthWiseRows : rows) || [];
-    const normalizedRows = normalizeRows(sourceRows);
+  const productRows = useMemo(
+    () => normalizeRows(Array.isArray(rows) ? rows : []),
+    [rows]
+  );
 
-    // Product-wise: keep existing logic unchanged.
-    if (!isMonthWiseView) {
-      return normalizedRows;
-    }
+  const tableData = useMemo(() => {
+    if (!isMonthWiseView) return productRows;
+
+    const sourceRows = monthWiseRows || [];
+    const normalizedRows = normalizeRows(sourceRows);
 
     // Month-wise: filter rows according to selected year.
     const quarterMonthIndexes: Record<string, number[]> = {
@@ -1112,7 +1132,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
         rembursment_vs_cm2_margins: toNumber(sourceRow.rembursment_vs_cm2_margins),
       } as TableRow;
     });
-  }, [rows, monthWiseRows, isMonthWiseView, year, isRolling12Months]);
+  }, [productRows, monthWiseRows, isMonthWiseView, range, quarter, year, isRolling12Months]);
 
 
   const hasCm2Data = useMemo(() => {
@@ -1174,17 +1194,22 @@ const SKUtable: React.FC<SKUtableProps> = ({
   const requestedPromotionsPlacement = isRearrangingColumns
     ? draftPromotionsPlacement
     : promotionsPlacement;
-  const effectivePromotionsPlacement = useMemo<PromotionsPlacement>(
-    () =>
-      requestedPromotionsPlacement.stage === "after_cm1" &&
-      (!canMovePastCm1 || !hasCm2Data)
+  const getPromotionsPlacement = useCallback(
+    (canPlaceAfterCm1: boolean): PromotionsPlacement =>
+      !canPlaceAfterCm1 &&
+      (requestedPromotionsPlacement.stage === "after_cm1" ||
+        requestedPromotionsPlacement.stage === "in_ads_spend")
         ? {
             anchor: "profit_breakdown",
             side: "before",
             stage: "before_cm1",
           }
         : requestedPromotionsPlacement,
-    [requestedPromotionsPlacement, canMovePastCm1, hasCm2Data]
+    [requestedPromotionsPlacement]
+  );
+  const effectivePromotionsPlacement = useMemo(
+    () => getPromotionsPlacement(canMovePastCm1 && hasCm2Data),
+    [canMovePastCm1, hasCm2Data, getPromotionsPlacement]
   );
 
   const getCm2PerUnit = (row: Partial<TableRow>) => {
@@ -1241,9 +1266,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
     []
   );
 
-  const totals = useMemo(() => {
-    return computeTotalsFromTotalRow(tableData);
-  }, [tableData]);
+  const totals = useMemo(() => computeTotalsFromTotalRow(productRows), [productRows]);
 
   const rawTotalRow = useMemo(() => {
     // Month-wise total fees must come from the YearlySKU API total row.
@@ -1550,25 +1573,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
     onOrderedRowsChange?.(excelRows);
   }, [excelRows, onOrderedRowsChange]);
 
-  const LEFT_COLS: LeafCol<TableRow>[] = useMemo(
-    () => [
-      {
-        key: "sno",
-        label: "S.No.",
-        align: "center",
-        width: "6%",
-      },
-      {
-        key: "product_name",
-        label: isMonthWiseView ? "Month" : "Product Name",
-        info: isMonthWiseView ? undefined : <InfoTip text={TERM_DEFINITIONS.product_name} />,
-        align: "left",
-        width: isMonthWiseView ? "9%" : "17%",
-        tdClassName: "!whitespace-normal !text-clip break-words align-middle",
-      },
-    ],
-    [isGlobalPage, isMonthWiseView]
-  );
+  const LEFT_COLS = useMemo(() => getLeftColumns(isMonthWiseView), [isMonthWiseView]);
 
   const requestedAmazonFeesPlacement = isRearrangingColumns
     ? draftAmazonFeesPlacement
@@ -1588,7 +1593,11 @@ const SKUtable: React.FC<SKUtableProps> = ({
         : "Drag Amazon Fees to Sales"
       : "Drag Promotions to Ads Spend · Drag Amazon Fees to Sales";
 
-  const groups = useMemo<ColGroup<TableRow>[]>(() => [
+  const buildGroups = useCallback((
+    isMonthWiseView: boolean,
+    hasCm2Data: boolean,
+    effectivePromotionsPlacement: PromotionsPlacement
+  ): ColGroup<TableRow>[] => [
     {
       id: "units_breakdown",
       label: isUsCountry ? "Units" : "Net Units Sold",
@@ -1645,75 +1654,53 @@ const SKUtable: React.FC<SKUtableProps> = ({
           info: <InfoTip text={TERM_DEFINITIONS.net_sales} />,
         },
       ],
-      expandedCols: isUsCountry
-        ? [
-          {
-            key: "product_sales",
-            label: "Gross Sales",
-            align: "center" as const,
-            width: "8%",
-            info: <InfoTip text={TERM_DEFINITIONS.product_sales} />,
-          },
-          {
-            key: "refund_sales",
-            label: "Sales - Refund",
-            align: "center" as const,
-            width: "8%",
-            info: <InfoTip text={TERM_DEFINITIONS.refund_sales} />,
-          },
-          ...(effectivePromotionsPlacement.stage === "in_net_sales"
-            ? [{
-                key: "promotional_rebates",
-                label: "Promotions",
-                align: "center" as const,
-                width: "8%",
-                info: <InfoTip text={TERM_DEFINITIONS.promotional_rebates} />,
-              }]
-            : []),
-          ...(activeAmazonFeesPlacement.stage === "in_net_sales"
-            ? [
-                { key: "selling_fees", label: "Selling Fees", align: "center" as const, width: "8%" },
-                { key: "fba_fees", label: "FBA Fees", align: "center" as const, width: "8%" },
-              ]
-            : []),
-          {
-            key: "net_sales",
-            label: "Net Sales",
-            align: "center" as const,
-            sortable: true,
-            width: "8%",
-          },
-        ]
-        : [
-          {
-            key: "product_sales",
-            label: "Gross Sales",
-            align: "center" as const,
-            width: "8%",
-            info: <InfoTip text={TERM_DEFINITIONS.product_sales} />,
-          },
-          {
-            key: "refund_sales",
-            label: "Sales - Refund",
-            align: "center" as const,
-            width: "8%",
-            info: <InfoTip text={TERM_DEFINITIONS.refund_sales} />,
-          },
-          {
-            key: "tex_and_credits",
-            label: "Taxes and Credits",
-            align: "center" as const,
-            width: "8%",
-            info: <InfoTip text={TERM_DEFINITIONS.tex_and_credits} />,
-          },
-          {
-            key: "net_sales",
-            label: "Total",
-            align: "center" as const,
-            sortable: true,
-            width: "8%",
-          },
-        ],
+      expandedCols: [
+        {
+          key: "product_sales",
+          label: "Gross Sales",
+          align: "center",
+          width: "8%",
+          info: <InfoTip text={TERM_DEFINITIONS.product_sales} />,
+        },
+        {
+          key: "refund_sales",
+          label: "Sales - Refund",
+          align: "center",
+          width: "8%",
+          info: <InfoTip text={TERM_DEFINITIONS.refund_sales} />,
+        },
+        ...(!isUsCountry
+          ? [{
+              key: "tex_and_credits",
+              label: "Taxes and Credits",
+              align: "center" as const,
+              width: "8%",
+              info: <InfoTip text={TERM_DEFINITIONS.tex_and_credits} />,
+            }]
+          : []),
+        ...(isUsCountry && effectivePromotionsPlacement.stage === "in_net_sales"
+          ? [{
+              key: "promotional_rebates",
+              label: "Promotions",
+              align: "center" as const,
+              width: "8%",
+              info: <InfoTip text={TERM_DEFINITIONS.promotional_rebates} />,
+            }]
+          : []),
+        ...(activeAmazonFeesPlacement.stage === "in_net_sales"
+          ? [
+              { key: "selling_fees", label: "Selling Fees", align: "center" as const, width: "8%" },
+              { key: "fba_fees", label: "FBA Fees", align: "center" as const, width: "8%" },
+            ]
+          : []),
+        {
+          key: "net_sales",
+          label: isUsCountry ? "Net Sales" : "Total",
+          align: "center",
+          sortable: true,
+          width: "8%",
+        },
+      ],
     },
 
     ...(!isUsCountry &&
@@ -1742,6 +1729,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
             {
               key: "promotional_rebates_percentage",
               label: <>Promotions<br />%</>,
+              excelLabel: "Promotions %",
               align: "center" as const,
               width: "9%",
             },
@@ -2046,10 +2034,18 @@ const SKUtable: React.FC<SKUtableProps> = ({
         } as ColGroup<TableRow>,
       ]
       : []),
-  ], [hasCm2Data, isUsCountry, isGlobalPage, isMonthWiseView, effectivePromotionsPlacement, activeAmazonFeesPlacement.stage]);
+  ], [isUsCountry, isGlobalPage, activeAmazonFeesPlacement.stage]);
+  const groups = useMemo(
+    () => buildGroups(isMonthWiseView, hasCm2Data, effectivePromotionsPlacement),
+    [buildGroups, isMonthWiseView, hasCm2Data, effectivePromotionsPlacement]
+  );
 
-  const baseTableLayout = useMemo<SKUColumnLayoutItem[]>(
-    () => [
+  const buildTableLayout = useCallback((
+    isMonthWiseView: boolean,
+    hasCm2Data: boolean,
+    effectivePromotionsPlacement: PromotionsPlacement
+  ): SKUColumnLayoutItem[] => {
+    const layout: SKUColumnLayoutItem[] = [
       { type: "group", id: "units_breakdown" },
       { type: "single", key: "asp" },
       { type: "group", id: "sales" },
@@ -2057,9 +2053,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
         ? isUsCountry
           ? [{ type: "single" as const, key: "promotional_rebates_percentage" }]
           : [{ type: "group" as const, id: "promotional_rebates" }]
-        : effectivePromotionsPlacement.stage === "in_ads_spend"
-          ? []
-          : []),
+        : []),
       { type: "single", key: "cost_of_unit_sold" },
       ...(activeAmazonFeesPlacement.stage === "in_net_sales"
         ? []
@@ -2085,18 +2079,8 @@ const SKUtable: React.FC<SKUtableProps> = ({
               : []),
           ]
         : []),
-    ],
-    [
-      hasCm2Data,
-      isMonthWiseView,
-      isUsCountry,
-      effectivePromotionsPlacement.stage,
-      activeAmazonFeesPlacement.stage,
-    ]
-  );
+    ];
 
-  const tableLayout = useMemo<SKUColumnLayoutItem[]>(() => {
-    const layout = [...baseTableLayout];
     const anchorIndex = layout.findIndex(
       (item) =>
         (item.type === "group" && item.id === effectivePromotionsPlacement.anchor) ||
@@ -2151,7 +2135,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
         (item) => item.type === "group" && item.id === "sales"
       );
       const endBoundaryId =
-        canMovePastCm1 && hasCm2Data
+        hasCm2Data && (range === "monthly" || isMonthWiseView)
           ? "cm2_profit_breakdown"
           : "profit_breakdown";
       const endBoundaryIndex = layout.findIndex(
@@ -2176,11 +2160,11 @@ const SKUtable: React.FC<SKUtableProps> = ({
     }
 
     return layout;
-  }, [
-    baseTableLayout,
-    effectivePromotionsPlacement,
-    activeAmazonFeesPlacement,
-  ]);
+  }, [range, isUsCountry, activeAmazonFeesPlacement]);
+  const tableLayout = useMemo(
+    () => buildTableLayout(isMonthWiseView, hasCm2Data, effectivePromotionsPlacement),
+    [buildTableLayout, isMonthWiseView, hasCm2Data, effectivePromotionsPlacement]
+  );
 
   const anyGroupExpanded = useMemo(() => {
     if (!groups.length) return false;
@@ -2306,6 +2290,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
         ? [
           {
             key: "promotional_rebates_percentage",
+            excelLabel: "Promotions %",
             label: (
               <>
                 Promotions
@@ -2326,195 +2311,51 @@ const SKUtable: React.FC<SKUtableProps> = ({
         noWrap: true,
         thClassName: "whitespace-nowrap",
       },
-      ...(hasCm2Data
-        ? [
-          // {
-          //   key: "ads_spend",
-          //   label: "Ads Spend",
-          //   align: "center" as const,
-          //   width: "7%",
-          // },
-          {
-            key: "acos",
-            label: "ACoS %",
-            align: "center" as const,
-            width: "8%",
-          },
-        ]
-        : []),
+      {
+        key: "acos",
+        label: "ACoS %",
+        align: "center",
+        width: "8%",
+      },
     ],
-    [hasCm2Data, isUsCountry, isMonthWiseView]
+    [isUsCountry]
   );
 
-  const buildExcelColumnsFromUI = useCallback((): LeafCol<TableRow>[] => {
-    const cm2Columns: LeafCol<TableRow>[] = hasCm2Data
-      ? [
-        { key: "product_spend", label: "Sponsored Product", align: "center" as const },
-        { key: "display_spend", label: "Sponsored Display", align: "center" as const },
-        { key: "ads_spend", label: "Ads Spend", align: "center" as const },
-        { key: "acos", label: "ACoS %", align: "center" as const },
-        ...(isUsCountry
-          ? [
-            { key: "cm2_profit", label: "Total", align: "center" as const },
-            { key: "unit_wise_cm2_profitability", label: "Per Unit", align: "center" as const },
-            { key: "cm2_margins", label: "%", align: "center" as const },
-          ]
-          : [
-            { key: "unit_wise_cm2_profitability", label: "CM2 Profit Per Unit", align: "center" as const },
-            { key: "cm2_margins", label: "CM2 Profit %", align: "center" as const },
-            { key: "cm2_profit", label: "CM2 Profit", align: "center" as const },
-          ]),
-      ]
-      : [];
-
-    const ordered: LeafCol<TableRow>[] = isUsCountry
-      ? [
-        { key: "sno", label: "Sno.", align: "center" as const },
-        { key: "product_name", label: "Product Name", align: "left" as const },
-
-        ...(!isGlobalPage && !isMonthWiseView
-          ? [
-            {
-              key: "sku",
-              label: "SKU",
-              align: "left" as const,
-            },
-          ]
-          : []),
-
-        { key: "units_sold", label: "Units Sold", align: "center" as const },
-        { key: "return_units", label: "Return", align: "center" as const },
-        { key: "net_units_sold", label: "Net Units Sold", align: "center" as const },
-
-
-        { key: "asp", label: "ASP", align: "center" as const },
-
-        { key: "product_sales", label: "Gross Sales", align: "center" as const },
-        { key: "refund_sales", label: "Sales - Refund", align: "center" as const },
-        { key: "promotional_rebates", label: "Promotions", align: "center" as const },
-        { key: "net_sales", label: "Net Sales", align: "center" as const },
-
-        { key: "promotional_rebates_percentage", label: "Promotions %", align: "center" as const },
-        { key: "cost_of_unit_sold", label: "COGS", align: "center" as const },
-
-        { key: "selling_fees", label: "Selling Fees", align: "center" as const },
-        { key: "fba_fees", label: "FBA Fees", align: "center" as const },
-        { key: "amazon_fee", label: "Total Fees", align: "center" as const },
-
-        { key: "net_taxes", label: "Net Taxes", align: "center" as const },
-        { key: "net_credits", label: "Net Credits", align: "center" as const },
-        { key: "misc_transaction", label: "Misc. Transactions", align: "center" as const },
-        { key: "other_transactions", label: "Total", align: "center" as const },
-
-        { key: "profit", label: "Total", align: "center" as const },
-        { key: "unit_wise_profitability", label: "Per Unit", align: "center" as const },
-        { key: "profit_percentage", label: "%", align: "center" as const },
-
-        ...cm2Columns,
-      ]
-      : [
-        { key: "sno", label: "S. no", align: "center" as const },
-
-        { key: "product_name", label: "Product Name", align: "left" as const },
-
-        ...(!isGlobalPage && !isMonthWiseView
-          ? [
-            {
-              key: "sku",
-              label: "SKU",
-              align: "left" as const,
-            },
-          ]
-          : []),
-        { key: "units_sold", label: "Units Sold", align: "center" as const },
-        { key: "return_units", label: "Return", align: "center" as const },
-        { key: "net_units_sold", label: "Net Units Sold", align: "center" as const },
-
-        { key: "asp", label: "ASP", align: "center" as const },
-
-        { key: "product_sales", label: "Gross Sales", align: "center" as const },
-        { key: "refund_sales", label: "Sales - Refund", align: "center" as const },
-        { key: "tex_and_credits", label: "Taxes and Credits", align: "center" as const },
-        { key: "net_sales", label: "Net Sales", align: "center" as const },
-
-        { key: "promotional_rebates", label: "Promotions", align: "center" as const },
-        { key: "promotional_rebates_percentage", label: "Promotions %", align: "center" as const },
-
-        { key: "cost_of_unit_sold", label: "COGS", align: "center" as const },
-
-        { key: "selling_fees", label: "Selling Fees", align: "center" as const },
-        { key: "fba_fees", label: "FBA Fees", align: "center" as const },
-        { key: "amazon_fee", label: "Marketplace Fees", align: "center" as const },
-
-        { key: "net_taxes", label: "Net Taxes", align: "center" as const },
-        { key: "net_credits", label: "Net Credits", align: "center" as const },
-        { key: "other_transactions", label: "Other Transactions", align: "center" as const },
-
-        { key: "unit_wise_profitability", label: "CM1 Profit Per Unit", align: "center" as const },
-        { key: "profit_percentage", label: "CM1 Profit %", align: "center" as const },
-
-        { key: "profit", label: "CM1 Profit Margin", align: "center" as const },
-        ...cm2Columns,
-      ];
-
-    const orderedByKey = new Map(ordered.map((column) => [column.key, column]));
-    const visibleLayoutColumns: LeafCol<TableRow>[] = [
-      ...LEFT_COLS,
-      ...tableLayout.flatMap((item) => {
-        if (item.type === "group") {
-          return groups.find((group) => group.id === item.id)?.expandedCols ?? [];
-        }
-        return SINGLE_COLS.filter((column) => column.key === item.key);
-      }),
-    ].map((column) => {
-      const fallback = orderedByKey.get(column.key);
-      return {
-        ...fallback,
-        ...column,
-        label:
-          column.key === "promotional_rebates_percentage"
-            ? "Promotions %"
-            : typeof column.label === "string"
-              ? column.label
-              : fallback?.label ?? column.key,
-      } as LeafCol<TableRow>;
-    });
-
-    // Follow the same group and leaf ordering as the rendered table.
-    const seen = new Set<string>();
-    return visibleLayoutColumns.filter((c) => {
-      if (!c.key) return false;
-      if (seen.has(c.key)) return false;
-      seen.add(c.key);
-      return true;
-    });
-  }, [
-    hasCm2Data,
-    isUsCountry,
-    isGlobalPage,
-    isMonthWiseView,
-    LEFT_COLS,
-    groups,
-    tableLayout,
-    SINGLE_COLS,
-  ]);
-
-  const buildExcelHeaderGroupsFromUI = useCallback(() => {
+  const buildSheetColumns = useCallback((monthWise: boolean, showCm2: boolean) => {
+    const placement = getPromotionsPlacement(showCm2 && (range === "monthly" || monthWise));
+    const sheetGroups = buildGroups(monthWise, showCm2, placement);
+    const layout = buildTableLayout(monthWise, showCm2, placement);
+    const headerRow: Record<string, string> = {};
     const headerGroups: Record<string, string | null> = {};
-    tableLayout.forEach((item) => {
-      if (item.type === "group") {
-        const group = groups.find((candidate) => candidate.id === item.id);
-        const label = typeof group?.label === "string" ? group.label : item.id;
-        group?.expandedCols.forEach((column) => {
-          headerGroups[column.key] = label;
-        });
+
+    const addColumn = (column: LeafCol<TableRow>, group: string | null = null) => {
+      const { key, label, excelLabel } = column;
+      if (Object.hasOwn(headerRow, key)) return;
+      headerRow[key] = excelLabel ??
+        (typeof label === "string" && label ? label : group ?? key);
+      headerGroups[key] = group;
+    };
+
+    getLeftColumns(monthWise).forEach((column) => addColumn(column));
+    layout.forEach((item) => {
+      if (item.type === "single") {
+        const column = SINGLE_COLS.find(({ key }) => key === item.key);
+        if (column) addColumn(column);
         return;
       }
-      headerGroups[item.key] = null;
-    });
-    return headerGroups;
-  }, [groups, tableLayout]);
 
+      const group = sheetGroups.find(({ id }) => id === item.id);
+      if (!group) return;
+      const label = typeof group.label === "string" ? group.label : group.id;
+      group.expandedCols.forEach((column) => addColumn(column, label));
+      if (monthWise) {
+        // Include totals that appear only when a Month-wise group is collapsed.
+        group.collapsedCols.forEach((column) => addColumn(column, label));
+      }
+    });
+
+    return { columns: Object.keys(headerRow), headerRow, headerGroups };
+  }, [range, getPromotionsPlacement, buildGroups, buildTableLayout, SINGLE_COLS]);
 
   const INT_KEYS = useMemo(() => new Set(["quantity", "units_sold", "return_units", "net_units_sold"]), []);
 
@@ -2799,15 +2640,10 @@ const SKUtable: React.FC<SKUtableProps> = ({
   );
 
   const buildSkuSheetModel = useCallback(
-    (opts?: { allRows?: boolean; sourceRows?: TableRow[] }) => {
-      const excelCols = buildExcelColumnsFromUI();
-      const colKeys = excelCols.map((c) => c.key);
-
-      const headerRow: Record<string, string> = {};
-      excelCols.forEach((c) => {
-        headerRow[c.key] = c.excelLabel ?? (typeof c.label === "string" ? c.label : c.key);
-
-      });
+    (opts?: { productLayout?: boolean; sourceRows?: TableRow[] }) => {
+      const monthWise = !opts?.productLayout && isMonthWiseView;
+      const showCm2 = hasCm2Data && (!isMonthWiseView || monthWise);
+      const { columns: colKeys, headerRow, headerGroups } = buildSheetColumns(monthWise, showCm2);
 
       const signRow: Record<string, string> = {};
       colKeys.forEach((k) => {
@@ -2941,7 +2777,8 @@ const SKUtable: React.FC<SKUtableProps> = ({
         __bold?: boolean;
       };
 
-      const summaryValueColumnKey = hasCm2Data ? "cm2_profit" : "profit";
+      const summaryValueColumnKey = showCm2 ? "cm2_profit" : "profit";
+      const summaryVisibilityAds = toNumber(showCm2 ? totals.brand_spend : totals.visible_ads);
       const summaryDash = "-";
       const summaryExportValue = (value: number | null) => value === null ? summaryDash : value;
       const positiveSummaryExportValue = (value: number | null) =>
@@ -2963,7 +2800,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
           },
           {
             product_name: "Visibility - Ads (-)",
-            [summaryValueColumnKey]: Math.abs(Number(visibilityAdsValue || 0)),
+            [summaryValueColumnKey]: Math.abs(summaryVisibilityAds),
           },
           {
             product_name: "Visibility - Deals, Vouchers and Reviews (-)",
@@ -3073,7 +2910,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
           },
           {
             product_name: "Visibility - Ads (-)",
-            [summaryValueColumnKey]: Math.abs(Number(visibilityAdsValue || 0)),
+            [summaryValueColumnKey]: Math.abs(summaryVisibilityAds),
           },
           {
             product_name: "Visibility - Deals, Vouchers and Reviews (-)",
@@ -3182,12 +3019,12 @@ const SKUtable: React.FC<SKUtableProps> = ({
         columns: colKeys as readonly string[],
         extraRows: getExtraRows(),
         headerRow,
-        headerGroups: buildExcelHeaderGroupsFromUI(),
+        headerGroups,
         signRow,
         rows: rowsForExcel,
         summaryRows: normalizedSummaryRows,
         formats,
-        summaryValueKey: hasCm2Data ? "cm2_profit" : "profit",
+        summaryValueKey: summaryValueColumnKey,
       };
     },
     [
@@ -3200,11 +3037,10 @@ const SKUtable: React.FC<SKUtableProps> = ({
       isUsCountry,
       isUkCountry,
       usSummaryValues,
-      visibilityAdsValue,
       getExtraRows,
       getDisplayProductNameFromRow,
-      buildExcelColumnsFromUI,
-      buildExcelHeaderGroupsFromUI,
+      isMonthWiseView,
+      buildSheetColumns,
       getSignForCol,
       getBackendOtherTransactionsValue,
       resolveAspForRow,
@@ -3254,7 +3090,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
       periodLabel,
       range,
       countryName,
-      sheetModel: buildSkuSheetModel({ allRows: true }),
+      sheetModel: buildSkuSheetModel(),
     });
   }, [tableData, totals, currencySymbol, userData, periodLabel, range, countryName, onExportPayloadChange, buildSkuSheetModel]);
 
@@ -3365,20 +3201,14 @@ const SKUtable: React.FC<SKUtableProps> = ({
 
     // Always build Product-wise from the Product-wise backend rows, regardless
     // of which table tab is currently selected in the UI.
-    const rawProductRows = normalizeRows(Array.isArray(rows) ? rows : []);
-    const isTotalExportRow = (row: TableRow) => {
-      const name = String(row?.product_name ?? "").trim().toLowerCase();
-      const sku = String(row?.sku ?? "").trim().toLowerCase();
-      return name === "total" || sku === "total";
-    };
-    const productTotalRow = rawProductRows.find(isTotalExportRow) ||
+    const productTotalRow = productRows.find(isTotalLikeRow) ||
       (isTotalLikeRow(rawTotalRow) ? normalizeRows([rawTotalRow])[0] : undefined);
-    const productRowsOnly = rawProductRows.filter((row) => !isTotalExportRow(row));
+    const productRowsOnly = productRows.filter((row) => !isTotalLikeRow(row));
     const productExportRows = [
       ...productRowsOnly,
       ...(productTotalRow ? [{ ...productTotalRow, product_name: "Total", sku: "Total" } as TableRow] : []),
     ];
-    const productModel = buildSkuSheetModel({ allRows: true, sourceRows: productExportRows });
+    const productModel = buildSkuSheetModel({ productLayout: true, sourceRows: productExportRows });
     const productWs = wb.addWorksheet("Product-wise");
     buildSkuWorksheetFromModel(productWs, productModel);
 
@@ -3412,11 +3242,9 @@ const SKUtable: React.FC<SKUtableProps> = ({
         product_name:
           sourceRow.month_name ??
           sourceRow.month_label ??
-          sourceRow.month ??
-          sourceRow.month_name_short ??
-          (String(sourceRow.product_name ?? "").trim() && String(sourceRow.product_name).trim() !== "-"
-            ? sourceRow.product_name
-            : row.product_name ?? "-"),
+          (!isMissingName(sourceRow.product_name)
+            ? row.product_name
+            : sourceRow.month ?? sourceRow.month_name_short ?? row.product_name),
         // Keep the Excel Month-wise values aligned with the Month-wise UI.
         ads_spend: firstNonZeroNumber(
           sourceRow.total_ads,
@@ -3527,88 +3355,11 @@ const SKUtable: React.FC<SKUtableProps> = ({
     } as TableRow;
     const monthRowsForExport = [...monthRowsWithoutTotal, monthTotalRow];
 
-    // Keep the same ordered layout as the table. Add Month-wise-only fields
-    // afterward when the current on-screen table is Product-wise.
-    const monthColumnsRaw: LeafCol<TableRow>[] = [
-      ...buildExcelColumnsFromUI(),
-      // These columns exist only in the Month-wise table, or are hidden in
-      // Product-wise yearly mode. Include them even when Product-wise is active
-      // at the moment the user clicks Download.
-      { key: "promotional_rebates_percentage", label: "Promotions %", align: "center" },
-      { key: "product_spend", label: "Sponsored Product", align: "center" },
-      { key: "display_spend", label: "Sponsored Display", align: "center" },
-      { key: "brand_spend", label: "Visible Ads", align: "center" },
-      { key: "dealsvouchar_ads", label: "Visible Deals", align: "center" },
-      { key: "ads_spend", label: "Ads Spend", align: "center" },
-      { key: "other_charges_total", label: "Other Charges", align: "center" },
-      { key: "shipping_charges_total", label: "Shipping Charges", align: "center" },
-      { key: "storage_fees_total", label: "Storage Fees", align: "center" },
-      { key: "inventory_charges_and_reimbursement", label: "Inventory Charges and Reimbursement", align: "center" },
-      { key: "other_fees_total", label: "Other Fees", align: "center" },
-      { key: "net_reimbursement", label: "Net Reimbursement", align: "center" },
-      { key: "debt_payment", label: "Charged", align: "center" },
-      { key: "disbursement", label: "Disbursement", align: "center" },
-      { key: "reimbursement_vs_sales", label: "Reimbursement vs Sales", align: "center" },
-      { key: "rembursment_vs_cm2_margins", label: "Reimbursement vs CM2 Margins", align: "center" },
-      { key: "acos", label: "ACoS %", align: "center" },
-      { key: "unit_wise_cm2_profitability", label: "CM2 Profit Per Unit", align: "center" },
-      { key: "cm2_margins", label: "CM2 Profit %", align: "center" },
-      { key: "cm2_profit", label: "CM2 Profit", align: "center" },
-    ];
-
-    const monthColumns: LeafCol<TableRow>[] = [];
-    const monthColumnSeen = new Set<string>();
-    monthColumnsRaw.forEach((column) => {
-      if (!column.key || column.key === "sku" || monthColumnSeen.has(column.key)) return;
-      monthColumnSeen.add(column.key);
-      monthColumns.push(
-        column.key === "product_name"
-          ? { ...column, label: "Month", excelLabel: "Month" }
-          : column
-      );
-    });
-
-    const monthColumnKeysOrdered = monthColumns.map((column) => column.key);
-    const monthHeaderGroups = buildExcelHeaderGroupsFromUI();
-    const supplementalMonthHeaderGroups: Record<string, string> = {
-      product_spend: "Ads Spend",
-      display_spend: "Ads Spend",
-      brand_spend: "Ads Spend",
-      dealsvouchar_ads: "Ads Spend",
-      ads_spend: "Ads Spend",
-      other_charges_total: "Other Charges",
-      shipping_charges_total: "Other Charges",
-      storage_fees_total: "Other Charges",
-      inventory_charges_and_reimbursement: "Other Charges",
-      other_fees_total: "Other Charges",
-      net_reimbursement: "Net Reimbursement",
-      debt_payment: "Net Reimbursement",
-      disbursement: "Net Reimbursement",
-      reimbursement_vs_sales: "Net Reimbursement",
-      rembursment_vs_cm2_margins: "Net Reimbursement",
-      unit_wise_cm2_profitability: "CM2 Profit",
-      cm2_margins: "CM2 Profit",
-      cm2_profit: "CM2 Profit",
-    };
-    monthColumns.forEach((column) => {
-      if (!Object.prototype.hasOwnProperty.call(monthHeaderGroups, column.key)) {
-        monthHeaderGroups[column.key] = supplementalMonthHeaderGroups[column.key] ?? null;
-      }
-    });
-    const monthHeaderRow: Record<string, string> = {};
-    monthColumns.forEach((column) => {
-      monthHeaderRow[column.key] =
-        column.excelLabel ??
-        (typeof column.label === "string"
-          ? column.label
-          : column.key === "promotional_rebates_percentage"
-            ? "Promotions %"
-            : column.key === "unit_wise_cm2_profitability"
-              ? "CM2 Profit Per Unit"
-              : column.key === "cm2_margins"
-                ? "CM2 Profit %"
-                : column.key);
-    });
+    const {
+      columns: monthColumnKeysOrdered,
+      headerRow: monthHeaderRow,
+      headerGroups: monthHeaderGroups,
+    } = buildSheetColumns(true, true);
     const monthSignRow: Record<string, string> = {};
     monthColumnKeysOrdered.forEach((key) => {
       const sign = getSignForCol(key);
@@ -3650,6 +3401,10 @@ const SKUtable: React.FC<SKUtableProps> = ({
           value = resolveAspForRow(row, String(row.product_name).trim().toLowerCase() === "total");
         }
         if (typeof value === "number") {
+          // The sign row already identifies additions and deductions.
+          if (monthSignRow[key] || !PRESERVE_SIGN_KEYS.has(key)) {
+            value = Math.abs(value);
+          }
           if (Math.abs(value) < 1e-10) value = 0;
           if (["sno", "units_sold", "return_units", "net_units_sold", "quantity"].includes(key)) {
             value = Math.trunc(value);
@@ -3708,11 +3463,8 @@ const SKUtable: React.FC<SKUtableProps> = ({
     onDownload?.();
   }, [
     buildSkuSheetModel,
-    buildExcelColumnsFromUI,
-    buildExcelHeaderGroupsFromUI,
-    LEFT_COLS,
-    groups,
-    SINGLE_COLS,
+    buildSheetColumns,
+    productRows,
     monthWiseRows,
     isRolling12Months,
     yearlyTotalRow,
@@ -3728,8 +3480,8 @@ const SKUtable: React.FC<SKUtableProps> = ({
     yearShort,
     onDownload,
     getSignForCol,
+    PRESERVE_SIGN_KEYS,
     getBackendOtherTransactionsValue,
-    getAcosPercentage,
     getCm2PerUnit,
     getCm2Percentage,
     resolveAspForRow,

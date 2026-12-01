@@ -2610,6 +2610,7 @@ export default function InventoryFlowPage() {
                     onMonthChange={(value) => setSharedMonth(value)}
                     onYearChange={(value) => setSharedYear(value)}
                     valueMode="lower"
+                    controlClassName={marketplaceToggle ? "h-[42px]" : undefined}
                   />
                 </div>
               )}
