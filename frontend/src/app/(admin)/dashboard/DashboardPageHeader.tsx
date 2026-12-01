@@ -10,7 +10,7 @@ type DashboardPageHeaderProps<TTab extends string = string> = {
     brandName: React.ReactNode;
     countryName: string;
     formattedMonthYear: string;
-    handleHardRefresh: () => void;
+    handleHardRefresh?: () => void;
     pageLoading: boolean;
     refreshDisabled?: boolean;
     lastRefreshAt: string | number | Date | null | undefined;
@@ -120,37 +120,41 @@ export default function DashboardPageHeader<TTab extends string = string>({
                     </div>
 
                     {/* RIGHT SIDE */}
-                    <div className="flex w-full flex-wrap items-center justify-between gap-2 lg:w-auto lg:flex-col lg:items-end lg:justify-start lg:gap-1">
-                        <AiButton
-                            onClick={handleHardRefresh}
-                            disabled={pageLoading || refreshDisabled}
-                            className={`shrink-0 rounded-md shadow-sm
-                px-2 py-1 text-[10px]
-                sm:px-3 sm:py-1.5 sm:text-xs
-                2xl:text-sm
-                ${pageLoading || refreshDisabled
-                                    ? "cursor-not-allowed border-gray-200 bg-gray-100 text-gray-400"
-                                    : "border-gray-300 bg-white hover:bg-gray-50"
-                                }`}
-                        >
-                            {pageLoading ? "Refreshing…" : "Refresh"}
-                        </AiButton>
+                    {(handleHardRefresh || lastRefreshAt != null) && (
+                        <div className="flex w-full flex-wrap items-center justify-between gap-2 lg:w-auto lg:flex-col lg:items-end lg:justify-start lg:gap-1">
+                            {handleHardRefresh && (
+                                <AiButton
+                                    onClick={handleHardRefresh}
+                                    disabled={pageLoading || refreshDisabled}
+                                    className={`shrink-0 rounded-md shadow-sm
+                        px-2 py-1 text-[10px]
+                        sm:px-3 sm:py-1.5 sm:text-xs
+                        2xl:text-sm
+                        ${pageLoading || refreshDisabled
+                                            ? "cursor-not-allowed border-gray-200 bg-gray-100 text-gray-400"
+                                            : "border-gray-300 bg-white hover:bg-gray-50"
+                                        }`}
+                                >
+                                    {pageLoading ? "Refreshing…" : "Refresh"}
+                                </AiButton>
+                            )}
 
-                        {lastRefreshAt != null && (
-                            <span className="whitespace-nowrap text-xs text-gray-500 2xl:text-sm">
-                                Last Updated at{" "}
-                                {lastUpdatedTimeText ||
-                                    (activeDateRegion === "US"
-                                        ? formatUSTime12hr(lastRefreshAt)
-                                        : activeDateRegion === "CA"
-                                            ? formatLastUpdatedDateTime(
-                                                lastRefreshAt,
-                                                "America/Toronto"
-                                            )
-                                            : formatUKTime12hr(lastRefreshAt))}
-                            </span>
-                        )}
-                    </div>
+                            {lastRefreshAt != null && (
+                                <span className="whitespace-nowrap text-xs text-gray-500 2xl:text-sm">
+                                    Last Updated at{" "}
+                                    {lastUpdatedTimeText ||
+                                        (activeDateRegion === "US"
+                                            ? formatUSTime12hr(lastRefreshAt)
+                                            : activeDateRegion === "CA"
+                                                ? formatLastUpdatedDateTime(
+                                                    lastRefreshAt,
+                                                    "America/Toronto"
+                                                )
+                                                : formatUKTime12hr(lastRefreshAt))}
+                                </span>
+                            )}
+                        </div>
+                    )}
                 </div>
             </div>
 

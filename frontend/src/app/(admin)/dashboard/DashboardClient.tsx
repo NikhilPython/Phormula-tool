@@ -15501,7 +15501,7 @@ export default function DashboardPage() {
                 brandName={brandName}
                 countryName={countryName}
                 formattedMonthYear={formattedMonthYear}
-                handleHardRefresh={handleHardRefresh}
+                handleHardRefresh={shouldShowDummyUi ? undefined : handleHardRefresh}
                 pageLoading={isRefreshing}
                 refreshDisabled={refreshStatusChecking || refreshStatusError || verifiedRefreshScope !== refreshStorageKey ||
                     isMonthYearNA || (selectedStartDay == null && selectedEndDay == null && cacheState?.scope !== refreshStorageKey)}
