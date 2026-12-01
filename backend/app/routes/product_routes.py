@@ -4568,6 +4568,24 @@ def skutableprofit():
             "card_metrics": build_pnl_card_metrics(current_data, previous_data),
         }
 
+        if previous_data and previous_table_name in existing_tables:
+            try:
+                # Opening the previous month directly includes its ads table.
+                # Use that same calculation for this card's comparison only;
+                # retain the existing previous rows and all other card metrics.
+                previous_ad_rows = _fetch_profit_data(
+                    previous_table_name, previous_table_name
+                )
+                previous_ad_rows = _apply_promotions_placement(
+                    previous_ad_rows, previous_placement
+                )
+                ad_comparison = build_pnl_card_metrics(current_data, previous_ad_rows)
+                for metric in ("cost_of_ads", "cost_of_ads_per_unit"):
+                    response_payload["card_metrics"]["previous"][metric] = ad_comparison["previous"][metric]
+                    response_payload["card_metrics"]["deltas"][metric] = ad_comparison["deltas"][metric]
+            except Exception:
+                logging.exception("Failed to load previous-month advertising comparison")
+
         # Add marketplace-specific views to Global responses without changing
         # the existing combined fields or any country-specific response shape.
         if country == "global":
