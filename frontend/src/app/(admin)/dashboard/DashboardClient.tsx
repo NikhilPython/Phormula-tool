@@ -4598,7 +4598,7 @@ export default function DashboardPage() {
             const token = typeof window !== "undefined" ? localStorage.getItem("jwtToken") : null;
             if (!token) throw new Error("Please sign in again to save this layout.");
             const layoutUrl = new URL(`${process.env.NEXT_PUBLIC_API_BASE_URL}/pnl/column-layout`);
-            layoutUrl.searchParams.set("surface", "live_dashboard");
+            layoutUrl.searchParams.set("surface", "shared");
             layoutUrl.searchParams.set("country", String(pnlCountryName || "global").toLowerCase());
 
             const saveResponse = await fetch(layoutUrl.toString(), {
@@ -4655,7 +4655,7 @@ export default function DashboardPage() {
             if (!token) return;
             try {
                 const url = new URL(`${process.env.NEXT_PUBLIC_API_BASE_URL}/pnl/column-layout`);
-                url.searchParams.set("surface", "live_dashboard");
+                url.searchParams.set("surface", "shared");
                 url.searchParams.set("country", scope);
                 const response = await fetch(url.toString(), {
                     headers: { Authorization: `Bearer ${token}` },
@@ -4666,15 +4666,27 @@ export default function DashboardPage() {
                 const payload = await response.json();
                 if (controller.signal.aborted) return;
                 const layout = payload?.layout || {};
-                const promotions = layout.promotions || {
-                    anchor: "sales",
+                const validPromotionStages = ["in_net_sales", "before_cm1", "after_cm1", "in_ads_spend"];
+                const promotionsStage = validPromotionStages.includes(layout.promotions?.stage)
+                    ? layout.promotions.stage as DashboardPnlPlacement["stage"]
+                    : "in_net_sales";
+                const amazonFeesStage: DashboardPnlPlacement["stage"] =
+                    layout.amazonFees?.stage === "in_net_sales" ? "in_net_sales" : "before_cm1";
+                const promotions: DashboardPnlPlacement = {
+                    anchor: promotionsStage === "in_ads_spend"
+                        ? "ads_spend_breakdown"
+                        : promotionsStage === "before_cm1"
+                            ? "profit_breakdown"
+                            : promotionsStage === "after_cm1"
+                                ? "cm2_profit_breakdown"
+                                : "sales",
                     side: "before",
-                    stage: "in_net_sales",
+                    stage: promotionsStage,
                 };
-                const amazonFees = layout.amazonFees || {
-                    anchor: "cogs",
+                const amazonFees: DashboardPnlPlacement = {
+                    anchor: amazonFeesStage === "in_net_sales" ? "sales" : "cogs",
                     side: "after",
-                    stage: "before_cm1",
+                    stage: amazonFeesStage,
                 };
                 await applyDashboardPnlColumnPlacements(promotions, amazonFees);
                 dashboardPnlLayoutLoadedScopeRef.current = scope;

@@ -40,7 +40,7 @@ dashboard_bp = Blueprint('dashboard_bp', __name__)
 
 @dashboard_bp.route('/pnl/column-layout', methods=['GET', 'PUT'])
 def pnl_column_layout():
-    """Read or save a user's P&L column arrangement for one page and marketplace."""
+    """Read or save a user's shared P&L column arrangement for a marketplace."""
     auth_header = request.headers.get('Authorization', '')
     if not auth_header.startswith('Bearer '):
         return jsonify({'error': 'Authorization token is missing or invalid'}), 401
@@ -56,24 +56,70 @@ def pnl_column_layout():
 
     surface = (request.args.get('surface') or '').strip().lower()
     country = (request.args.get('country') or '').strip().lower()
-    if surface not in {'live_dashboard', 'historic_pnl'}:
+    if surface not in {'live_dashboard', 'historic_pnl', 'shared'}:
         return jsonify({'error': 'Invalid P&L layout surface'}), 400
     if not re.fullmatch(r'[a-z0-9_-]{2,16}', country):
         return jsonify({'error': 'Invalid country'}), 400
 
     try:
+        # Live Dashboard and Historic P&L use the same column placement
+        # preference so a layout saved in either view is shared across the tool.
+        canonical_surface = 'shared'
         record = UserPnlColumnLayout.query.filter_by(
-            user_id=user_id, surface=surface, country=country
+            user_id=user_id, surface=canonical_surface, country=country
         ).one_or_none()
 
+        # Adopt existing per-surface preferences the first time the shared
+        # preference is read. If both old records exist, the most recently
+        # edited arrangement becomes the initial shared layout.
+        if record is None:
+            legacy_records = UserPnlColumnLayout.query.filter(
+                UserPnlColumnLayout.user_id == user_id,
+                UserPnlColumnLayout.surface.in_(['live_dashboard', 'historic_pnl']),
+                UserPnlColumnLayout.country == country,
+            ).all()
+            if legacy_records:
+                record = max(
+                    legacy_records,
+                    key=lambda item: item.updated_at.timestamp() if item.updated_at else float('-inf'),
+                )
+                record.surface = canonical_surface
+                migrated_layout = {}
+                for key in ('promotions', 'amazonFees'):
+                    placement = (record.layout or {}).get(key)
+                    if not isinstance(placement, dict) or not placement.get('stage'):
+                        continue
+                    stage = placement['stage']
+                    if key == 'promotions' and stage == 'after_net_sales':
+                        stage = 'in_net_sales'
+                    elif key == 'amazonFees' and stage == 'after_cm1':
+                        stage = 'before_cm1'
+                    migrated_layout[key] = {'stage': stage}
+                record.layout = migrated_layout
+                db.session.commit()
+
+        def shared_layout(source):
+            result = {}
+            for key in ('promotions', 'amazonFees'):
+                placement = (source or {}).get(key)
+                if not isinstance(placement, dict) or not placement.get('stage'):
+                    continue
+                stage = placement['stage']
+                if key == 'promotions' and stage == 'after_net_sales':
+                    stage = 'in_net_sales'
+                elif key == 'amazonFees' and stage == 'after_cm1':
+                    stage = 'before_cm1'
+                result[key] = {'stage': stage}
+            return result
+
         if request.method == 'GET':
-            return jsonify({'layout': record.layout if record else {}}), 200
+            return jsonify({'layout': shared_layout(record.layout) if record else {}}), 200
 
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
             return jsonify({'error': 'Layout must be an object'}), 400
 
-        layout = dict(record.layout or {}) if record else {}
+        layout = shared_layout(record.layout) if record else {}
         allowed_stages = {
             'promotions': {'in_net_sales', 'after_net_sales', 'before_cm1', 'after_cm1', 'in_ads_spend'},
             'amazonFees': {'before_cm1', 'after_cm1', 'in_net_sales'},
@@ -84,17 +130,17 @@ def pnl_column_layout():
             placement = payload[key]
             if not isinstance(placement, dict):
                 return jsonify({'error': f'{key} placement must be an object'}), 400
-            anchor = placement.get('anchor')
-            side = placement.get('side')
             stage = placement.get('stage')
-            if (
-                not isinstance(anchor, str)
-                or not re.fullmatch(r'[a-z0-9_-]{1,64}', anchor)
-                or side not in {'before', 'after'}
-                or stage not in stage_values
-            ):
+            if stage not in stage_values:
                 return jsonify({'error': f'Invalid {key} placement'}), 400
-            layout[key] = {'anchor': anchor, 'side': side, 'stage': stage}
+            # Anchor keys differ slightly between the two table components.
+            # Persist the shared semantic placement only; each UI maps that
+            # stage to its own local anchor when rendering.
+            if key == 'promotions' and stage == 'after_net_sales':
+                stage = 'in_net_sales'
+            elif key == 'amazonFees' and stage == 'after_cm1':
+                stage = 'before_cm1'
+            layout[key] = {'stage': stage}
 
         if not any(key in payload for key in allowed_stages):
             return jsonify({'error': 'No supported P&L placements provided'}), 400
@@ -104,7 +150,7 @@ def pnl_column_layout():
         else:
             db.session.add(UserPnlColumnLayout(
                 user_id=user_id,
-                surface=surface,
+                surface=canonical_surface,
                 country=country,
                 layout=layout,
             ))

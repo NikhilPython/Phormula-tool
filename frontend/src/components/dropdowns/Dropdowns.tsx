@@ -7205,7 +7205,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
       if (!token) return;
       try {
         const url = new URL(`${process.env.NEXT_PUBLIC_API_BASE_URL}/pnl/column-layout`);
-        url.searchParams.set("surface", "historic_pnl");
+        url.searchParams.set("surface", "shared");
         url.searchParams.set("country", scope);
         const response = await fetch(url.toString(), {
           headers: { Authorization: `Bearer ${token}` },
@@ -7216,15 +7216,27 @@ const Dropdowns: React.FC<DropdownsProps> = ({
         const payload = await response.json();
         if (controller.signal.aborted) return;
         const layout = payload?.layout || {};
-        setPromotionsPlacement(layout.promotions || {
-          anchor: "net_sales",
+        const validPromotionStages = ["in_net_sales", "after_net_sales", "before_cm1", "after_cm1", "in_ads_spend"];
+        const promotionsStage = validPromotionStages.includes(layout.promotions?.stage)
+          ? layout.promotions.stage as PromotionsPlacement["stage"]
+          : "in_net_sales";
+        const amazonFeesStage: AmazonFeesPlacement["stage"] =
+          layout.amazonFees?.stage === "in_net_sales" ? "in_net_sales" : "before_cm1";
+        setPromotionsPlacement({
+          anchor: promotionsStage === "in_ads_spend"
+            ? "ads_spend_breakdown"
+            : promotionsStage === "after_cm1"
+              ? "cm2_profit_breakdown"
+              : promotionsStage === "before_cm1" || promotionsStage === "after_net_sales"
+                ? "profit_breakdown"
+                : "net_sales",
           side: "before",
-          stage: "in_net_sales",
+          stage: promotionsStage,
         });
-        setAmazonFeesPlacement(layout.amazonFees || {
-          anchor: "cost_of_unit_sold",
+        setAmazonFeesPlacement({
+          anchor: amazonFeesStage === "in_net_sales" ? "sales" : "cost_of_unit_sold",
           side: "after",
-          stage: "before_cm1",
+          stage: amazonFeesStage,
         });
         historicPnlLayoutLoadedScopeRef.current = scope;
       } catch (error) {
@@ -7244,7 +7256,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
       const token = localStorage.getItem("jwtToken");
       if (!token) throw new Error("Please sign in again to save this layout.");
       const url = new URL(`${process.env.NEXT_PUBLIC_API_BASE_URL}/pnl/column-layout`);
-      url.searchParams.set("surface", "historic_pnl");
+      url.searchParams.set("surface", "shared");
       url.searchParams.set("country", countryName.toLowerCase());
       const response = await fetch(url.toString(), {
         method: "PUT",
