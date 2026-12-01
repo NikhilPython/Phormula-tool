@@ -21,6 +21,7 @@ import { AiButton } from "@/components/ui/button/AiButton";
 import PeriodFiltersTable, { type Range } from "@/components/filters/PeriodFiltersTable";
 import GroupedCollapsibleTable from "@/components/ui/table/GroupedCollapsibleTable";
 import { IoMdLock, IoMdArrowBack } from "react-icons/io";
+import { RiExpandDiagonalFill, RiCollapseDiagonalFill } from "react-icons/ri";
 import SkuAgeingDonutChart, {
   type DonutChartItem,
 } from "@/components/common/inventory/SkuAgeingDonutChart";
@@ -3500,9 +3501,29 @@ export default function ReferralFeesDashboard(): JSX.Element {
     if (!aggregated.length) return totalRow ? [totalRow] : [];
 
     // Show the top nine products, with all remaining products aggregated as Others.
-    const sorted = [...aggregated].sort(
-      (a, b) => toNumberSafe(b.sales) - toNumberSafe(a.sales)
-    );
+    const normalizeStatusKey = (value: unknown) => String(value ?? "")
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .replace(/[^\w\s-]/g, "");
+    const markets = isCombinedReport ? ["uk", "us"] : [effectiveCountry];
+    const isDiscontinuedProduct = (row: any) => {
+      const name = normalizeStatusKey(row.productName);
+      const skus = Array.from(row._skus || []).map(normalizeStatusKey);
+      return markets.some((market) => {
+        const statuses = [
+          skuStatusMap[`${market}|${name}`],
+          ...skus.map((sku: string) => skuStatusMap[`${market}|sku:${sku}`]),
+        ];
+        return statuses.some((status) =>
+          status === "discontinued" || status === "discontinuous"
+        );
+      });
+    };
+    const sorted = [...aggregated].sort((a, b) => {
+      const discontinuedOrder = Number(isDiscontinuedProduct(a)) - Number(isDiscontinuedProduct(b));
+      return discontinuedOrder || toNumberSafe(b.sales) - toNumberSafe(a.sales);
+    });
 
     const top9 = sorted.slice(0, 9);
     const remaining = sorted.slice(9);
@@ -3582,7 +3603,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
       if (row._isTotal) return { ...row, sno: "" };
       return { ...row, sno: counter++ };
     });
-  }, [showAllProductRows, skuTableAll]);
+  }, [showAllProductRows, skuTableAll, skuStatusMap, isCombinedReport, effectiveCountry]);
 
   const groupedSkuTableDisplay: any[] = useMemo(() => {
     const normalizeStatusKey = (value: unknown) => String(value ?? "")
@@ -3631,10 +3652,8 @@ export default function ReferralFeesDashboard(): JSX.Element {
     const products = rows.filter((row) => !row._isTotal && !row._isOthers);
     const others = rows.filter((row) => row._isOthers);
     const totals = rows.filter((row) => row._isTotal);
-    const orderedProducts = [
-      ...products.filter((row) => !row._isDiscontinued),
-      ...products.filter((row) => row._isDiscontinued),
-    ];
+    // skuTableDisplay already keeps discontinued products after regular products.
+    const orderedProducts = products;
     let serialNumber = 1;
     return [...orderedProducts, ...others, ...totals].map((row) => ({
       ...row,
@@ -4880,10 +4899,25 @@ export default function ReferralFeesDashboard(): JSX.Element {
                       className="mt-4 mb-0 md:mb-4 text-center"
                     />
                     {/* <button type="button" onClick={handleDownloadFbaExcel} disabled={isPreviewMode || loading || !!error || !fbaOrders.length} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium disabled:opacity-50">Download FBA Excel</button> */}
-                    <DownloadButton
-                      onClick={handleDownloadExcel}
-                      disabled={isPreviewMode}
-                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowAllProductRows((showAll) => !showAll)}
+                        title={showAllProductRows ? "Collapse product rows" : "Expand product rows"}
+                        aria-label={showAllProductRows ? "Collapse product rows" : "Expand product rows"}
+                        className="inline-flex rounded-md border border-gray-300 bg-white p-1.5 text-blue-700 transition-all duration-200 ease-out hover:-translate-y-[2px] hover:shadow-lg active:translate-y-0 active:shadow-md"
+                      >
+                        {showAllProductRows ? (
+                          <RiCollapseDiagonalFill size={18} className="font-extrabold" />
+                        ) : (
+                          <RiExpandDiagonalFill size={18} className="font-extrabold" />
+                        )}
+                      </button>
+                      <DownloadButton
+                        onClick={handleDownloadExcel}
+                        disabled={isPreviewMode}
+                      />
+                    </div>
                   </div>
 
                   {/* <AiButton /> */}
