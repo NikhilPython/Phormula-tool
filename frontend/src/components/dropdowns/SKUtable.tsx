@@ -2326,7 +2326,10 @@ const SKUtable: React.FC<SKUtableProps> = ({
   );
 
   const buildSheetColumns = useCallback((monthWise: boolean, showCm2: boolean) => {
-    const placement = getPromotionsPlacement(showCm2 && (range === "monthly" || monthWise));
+    const placement = getPromotionsPlacement(
+      showCm2 && (range === "monthly" || monthWise),
+      range === "monthly" || (monthWise && showCm2)
+    );
     const sheetGroups = buildGroups(monthWise, showCm2, placement);
     const layout = buildTableLayout(monthWise, showCm2, placement);
     const headerRow: Record<string, string> = {};
