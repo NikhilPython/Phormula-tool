@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useHideSkuColumn, filterSkuColumns } from "./skuColumnVisibility";
 import { FaArrowDownLong } from "react-icons/fa6";
 import { LuArrowUpDown } from "react-icons/lu";
@@ -75,6 +75,7 @@ type Props<RowT> = {
     direction: "asc" | "desc";
   };
   bodyMaxHeight?: number;
+  stickyHeaderOnPage?: boolean;
   collapsedState?: Record<string, boolean>;
   onCollapsedChange?: (next: Record<string, boolean>) => void;
   preserveColumnWidths?: boolean | "responsive";
@@ -183,6 +184,7 @@ export default function GroupedCollapsibleTable<RowT>({
   defaultSort,
   onSortChange,
   bodyMaxHeight,
+  stickyHeaderOnPage = false,
   preserveColumnWidths = false,
   stickyLeftCols = true,
   hideStickyLeftColsWhileScrolling = true,
@@ -982,11 +984,36 @@ export default function GroupedCollapsibleTable<RowT>({
   const lastScrollLeftRef = useRef(0);
   const [summaryEndColumnWidth, setSummaryEndColumnWidth] = useState<number | null>(null);
   const [isStickyLeftDrawerHidden, setIsStickyLeftDrawerHidden] = useState(false);
+  const useCombinedTable = Boolean(bodyMaxHeight) && !stickyHeaderOnPage;
   const isPageStickyHeaderVisible = useStickyTableHeaderVisibility(
     headerScrollContainerRef,
     bodyTableRef,
-    !bodyMaxHeight
+    !useCombinedTable && !stickyHeaderOnPage
   );
+
+  useLayoutEffect(() => {
+    if (!stickyHeaderOnPage) return;
+
+    const scrollContainer = scrollContainerRef.current;
+    const tableContainer = scrollContainer?.parentElement;
+    if (!scrollContainer || !tableContainer) return;
+
+    const updateStickyBoundary = () => {
+      // End the sticky range with about two rows still below the header.
+      const reserve = Math.min(96, scrollContainer.clientHeight);
+      tableContainer.style.setProperty("--sticky-table-body-reserve", `${reserve}px`);
+    };
+
+    updateStickyBoundary();
+    const resizeObserver =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(updateStickyBoundary);
+    resizeObserver?.observe(scrollContainer);
+
+    return () => {
+      resizeObserver?.disconnect();
+      tableContainer.style.removeProperty("--sticky-table-body-reserve");
+    };
+  }, [stickyHeaderOnPage]);
 
   useEffect(() => {
     const updateZoomAndStickyMeasurements = () => {
@@ -1438,7 +1465,7 @@ export default function GroupedCollapsibleTable<RowT>({
   );
 
   const renderTableHead = () => (
-    <thead className={bodyMaxHeight ? "sticky top-0 z-20 font-bold" : "font-bold"}>
+    <thead className={useCombinedTable ? "sticky top-0 z-20 font-bold" : "font-bold"}>
       {/* -------- Header Row 1 -------- */}
       <tr className={headerRow1ClassName}>
         {leftCols.map((c, colIndex) => (
@@ -1804,15 +1831,23 @@ export default function GroupedCollapsibleTable<RowT>({
     );
   };
 
-  if (!bodyMaxHeight) {
+  if (!useCombinedTable) {
     return (
-      <div className={`w-full ${hasDraggableColumns ? "sku-column-boundary-pulse" : ""}`}>
+      <div
+        className={`w-full ${hasDraggableColumns ? "sku-column-boundary-pulse" : ""}`}
+        style={stickyHeaderOnPage ? { paddingBottom: "var(--sticky-table-body-reserve, 0px)" } : undefined}
+      >
         <div
           ref={headerScrollContainerRef}
           onDragOver={handleTableDragOver}
-          className="relative z-10 w-full overflow-hidden bg-white"
+          className={[
+            "w-full overflow-hidden bg-white",
+            stickyHeaderOnPage ? "sticky z-20" : "relative z-10",
+            bodyMaxHeight ? "[scrollbar-gutter:stable]" : "",
+          ].join(" ")}
           style={{
-            visibility: isPageStickyHeaderVisible ? "visible" : "hidden",
+            top: stickyHeaderOnPage ? "var(--table-sticky-top, 0px)" : undefined,
+            visibility: stickyHeaderOnPage || isPageStickyHeaderVisible ? "visible" : "hidden",
           }}
         >
           <table ref={tableRef} className={tableClassName} style={tableStyle}>
@@ -1825,7 +1860,11 @@ export default function GroupedCollapsibleTable<RowT>({
           ref={scrollContainerRef}
           onScroll={handleScroll}
           onDragOver={handleTableDragOver}
-          className="w-full overflow-x-auto"
+          className={bodyMaxHeight ? "relative z-0 w-full overflow-auto [scrollbar-gutter:stable]" : "w-full overflow-x-auto"}
+          style={{
+            maxHeight: bodyMaxHeight,
+            marginBottom: stickyHeaderOnPage ? "calc(0px - var(--sticky-table-body-reserve, 0px))" : undefined,
+          }}
         >
           <table ref={bodyTableRef} className={tableClassName} style={tableStyle}>
             {renderColGroup()}
