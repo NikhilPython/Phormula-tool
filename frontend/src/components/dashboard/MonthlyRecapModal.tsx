@@ -26,11 +26,11 @@ export type MonthlyRecapMetric = {
     value: number | null | undefined;
     formatter?: (value: number) => React.ReactNode;
     loading?: boolean;
-    /** Previous month's value. Shows the "Last month" row and change % on the card. Leave empty to hide both. */
+    /** Total from the month immediately before the recap month. */
     previous?: number | null;
-    /** Percentage change supplied by the dashboard card_metrics API response. */
+    /** Percentage change from the comparison month to the recap month. */
     deltaPct?: number | null;
-    /** Set true for costs/rates where a decrease is good (Cost of Ads, TACoS). Passed to AmazonStatCard. */
+    /** Set true for metrics where a decrease is favorable. */
     inverseDelta?: boolean;
     /** Optional top-border colour override. */
     accent?: keyof typeof ACCENT_CLASS;
@@ -84,13 +84,6 @@ const ACCENT_BY_LABEL: Record<string, keyof typeof ACCENT_CLASS> = {
     "marketplace fees": "marketplaceFees",
     tacos: "tacos",
     "cm2 profit": "cm2Profit",
-};
-
-const getDeltaPct = (value: number, previous: number | null | undefined): number | null => {
-    if (previous == null) return null;
-    const prev = Number(previous);
-    if (!Number.isFinite(prev) || prev === 0) return null;
-    return ((value - prev) / Math.abs(prev)) * 100;
 };
 
 /* ----------------------------- Gauge ----------------------------- */
@@ -424,11 +417,10 @@ export default function MonthlyRecapModal({
                     </h3>
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                         {orderedMetrics.map((metric) => {
-                            const value = Number(metric.value);
-                            const hasValue = Number.isFinite(value);
+                            const { value, deltaPct } = metric;
+                            const hasValue = value != null && Number.isFinite(value);
                             const accentKey =
                                 metric.accent ?? ACCENT_BY_LABEL[metric.label.trim().toLowerCase()] ?? "netSales";
-                            const hasPrevious = hasValue && metric.previous != null;
 
                             return (
                                 <AmazonStatCard
@@ -436,15 +428,10 @@ export default function MonthlyRecapModal({
                                     label={metric.label}
                                     current={hasValue ? value : null}
                                     previous={metric.previous ?? null}
-                                    deltaPct={
-                                        hasValue
-                                            ? metric.deltaPct ?? getDeltaPct(value, metric.previous)
-                                            : null
-                                    }
+                                    deltaPct={hasValue && deltaPct != null && Number.isFinite(deltaPct) ? deltaPct : null}
                                     inverseDelta={metric.inverseDelta}
                                     bottomLabel="Last month"
-                                    hidePrevious={!hasPrevious && metric.deltaPct == null}
-                                    hidePreviousValue={!hasPrevious}
+                                    hidePreviousValue
                                     loading={!!metric.loading}
                                     formatter={
                                         hasValue
