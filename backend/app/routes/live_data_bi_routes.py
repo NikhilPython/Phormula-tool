@@ -19,6 +19,7 @@ from app.utils.live_bi_utils import ( build_movement_context, generate_sku_inven
 compute_inventory_coverage_ratio,fetch_estimated_storage_cost_next_month,fetch_first_seen_sku_date,fetch_inventory_aged_by_user,build_portfolio_inventory_alerts, build_global_journey_comparison_for_product, generate_live_insight_with_app_context, fetch_new_skus_from_products_open_date, fetch_current_ai_values_from_skuwisemonthly,fetch_adsdaily_sku_mtd_ads,
 attach_adsdaily_mtd_ads_to_growth_rows, fetch_inventory_policy_context, fetch_current_inventory_snapshot, get_ai_refresh_slot,fetch_live_target_context,fetch_previous_cm2_profit_from_skuwisemonthly,fetch_sponsored_brands_spend)
 from app.utils.email_utils import (send_live_bi_email,get_user_email_and_name_by_id,get_user_brand_name_by_id,has_recent_bi_email,mark_bi_email_sent,)
+from app.utils.mail_delivery import should_send_bi_email
 from app.utils.monthwise_ai_summary_utils import run_prompt_2_strategy
 from app.utils.token_utils import get_effective_user_id_from_token
 from app.utils.pnl_column_placements import (
@@ -7502,11 +7503,11 @@ def live_mtd_vs_previous(period_mode=None):
 
         user_email = str(user_email).strip() if user_email else None
 
-        if user_email:
+        if user_email and should_send_bi_email(data_only_refresh, request.args.get("send_email")):
             cache_key = (user_id, country)
 
             manual_email_trigger = (
-                request.args.get("send_email", "false").lower()
+                request.args.get("send_email", "false").strip().lower()
                 in ("true", "1", "yes")
             )
 
@@ -7577,7 +7578,7 @@ def live_mtd_vs_previous(period_mode=None):
                     print("[WARN] Error sending live BI email:", e)
             else:
                 print("[INFO] Email skipped because it was already sent recently.")
-        else:
+        elif not user_email:
             print("[WARN] No user email found, skipping Live BI email.")
 
         try:

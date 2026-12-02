@@ -5,6 +5,7 @@ from dotenv import load_dotenv, find_dotenv
 
 from app.utils.forecasting_utils import process_forecasting
 from app.utils.forecast_file_db_utils import load_file_from_db, save_file_to_db
+from app.utils.planning_sku_utils import load_marketplace_skus, cached_forecast_has_master_skus
 
 dotenv_path = find_dotenv(filename=".env", usecwd=True)
 load_dotenv(dotenv_path, override=True)
@@ -41,6 +42,7 @@ def generate_forecast_for_user(
     year: str | int,
     send_email: bool = True,
 ):
+    mv = _normalize_forecast_month(mv)
     current_month = datetime.now().strftime("%b").lower()
     inventory_filename = f"inventory_forecast_{user_id}_{country}_{current_month}+2.xlsx"
     forecast_filename = f"forecasts_for_{user_id}_{country}.xlsx"
@@ -49,17 +51,30 @@ def generate_forecast_for_user(
         user_id=user_id,
         country=country,
         filename=inventory_filename,
+        month=mv,
+        year=str(year),
     )
-    if stored_inv:
+    engine = create_engine(db_url)
+    try:
+        master_skus = load_marketplace_skus(engine, user_id, country)
+    except Exception:
+        engine.dispose()
+        raise
+    if (stored_inv
+            and _normalize_forecast_month(stored_inv.month) == mv
+            and str(stored_inv.year) == str(year)
+            and cached_forecast_has_master_skus(stored_inv.data, master_skus)):
+        engine.dispose()
         return {
             "success": True,
             "cached": True,
             "filename": stored_inv.filename,
         }
 
-    engine = create_engine(db_url)
-
-    result = process_forecasting(user_id, country, mv, year, engine)
+    try:
+        result = process_forecasting(user_id, country, mv, year, engine)
+    finally:
+        engine.dispose()
 
     # process_forecasting is returning a tuple like: (data, status_code)
     # Extract only the data dictionary.
@@ -108,6 +123,8 @@ def generate_forecast_for_user(
         user_id=user_id,
         country=country,
         filename=result.get("inventory_filename", inventory_filename),
+        month=mv,
+        year=str(year),
     )
     if not stored_inv:
         return {

@@ -376,15 +376,11 @@ def getDispatchfile():
 
         # Dispatch Planning is period-specific. Always resolve the forecast file
         # from the month requested by the UI, including for the current year.
-        short_month = requested_month[:3].lower()
-
-        def fetch_latest_stored_file(user_id: int, ctry: str, short_month: str):
+        def fetch_latest_stored_file(user_id: int, ctry: str):
             """
             Fetch latest matching stored file from public.stored_files.
             Returns (filename, content_type, data_bytes) or None
             """
-            like_pattern = f"inventory_forecast_{user_id}_{ctry.lower()}_{short_month}%"
-
             q = text("""
                 SELECT filename, content_type, data
                 FROM public.stored_files
@@ -392,7 +388,7 @@ def getDispatchfile():
                   AND LOWER(country) = LOWER(:country)
                   AND kind = 'inventory_forecast'
                   AND year = :year
-                  AND LOWER(filename) LIKE LOWER(:like_pattern)
+                  AND LOWER(month) = LOWER(:month)
                 ORDER BY id DESC
                 LIMIT 1
             """)
@@ -402,11 +398,25 @@ def getDispatchfile():
                     "user_id": user_id,
                     "country": ctry.lower(),
                     "year": str(requested_year),
-                    "like_pattern": like_pattern
+                    "month": requested_month
                 }).fetchone()
 
             if not row:
                 return None
+
+            # Direct visits to Dispatch must also refresh forecasts missing new SKUs.
+            from app.services.forecast_service import generate_forecast_for_user
+            refreshed = generate_forecast_for_user(
+                user_id=user_id, country=ctry.lower(), mv=requested_month,
+                year=requested_year, send_email=False,
+            )
+            if not refreshed.get("success"):
+                raise ValueError(refreshed.get("error", "Unable to refresh inventory forecast"))
+            with engine.connect() as conn:
+                row = conn.execute(q, {
+                    "user_id": user_id, "country": ctry.lower(),
+                    "year": str(requested_year), "month": requested_month,
+                }).fetchone()
 
             filename, content_type, data_bytes = row[0], row[1], row[2]
 
@@ -2100,8 +2110,8 @@ def getDispatchfile():
 
         # ---------- GLOBAL ----------
         if country.lower() == 'global':
-            uk_row = fetch_latest_stored_file(user_id, 'uk', short_month)
-            us_row = fetch_latest_stored_file(user_id, 'us', short_month)
+            uk_row = fetch_latest_stored_file(user_id, 'uk')
+            us_row = fetch_latest_stored_file(user_id, 'us')
 
             if not uk_row and not us_row:
                 return jsonify({'error': 'No UK or US forecast files found in DB'}), 404
@@ -2140,7 +2150,7 @@ def getDispatchfile():
             )
 
         # ---------- NON-GLOBAL ----------
-        row = fetch_latest_stored_file(user_id, country.lower(), short_month)
+        row = fetch_latest_stored_file(user_id, country.lower())
         if not row:
             return jsonify({
                 'error': 'Forecast file not found in DB. Please generate inventory forecast first!'
@@ -2566,6 +2576,19 @@ def PO_generated():
 
     if not row:
         return jsonify({'error': 'Inventory forecast not found'}), 404
+
+    from app.services.forecast_service import generate_forecast_for_user
+    refreshed = generate_forecast_for_user(
+        user_id=user_id, country=country_db, mv=month_db, year=year_db,
+        send_email=False,
+    )
+    if not refreshed.get("success"):
+        return jsonify({'error': refreshed.get("error", "Unable to refresh inventory forecast")}), 500
+    with engine.connect() as conn:
+        row = conn.execute(forecast_query, {
+            "user_id": user_id, "country": country_db,
+            "month": month_db, "year": year_db,
+        }).fetchone()
 
     _, data_bytes = row
 

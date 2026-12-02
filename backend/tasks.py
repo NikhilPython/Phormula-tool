@@ -311,7 +311,7 @@ def send_live_bi_email_daily(country_filter=None):
                             max_skus=3,
                         )
 
-                    send_live_bi_email(
+                    sent = send_live_bi_email(
                         to_email=user_email,
                         country=result["country"],
                         prev_label=result["prev_label"],
@@ -324,7 +324,8 @@ def send_live_bi_email_daily(country_filter=None):
                         dashboard_recap=(result.get("response_payload") or {}).get("email_dashboard_recap"),
                     )
 
-                    mark_bi_email_sent(user_id, country)
+                    if sent:
+                        mark_bi_email_sent(user_id, country)
 
                 except Exception as e:
                     print(f"[ERROR] Failed for user={user}: {e}")

@@ -15,6 +15,7 @@ import numpy as np
 from io import BytesIO
 import os, base64, warnings
 from app.models.user_models import Inventory
+from app.utils.planning_sku_utils import load_marketplace_skus, include_master_skus, apply_master_names, sku_key
 import json
 from statsmodels.tsa.holtwinters import ExponentialSmoothing
 # import pmdarima as pm
@@ -2599,6 +2600,9 @@ def generate_forecast(user_id, new_df, country, mv, year, hybrid_allowed: bool =
 
     engine = create_engine(db_url)
     engine1 = create_engine(db_url2)  # Amazon DB
+    master_skus = load_marketplace_skus(engine, user_id, country)
+    new_df = new_df.copy()
+    new_df["sku"] = new_df["sku"].map(sku_key)
     meta = MetaData()
     meta.reflect(bind=engine)
     meta.reflect(bind=engine1)
@@ -2611,7 +2615,7 @@ def generate_forecast(user_id, new_df, country, mv, year, hybrid_allowed: bool =
     global_last_training_month = last_training_ts.to_period("M")
 
     unique_skus = new_df["sku"].unique()
-    all_forecasts = pd.DataFrame()
+    all_forecasts = pd.DataFrame(columns=["Month", "Forecast", "sku", "price_in_gbp"])
     model_winner = {}
     asp_change_map = {}
 
@@ -2786,6 +2790,7 @@ def generate_forecast(user_id, new_df, country, mv, year, hybrid_allowed: bool =
         if sold_frames
         else pd.DataFrame(columns=["sku", "total_quantity", "asp", "Label"])
     )
+    sold_df["sku"] = sold_df["sku"].map(sku_key)
 
     asp_change_map = build_latest_asp_change_map(sold_df)
 
@@ -2913,6 +2918,7 @@ def generate_forecast(user_id, new_df, country, mv, year, hybrid_allowed: bool =
         if c in forecast_pivot.columns
     ]
     forecast_totals = forecast_pivot[["sku"] + monthwise_forecast_cols].copy()
+    forecast_totals = include_master_skus(forecast_totals, master_skus, monthwise_forecast_cols)
 
     # ---- inventory snapshot fetch ----
     month_start = datetime(req_year, req_month_num, 1)
@@ -2970,6 +2976,7 @@ def generate_forecast(user_id, new_df, country, mv, year, hybrid_allowed: bool =
 
     inventory_forecast = inventory_forecast.merge(product_names, on="sku", how="left")
     inventory_forecast["Product Name"] = inventory_forecast["Product Name"].fillna("")
+    inventory_forecast = apply_master_names(inventory_forecast, master_skus)
 
 
     last3_sold_pivot = (
