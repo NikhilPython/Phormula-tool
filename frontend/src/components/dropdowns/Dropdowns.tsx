@@ -11935,13 +11935,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
 
     const updateStickyOffsets = () => {
       const headerHeight = header.getBoundingClientRect().height;
-      const tabs = financeStickyTabsRef.current;
-      const tabsStyle = tabs ? window.getComputedStyle(tabs) : null;
-      const tabsOuterHeight = tabs
-        ? tabs.getBoundingClientRect().height +
-        Number.parseFloat(tabsStyle?.marginTop || "0") +
-        Number.parseFloat(tabsStyle?.marginBottom || "0")
-        : 0;
+      const tabsHeight = financeStickyTabsRef.current?.getBoundingClientRect().height ?? 0;
 
       layout.style.setProperty(
         "--finance-sticky-header-height",
@@ -11949,7 +11943,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
       );
       layout.style.setProperty(
         "--table-sticky-top",
-        `${headerHeight + tabsOuterHeight}px`
+        `${headerHeight + tabsHeight}px`
       );
     };
 

@@ -3501,7 +3501,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
 
 
   /* --------- Render guards --------- */
-  const productRowCount = useMemo(() => {
+  const dataRowCount = useMemo(() => {
     return (tableData || []).filter((row) => {
       const name = String((row as any)?.product_name || "").trim().toLowerCase();
       const sku = String((row as any)?.sku || "").trim().toLowerCase();
@@ -3553,43 +3553,20 @@ const SKUtable: React.FC<SKUtableProps> = ({
     );
   };
 
-  // const VISIBLE_PRODUCT_ROWS = 13.61;
-
-  // const SIGN_ROW_HEIGHT = 30;
-  // const PRODUCT_ROW_HEIGHT = 35;
-
-  // const shouldScrollTable = showAllRows && productRowCount > VISIBLE_PRODUCT_ROWS;
-
-  // const tableScrollHeight =
-  //   SIGN_ROW_HEIGHT +
-  //   PRODUCT_ROW_HEIGHT * VISIBLE_PRODUCT_ROWS;
-
-
-
-  const COLLAPSED_VISIBLE_PRODUCT_ROWS = 5.4;
-  // 9 product rows + Others row
-
+  const COLLAPSED_VISIBLE_ROWS = 5.4;
   const SIGN_ROW_HEIGHT = 46;
-  const PRODUCT_ROW_HEIGHT = 46;
+  const DATA_ROW_HEIGHT = 46;
   const TOTAL_ROW_HEIGHT = 52;
   const SUMMARY_ROW_HEIGHT = 48;
-
-  // const COLLAPSED_SUMMARY_ROW_COUNT =
-  //   (countryName || "").toLowerCase() === "us" ||
-  //     (countryName || "").toLowerCase() === "global"
-  //     ? 9
-  //     : 8;
-
   const COLLAPSED_SUMMARY_ROW_COUNT = isUsCountry && !isUkCountry ? 12 : 11;
 
-  const shouldScrollTable =
-    productRowCount > COLLAPSED_VISIBLE_PRODUCT_ROWS;
+  const shouldScrollTable = isMonthWiseView || dataRowCount > COLLAPSED_VISIBLE_ROWS;
 
   const tableScrollHeight =
     SIGN_ROW_HEIGHT +
-    PRODUCT_ROW_HEIGHT * COLLAPSED_VISIBLE_PRODUCT_ROWS +
+    DATA_ROW_HEIGHT * COLLAPSED_VISIBLE_ROWS +
     TOTAL_ROW_HEIGHT +
-    SUMMARY_ROW_HEIGHT * COLLAPSED_SUMMARY_ROW_COUNT;
+    (isMonthWiseView ? 0 : SUMMARY_ROW_HEIGHT * COLLAPSED_SUMMARY_ROW_COUNT);
 
   const usOtherFees =
     usSummaryValues.otherAdjustment === null &&
@@ -4085,9 +4062,11 @@ const SKUtable: React.FC<SKUtableProps> = ({
           <div
             className={[
               "relative w-full rounded-xl border border-gray-300",
-              shouldScrollTable
-                ? "overflow-hidden"
-                : "overflow-x-auto overflow-y-hidden",
+              isMonthWiseView
+                ? "overflow-clip"
+                : shouldScrollTable
+                  ? "overflow-hidden"
+                  : "overflow-x-auto overflow-y-hidden",
             ].join(" ")}
             aria-busy={loading}
           >
@@ -4113,11 +4092,8 @@ const SKUtable: React.FC<SKUtableProps> = ({
                   key: "net_sales",
                   direction: "desc",
                 }}
-                bodyMaxHeight={
-                  shouldScrollTable
-                    ? tableScrollHeight
-                    : undefined
-                }
+                bodyMaxHeight={shouldScrollTable ? tableScrollHeight : undefined}
+                stickyHeaderOnPage={isMonthWiseView}
                 preserveColumnWidths="responsive"
                 stickyLeftBorderMode="shadow-only"
                 stickyLeftDividerMode="leading"
