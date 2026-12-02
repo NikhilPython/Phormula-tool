@@ -819,6 +819,30 @@ function formatIsoDate(date: Date) {
   return `${year}-${month}-${day}`
 }
 
+function formatDateInput(value?: string) {
+  const date = parseIsoDate(value)
+  if (!date) return ''
+  return `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()}`
+}
+
+function maskDateInput(value: string) {
+  const digits = value.replace(/\D/g, '').slice(0, 8)
+  return [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4)]
+    .filter(Boolean)
+    .join('/')
+}
+
+function parseDateInput(value: string) {
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value.trim())
+  if (!match) return null
+
+  const [, day, month, year] = match
+  const isoDate = `${year}-${month}-${day}`
+  const date = parseIsoDate(isoDate)
+  // Reject impossible dates rather than allowing JavaScript to roll them forward.
+  return date && Number(year) > 0 && formatIsoDate(date) === isoDate ? date : null
+}
+
 function toPositiveNumber(value: unknown) {
   const parsed = Number(value)
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null
@@ -884,25 +908,26 @@ function getScrollableAncestor(element: HTMLElement | null) {
 function ShipmentDatePicker({
   id,
   value,
-  placeholder,
+  label,
   minDate,
   onChange,
 }: {
   id: string
   value?: string
-  placeholder: string
+  label: string
   minDate?: Date | null
   onChange: (dateStr: string) => void
 }) {
   const wrapperRef = useRef<HTMLDivElement | null>(null)
-  const buttonRef = useRef<HTMLButtonElement | null>(null)
+  const fieldRef = useRef<HTMLDivElement | null>(null)
+  const [inputValue, setInputValue] = useState(() => formatDateInput(value))
+  const [inputError, setInputError] = useState('')
   const [open, setOpen] = useState(false)
   const [mounted, setMounted] = useState(false)
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
   const selectedDate = parseIsoDate(value)
   const normalizedMinDate = minDate ? getStartOfLocalDay(minDate) : undefined
   const todayDate = getTodayDate()
-  const displayValue = value ? formatReadableDate(value) || value : ''
   const calendarDate =
     selectedDate && (!normalizedMinDate || compareLocalDates(selectedDate, normalizedMinDate) >= 0)
       ? selectedDate
@@ -914,11 +939,38 @@ function ShipmentDatePicker({
     setMounted(true)
   }, [])
 
-  const getCalendarPosition = () => {
-    const button = buttonRef.current
-    if (!button) return null
+  useEffect(() => {
+    setInputValue(formatDateInput(value))
+    setInputError('')
+  }, [value])
 
-    const rect = button.getBoundingClientRect()
+  const commitInput = () => {
+    if (!inputValue.trim()) {
+      setInputError('')
+      if (value) onChange('')
+      return
+    }
+
+    const date = parseDateInput(inputValue)
+    if (!date) {
+      setInputError('Enter a valid date in DD/MM/YYYY format.')
+      return
+    }
+    if (normalizedMinDate && compareLocalDates(date, normalizedMinDate) < 0) {
+      setInputError(`Date must be on or after ${formatDateInput(formatIsoDate(normalizedMinDate))}.`)
+      return
+    }
+
+    setInputError('')
+    setInputValue(formatDateInput(formatIsoDate(date)))
+    if (formatIsoDate(date) !== value) onChange(formatIsoDate(date))
+  }
+
+  const getCalendarPosition = () => {
+    const field = fieldRef.current
+    if (!field) return null
+
+    const rect = field.getBoundingClientRect()
     const calendarWidth = 340
     const calendarHeight = 390
     const gap = 8
@@ -972,7 +1024,7 @@ function ShipmentDatePicker({
 
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as Node
-      if (wrapperRef.current?.contains(target) || buttonRef.current?.contains(target)) {
+      if (wrapperRef.current?.contains(target) || fieldRef.current?.contains(target)) {
         return
       }
       setOpen(false)
@@ -993,22 +1045,65 @@ function ShipmentDatePicker({
 
   return (
     <>
-      <button
-        ref={buttonRef}
-        id={id}
-        type="button"
-        onClick={toggleCalendar}
-        className="flex h-8 w-full min-w-0 items-center justify-between gap-1.5 rounded-md border border-gray-300 bg-white px-2 text-left text-xs text-gray-800 shadow-sm transition focus:border-brand-300 focus:outline-none focus:ring-3 focus:ring-brand-500/20 2xl:h-9 2xl:gap-2 2xl:rounded-lg 2xl:px-3 2xl:text-sm"
-      >
-        <span className={displayValue ? 'truncate' : 'truncate text-gray-400'}>
-          {displayValue || placeholder}
-        </span>
-        <CalendarDays className="h-3.5 w-3.5 shrink-0 text-gray-500 2xl:h-4 2xl:w-4" />
-      </button>
+      <div ref={fieldRef} className="flex h-8 w-full min-w-0 items-center gap-1 rounded-md border border-gray-300 bg-white px-2 text-xs text-gray-800 shadow-sm focus-within:border-brand-300 focus-within:ring-3 focus-within:ring-brand-500/20 2xl:h-9 2xl:rounded-lg 2xl:px-3 2xl:text-sm">
+        <input
+          id={id}
+          type="text"
+          inputMode="numeric"
+          value={inputValue}
+          placeholder="DD/MM/YYYY"
+          aria-label={`${label} (DD/MM/YYYY)`}
+          aria-invalid={Boolean(inputError)}
+          aria-describedby={inputError ? `${id}-error` : undefined}
+          onChange={(event) => {
+            const input = event.currentTarget
+            const digitsBeforeCaret = input.value.slice(0, input.selectionStart ?? input.value.length).replace(/\D/g, '').length
+            const formatted = maskDateInput(input.value)
+            let caret = 0
+            let digitsSeen = 0
+            while (caret < formatted.length && digitsSeen < digitsBeforeCaret) {
+              if (/\d/.test(formatted[caret])) digitsSeen += 1
+              caret += 1
+            }
+            setInputValue(formatted)
+            setInputError('')
+            requestAnimationFrame(() => {
+              if (document.activeElement === input) input.setSelectionRange(caret, caret)
+            })
+          }}
+          onBlur={commitInput}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              commitInput()
+            }
+            if (event.key === 'Escape') {
+              setInputValue(formatDateInput(value))
+              setInputError('')
+            }
+          }}
+          className="w-full min-w-0 bg-transparent py-1 placeholder:text-gray-400 focus:outline-none"
+        />
+        <button
+          type="button"
+          onClick={toggleCalendar}
+          aria-label={`Choose ${label.toLowerCase()}`}
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          aria-controls={open ? `${id}-calendar` : undefined}
+          className="shrink-0 rounded py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500"
+        >
+          <CalendarDays className="h-3.5 w-3.5 text-gray-500 2xl:h-4 2xl:w-4" />
+        </button>
+      </div>
+      {inputError && <p id={`${id}-error`} role="alert" className="mt-1 text-xs text-red-600">{inputError}</p>}
 
       {open && mounted && position && createPortal(
         <div
           ref={wrapperRef}
+          id={`${id}-calendar`}
+          role="dialog"
+          aria-label={`Choose ${label.toLowerCase()}`}
           className="fixed z-[10000] rounded-lg border border-slate-200 bg-white p-2 shadow-xl"
           style={{
             top: position.top,
@@ -1019,17 +1114,27 @@ function ShipmentDatePicker({
           <Calendar
             date={calendarDate}
             onChange={(date: Date) => {
+              setInputValue(formatDateInput(formatIsoDate(date)))
+              setInputError('')
               onChange(formatIsoDate(date))
               setOpen(false)
             }}
             color="#5EA68E"
             minDate={normalizedMinDate}
-            showMonthAndYearPickers={false}
+            showMonthAndYearPickers
+            ariaLabels={{
+              monthPicker: 'Select month',
+              yearPicker: 'Select year',
+              prevButton: 'Previous month',
+              nextButton: 'Next month',
+            }}
           />
           <div className="mt-2 flex justify-between gap-2">
             <button
               type="button"
               onClick={() => {
+                setInputValue('')
+                setInputError('')
                 onChange('')
                 setOpen(false)
               }}
@@ -2767,7 +2872,7 @@ export default function DispatchPage({
             <ShipmentDatePicker
               id={`inbound-dispatch-date-${row.source}-${row.rowIndex}`}
               value={String(row.dispatchDate || '')}
-              placeholder="Select date"
+              label="Dispatch Date"
               minDate={getDispatchMinDate({
                 created_at: String(row.createdAtRaw || ''),
               })}
@@ -2814,7 +2919,7 @@ export default function DispatchPage({
             <ShipmentDatePicker
               id={`inbound-expected-reach-date-${row.source}-${row.rowIndex}`}
               value={String(row.expectedReachDate || '')}
-              placeholder="Select date"
+              label="Expected Reach Date"
               minDate={getExpectedReachMinDate({
                 created_at: String(row.createdAtRaw || ''),
                 dispatch_date: String(row.dispatchDate || ''),
