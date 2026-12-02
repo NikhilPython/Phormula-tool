@@ -4077,6 +4077,7 @@ def skutableprofit():
         month = (request.args.get('month') or '').strip().lower()
         year = (request.args.get('year') or '').strip()
         benchmark_only = (request.args.get('benchmarkOnly') or '').strip().lower() in {'1', 'true', 'yes'}
+        tacos_only = request.args.get("tacosOnly", "").lower() == "true"
 
         if not country or not month or not year:
             return jsonify({
@@ -4476,12 +4477,13 @@ def skutableprofit():
 
         try:
             current_data = _fetch_profit_data(table_name, ads_table_name)
-            if not benchmark_only:
+            if not benchmark_only and not tacos_only:
                 try:
                     persist_per_unit_fields(engine, table_name, current_data)
                 except Exception:
                     pass
-            current_data = _add_product_status(current_data)
+            if not tacos_only:
+                current_data = _add_product_status(current_data)
             has_current_cm2_data = _has_cm2_data(current_data)
             current_placement = promotions_placement
             if (
@@ -4531,10 +4533,11 @@ def skutableprofit():
                     previous_table_name,
                     None
                 )
-                try:
-                    persist_per_unit_fields(engine, previous_table_name, previous_data)
-                except Exception:
-                    pass
+                if not tacos_only:
+                    try:
+                        persist_per_unit_fields(engine, previous_table_name, previous_data)
+                    except Exception:
+                        pass
             except Exception:
                 previous_data = []
             has_previous_cm2_data = _has_cm2_data(previous_data)
@@ -4557,6 +4560,16 @@ def skutableprofit():
                 previous_data, previous_amazon_fees_placement
             )
 
+        card_metrics = build_pnl_card_metrics(current_data, previous_data)
+        if tacos_only:
+            return jsonify({
+                "available": bool(current_data),
+                "card_metrics": {
+                    period: {"tacos_pct": metrics["tacos_pct"]}
+                    for period, metrics in card_metrics.items()
+                },
+            }), 200
+
         response_payload = {
             "current_table_name": table_name,
             "current_ads_table_name": ads_table_name,
@@ -4565,7 +4578,7 @@ def skutableprofit():
             "previous_table_name": previous_table_name,
             "previous_ads_table_name": previous_ads_table_name,
             "previous_data": previous_data,
-            "card_metrics": build_pnl_card_metrics(current_data, previous_data),
+            "card_metrics": card_metrics,
         }
 
         if previous_data and previous_table_name in existing_tables:
