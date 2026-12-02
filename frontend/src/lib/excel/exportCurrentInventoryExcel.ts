@@ -1720,6 +1720,8 @@ const aggregateReferralProductRows = (
   }
 
   const dataRows = Array.from(grouped.values())
+    // Hide zero-unit products, but retain their fees in computed/card totals.
+    .filter((row) => Math.round(referralNumber(row.units)) !== 0)
     .sort((a, b) => referralNumber(b.sales) - referralNumber(a.sales))
     .map((row, index) => {
       const skus = Array.from(row.skus as Set<string>);
@@ -1771,9 +1773,7 @@ const aggregateReferralProductRows = (
     "",
     "Total",
     "",
-    Math.round(
-      firstReferralNumber(cardSummary.units, totalSource.units, computedTotals.units)
-    ),
+    dataRows.reduce((sum, row) => sum + referralNumber(row[3]), 0),
     firstReferralNumber(cardSummary.sales, totalSource.sales, computedTotals.sales),
     firstReferralNumber(
       cardSummary.refFeesApplicable,
@@ -1863,7 +1863,20 @@ export function exportReferralFeesExcel({
     return { applicable, charged, difference };
   };
   const getFbaStatus = (difference: number | null) => difference === null
-    ? "Unavailable" : difference > 0 ? "Overcharged" : difference < 0 ? "Undercharged" : "Ok";
+    ? "Unavailable" : Math.abs(Math.round(difference * 100)) <= 1
+      ? "Ok" : difference > 0 ? "Overcharged" : "Undercharged";
+  const hasFbaVariance = (row: Record<string, any>) => {
+    const { applicable, charged, difference } = getFbaValues(row);
+    if (difference === null || charged === null) return true;
+    // Match the per-unit rows below: allow one cent per exported unit without
+    // changing either monetary amount or hiding a larger individual variance.
+    const units = Math.max(Math.round(getReferralDisplayUnits(row)), 1);
+    const expectedUnits = allocateReferralAmountByUnits(applicable, units);
+    const chargedUnits = allocateReferralAmountByUnits(charged, units);
+    return expectedUnits.some((value, index) =>
+      getFbaStatus(Math.round((chargedUnits[index] - value) * 100) / 100) !== "Ok"
+    );
+  };
 
   /* ---------------- Sheet 1: Summary ---------------- */
   const summaryColumnCount = 9;
@@ -1919,7 +1932,13 @@ export function exportReferralFeesExcel({
   const correctedSummaryDifferenceTotal = feeSummaryRows
     .filter((row) => !isReferralTotalLabel(row.label))
     .reduce((total, row) => total + getSummaryDifference(row), 0);
-  const summaryRows = feeSummaryRows.map((row) => {
+  const visibleSummaryRows = feeSummaryRows.filter((row) => {
+    const label = String(row.label ?? "").toLowerCase().replace(/[^a-z]/g, "");
+    return !["chargenoreferallfee", "chargenoreferralfee", "chargenoreferralfees"].includes(label);
+  });
+  const includedSummaryUnits = visibleSummaryRows.reduce((sum, row) =>
+    isReferralTotalLabel(row.label) ? sum : sum + Math.round(referralNumber(row.units)), 0);
+  const summaryRows = visibleSummaryRows.map((row) => {
     const isTotal = isReferralTotalLabel(row.label);
     const applicable = referralNumber(
       isTotal
@@ -1946,7 +1965,7 @@ export function exportReferralFeesExcel({
     return [
       row.label ?? "",
       Math.round(
-        referralNumber(isTotal ? cardSummary.units ?? row.units : row.units)
+        referralNumber(isTotal ? includedSummaryUnits : row.units)
       ),
       referralNumber(isTotal ? cardSummary.sales ?? row.sales : row.sales),
       applicable,
@@ -2022,7 +2041,7 @@ export function exportReferralFeesExcel({
     numericColumns: new Set([1, 2, 3, 4, 5, 6, 7, 8]),
     integerColumns: new Set([1]),
     totalDataRows: summaryRows
-      .map((_, index) => (isReferralTotalLabel(feeSummaryRows[index]?.label) ? index : -1))
+      .map((_, index) => (isReferralTotalLabel(visibleSummaryRows[index]?.label) ? index : -1))
       .filter((index) => index >= 0),
   });
   XLSX.utils.book_append_sheet(
@@ -2212,6 +2231,9 @@ export function exportReferralFeesExcel({
     "",
   ];
   const orderColumnCount = orderHeaderTop.length;
+  const exportedFbaUnits = new Map<string, number>([
+    ["Ok", 0], ["Undercharged", 0], ["Overcharged", 0], ["Unavailable", 0],
+  ]);
   const orderStatuses: ReferralOrderStatus[] = [
     "Overcharged",
     "Undercharged",
@@ -2234,7 +2256,7 @@ export function exportReferralFeesExcel({
   );
   const varianceOrderIds = new Set(
     referralOrderRows
-      .filter((row) => getReferralOrderStatus(row) !== "Accurate" || getFbaValues(row).difference !== 0)
+      .filter((row) => getReferralOrderStatus(row) !== "Accurate" || hasFbaVariance(row))
       .map((row) => String(row?.order_id ?? "").trim())
       .filter(Boolean)
   );
@@ -2273,7 +2295,7 @@ export function exportReferralFeesExcel({
       const orderId = String(row?.order_id ?? "").trim();
       const belongsToVarianceOrder =
         rowStatus !== "Accurate" ||
-        getFbaValues(row).difference !== 0 ||
+        hasFbaVariance(row) ||
         (Boolean(orderId) && varianceOrderIds.has(orderId));
 
       return includeVarianceOrders
@@ -2364,6 +2386,8 @@ export function exportReferralFeesExcel({
         const unitFbaCharged = fbaChargedByUnit[unitIndex];
         const unitFbaDifference = unitFbaApplicable !== undefined && unitFbaCharged !== undefined
           ? Math.round((unitFbaCharged - unitFbaApplicable) * 100) / 100 : null;
+        const unitFbaStatus = getFbaStatus(unitFbaDifference);
+        exportedFbaUnits.set(unitFbaStatus, (exportedFbaUnits.get(unitFbaStatus) ?? 0) + 1);
 
         orderRows.push([
           orderRows.length + 1,
@@ -2384,7 +2408,7 @@ export function exportReferralFeesExcel({
           unitFbaApplicable ?? "Unavailable",
           unitFbaCharged ?? "Unavailable",
           unitFbaDifference ?? "Unavailable",
-          getFbaStatus(unitFbaDifference),
+          unitFbaStatus,
         ]);
       }
     });
@@ -2488,6 +2512,27 @@ export function exportReferralFeesExcel({
       safeSheetName(sheetName)
     );
   }
+
+  // Count the actual exported unit rows across both detail sheets, independently
+  // of referral status, so this table always reconciles to the FBA Status column.
+  const fbaUnitRows: (string | number)[][] = ["Ok", "Undercharged", "Overcharged"]
+    .map((status) => [status, exportedFbaUnits.get(status) ?? 0]);
+  if (exportedFbaUnits.get("Unavailable")) {
+    fbaUnitRows.push(["Unavailable", exportedFbaUnits.get("Unavailable")!]);
+  }
+  fbaUnitRows.push(["Total exported", Array.from(exportedFbaUnits.values()).reduce((sum, units) => sum + units, 0)]);
+  const fbaUnitsHeaderRow = summaryHeaderRow + 3 + summaryRows.length + 3;
+  XLSX.utils.sheet_add_aoa(summaryWorksheet, [["FBA Status", "Units"], ...fbaUnitRows], {
+    origin: { r: fbaUnitsHeaderRow, c: 0 },
+  });
+  const summaryFreeze = summaryWorksheet["!freeze"];
+  applyReferralTableStyles({
+    ws: summaryWorksheet, headerStartRow: fbaUnitsHeaderRow, headerRowCount: 1,
+    dataRowCount: fbaUnitRows.length, columnCount: 2,
+    leftAlignedColumns: new Set([0]), numericColumns: new Set([1]),
+    integerColumns: new Set([1]), totalDataRows: [fbaUnitRows.length - 1],
+  });
+  summaryWorksheet["!freeze"] = summaryFreeze;
 
   XLSX.writeFile(workbook, filename);
 }
