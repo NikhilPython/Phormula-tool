@@ -39,7 +39,7 @@ export type MonthlyRecapMetric = {
 export type MonthlyRecapData = {
     monthLabel: string;
     target: number;
-    actual: number;
+    actual: number | null;
     skuHighlights: Array<{
         title: string;
         name: string;
@@ -54,6 +54,8 @@ export type MonthlyRecapData = {
     }>;
     objectives: string[];
     formatMoney: (val: number) => string;
+    formatAsp: (val: number) => string;
+    historyStatus?: "loading" | "unavailable";
     /** Values for the completed month, rather than the current MTD values. */
     metrics: MonthlyRecapMetric[];
 };
@@ -185,19 +187,9 @@ export default function MonthlyRecapModal({
 
     if (!open || !data) return null;
 
-    const { monthLabel, target, actual, skuHighlights, objectives, formatMoney, metrics } = data;
-    const normalizedCountry = country.toLowerCase();
-    const skuAspCurrency = normalizedCountry.includes("uk") || normalizedCountry.includes("gb")
-        ? "GBP"
-        : "USD";
-    const formatSkuAsp = (value: number) => new Intl.NumberFormat(
-        skuAspCurrency === "GBP" ? "en-GB" : "en-US",
-        { style: "currency", currency: skuAspCurrency, minimumFractionDigits: 2, maximumFractionDigits: 2 }
-    ).format(value);
+    const { monthLabel, target, actual, skuHighlights, objectives, formatMoney, formatAsp, historyStatus, metrics } = data;
     const hasTarget = target > 0;
-    const pct = hasTarget ? (actual / target) * 100 : null;
-    const met = pct !== null && pct >= 100;
-    const gap = Math.abs(actual - target);
+    const pct = hasTarget && actual !== null ? (actual / target) * 100 : null;
 
     const orderedMetrics = [...metrics].sort((a, b) => metricRank(a.label) - metricRank(b.label));
 
@@ -214,7 +206,7 @@ export default function MonthlyRecapModal({
         hideMergedSkuCells: topSellingMatchesHighestGrowth && highlight.title === "Highest Net Sales Growth",
         productName: <div className="min-w-0 text-[11px] leading-tight"><div className="truncate font-semibold" title={highlight.name}>{highlight.name}</div></div>,
         units: Math.round(highlight.units || 0).toLocaleString(),
-        asp: highlight.asp != null ? formatSkuAsp(highlight.asp) : "—",
+        asp: highlight.asp != null ? formatAsp(highlight.asp) : "—",
         netSales: formatMoney(highlight.netSales),
         acos: highlight.acos != null ? `${highlight.acos.toFixed(2)}%` : "—",
         cm2Profit: highlight.cm2Profit != null ? formatMoney(highlight.cm2Profit) : "—",
@@ -347,13 +339,13 @@ export default function MonthlyRecapModal({
                                 Net sales
                             </p>
                             <p className="max-w-full truncate text-2xl font-bold leading-tight text-[#37455F]">
-                                {formatMoney(actual)}
+                                {actual === null ? "—" : formatMoney(actual)}
                             </p>
                         </div>
 
                         {/* Gauge (replaces "vs") */}
                         <div className="flex shrink-0 items-center justify-center">
-                            {hasTarget && pct !== null ? (
+                            {actual !== null && pct !== null ? (
                                 <TargetGauge
                                     actual={actual}
                                     target={target}
@@ -462,8 +454,10 @@ export default function MonthlyRecapModal({
                         />
                     ) : (
                         <div className="rounded-xl border border-t-4 border-[#7B9A6D] p-3">
-                            <p className="text-xs text-charcoal-500">
-                                No SKU sales recorded for this month.
+                            <p className="text-xs text-charcoal-500" role="status">
+                                {historyStatus === "loading" ? "Loading monthly P&L data…"
+                                    : historyStatus === "unavailable" ? "Monthly P&L data is unavailable for this layout."
+                                    : "No SKU sales recorded for this month."}
                             </p>
                         </div>
                     )}

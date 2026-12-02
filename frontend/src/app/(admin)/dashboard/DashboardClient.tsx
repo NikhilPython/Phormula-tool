@@ -148,6 +148,31 @@ type DashboardPnlPlacement = {
     stage: "in_net_sales" | "before_cm1" | "after_cm1" | "in_ads_spend";
 };
 
+type MonthlyRecapHistory = {
+    available?: boolean;
+    card_metrics: {
+        current: Record<string, number>;
+        previous: Record<string, number>;
+        deltas: Record<string, number | null>;
+    };
+    current_data: Record<string, unknown>[];
+    previous_data: Record<string, unknown>[];
+};
+
+async function fetchSharedPnlLayout(country: string, token: string, signal: AbortSignal) {
+    const url = new URL(`${baseURL}/pnl/column-layout`);
+    url.searchParams.set("surface", "shared");
+    url.searchParams.set("country", country);
+    const response = await fetch(url.toString(), {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+        signal,
+    });
+    if (!response.ok) throw new Error(`Could not load saved P&L layout (${response.status})`);
+    const payload = await response.json();
+    return payload?.layout ?? {};
+}
+
 const ROUND_LABELS = [
     "Gross Sales",
     "Net Sales",
@@ -4656,18 +4681,8 @@ export default function DashboardPage() {
             const token = typeof window !== "undefined" ? localStorage.getItem("jwtToken") : null;
             if (!token) return;
             try {
-                const url = new URL(`${process.env.NEXT_PUBLIC_API_BASE_URL}/pnl/column-layout`);
-                url.searchParams.set("surface", "shared");
-                url.searchParams.set("country", scope);
-                const response = await fetch(url.toString(), {
-                    headers: { Authorization: `Bearer ${token}` },
-                    cache: "no-store",
-                    signal: controller.signal,
-                });
-                if (!response.ok) throw new Error(`Could not load saved P&L layout (${response.status})`);
-                const payload = await response.json();
+                const layout = await fetchSharedPnlLayout(scope, token, controller.signal);
                 if (controller.signal.aborted) return;
-                const layout = payload?.layout || {};
                 const validPromotionStages = ["in_net_sales", "before_cm1", "after_cm1", "in_ads_spend"];
                 const promotionsStage = validPromotionStages.includes(layout.promotions?.stage)
                     ? layout.promotions.stage as DashboardPnlPlacement["stage"]
@@ -14769,26 +14784,23 @@ export default function DashboardPage() {
     })();
 
     const [recapOpen, setRecapOpen] = useState(false);
-    const [recapTacosResponse, setRecapTacosResponse] = useState<{
-        query: string;
-        refreshedAt: number | null;
-        value: number;
-        previous: number | null;
-        deltaPct: number | null;
+    const [recapHistoryResponse, setRecapHistoryResponse] = useState<{
+        key: string;
+        history: MonthlyRecapHistory | null;
+        useDefaultLayout: boolean;
     } | null>(null);
-    const recapTacosQuery = new URLSearchParams({
+    const recapHistoryQuery = new URLSearchParams({
         country: countryName,
         month: previousDisplayMonth.monthName.toLowerCase(),
         year: String(previousDisplayMonth.year),
-        promotionsPlacement: dashboardPromotionsPlacement.stage,
-        amazonFeesPlacement: dashboardAmazonFeesPlacement.stage,
-        allowAfterCm1: String(dashboardPromotionsPlacement.stage === "after_cm1"),
         ...(countryName === "global" ? { homeCurrency: profileHomeCurrency } : {}),
-        tacosOnly: "true",
+        recapOnly: "true",
     }).toString();
-    const recapTacos = recapTacosResponse?.query === recapTacosQuery &&
-        recapTacosResponse.refreshedAt === lastRefreshAt
-        ? recapTacosResponse
+    const recapHistoryKey = JSON.stringify([
+        recapHistoryQuery, lastRefreshAt, dashboardPromotionsPlacement.stage, dashboardAmazonFeesPlacement.stage,
+    ]);
+    const activeRecapHistory = recapHistoryResponse?.key === recapHistoryKey
+        ? recapHistoryResponse
         : null;
 
     // Fall back to the dashboard's previous values if the closed month's total is missing.
@@ -14868,6 +14880,15 @@ export default function DashboardPage() {
     const monthlyRecapData = useMemo<MonthlyRecapData | null>(() => {
         if (shouldShowDummyUi) return null;
 
+        const recapHistory = activeRecapHistory?.history;
+        const useLegacyHistory = !showLiveBI || activeRecapHistory?.useDefaultLayout === true;
+        const historyStatus = showLiveBI && !recapHistory && !useLegacyHistory
+            ? activeRecapHistory ? "unavailable" : "loading"
+            : undefined;
+        const recapCurrency = recapHistory
+            ? countryName === "global" ? profileHomeCurrency : currencyForCountry(countryName)
+            : amazonDataCurrency;
+
         const monthlySkuHistory: any[] = Array.isArray(data?.previous_months_skuwise)
             ? data.previous_months_skuwise
             : [];
@@ -14896,10 +14917,8 @@ export default function DashboardPage() {
             : prevFullMonthNetSalesDisp;
         const target = prevMonthTargetHome;
 
-        if (!actual && !target && !historicalTotal) return null;
+        if (!actual && !target && !historicalTotal && !recapHistory && !(showLiveBI && recapOpen)) return null;
 
-        // Prefer the historical month returned with the MTD transactions. Its
-        // total row and SKU rows keep the recap values on the same source.
         const sourceSkuRows: Array<{
             sku?: unknown;
             product_name?: unknown;
@@ -14911,6 +14930,7 @@ export default function DashboardPage() {
             total_quantity?: unknown;
             sales_mix?: number;
             cm2_profit?: unknown;
+            cm2_profit_total?: unknown;
             total_cm2_profit?: unknown;
             profit?: unknown;
             amazon_fees?: unknown;
@@ -14921,9 +14941,11 @@ export default function DashboardPage() {
             ads_acos?: unknown;
             net_sales_delta?: unknown;
             net_sales_delta_percentage?: unknown;
-        }> = historicalTotal
-                ? historicalRows
-                : Array.isArray(previousSkuwiseRowsForDelta) ? previousSkuwiseRowsForDelta : [];
+        }> = recapHistory?.current_data ?? (
+            useLegacyHistory
+                ? historicalTotal ? historicalRows : previousSkuwiseRowsForDelta
+                : []
+        );
 
         const skuRows = sourceSkuRows.filter((r) => {
             const sku = String(r?.sku || "").trim().toUpperCase();
@@ -14939,22 +14961,36 @@ export default function DashboardPage() {
             return sku || String(row?.product_name || row?.product_title || row?.name || "").trim().toLowerCase();
         };
         const priorSkuByIdentity = new Map<string, any>(
-            priorHistoricalRows
+            (recapHistory?.previous_data ?? priorHistoricalRows)
                 .filter((row) => skuIdentity(row))
                 .map((row) => [skuIdentity(row), row] as [string, any])
         );
+
+        const readTotal = (total: Record<string, unknown> | undefined, fields: string[]) => {
+            for (const field of fields) {
+                const raw = total?.[field];
+                if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+                if (typeof raw === "string") {
+                    const cleaned = raw.replace(/,/g, "").trim();
+                    if (!cleaned) continue;
+                    const value = Number(cleaned);
+                    if (Number.isFinite(value)) return value;
+                }
+            }
+            return null;
+        };
 
         const rankedSkuHighlights = skuRows.map((row) => {
             const priorRow = priorSkuByIdentity.get(skuIdentity(row));
             const priorNetSales = priorRow ? toNumber(priorRow.net_sales) : null;
             const currentNetSales = toNumber(row.net_sales);
-            const apiIncrease = row.net_sales_delta;
+            const apiIncrease = recapHistory ? null : row.net_sales_delta;
             const netSalesIncrease = apiIncrease !== undefined && apiIncrease !== null
                 ? toNumber(apiIncrease)
                 : priorNetSales != null
                     ? currentNetSales - priorNetSales
                     : null;
-            const apiDelta = row.net_sales_delta_percentage;
+            const apiDelta = recapHistory ? null : row.net_sales_delta_percentage;
             const deltaPct = apiDelta !== undefined && apiDelta !== null
                 ? toNumber(apiDelta)
                 : priorNetSales != null && priorNetSales !== 0
@@ -14962,15 +14998,14 @@ export default function DashboardPage() {
                     : null;
             const rawUnits = row.total_quantity ?? row.net_quantity ?? row.quantity;
             const rawAsp = toNumber(row.asp);
-            // Monthly SKU sources are not consistent: some populate only the
-            // total field, while older payloads expose CM2 as `profit`.
-            // Don't let an empty/zero alias hide a populated CM2 value.
+            // Older snapshots can also carry CM2 in the profit field.
             const cm2Candidates = [row.cm2_profit, row.total_cm2_profit, row.profit]
                 .filter((value) => value != null)
                 .map((value) => toNumber(value));
-            const rawCm2Profit = cm2Candidates.find((value) => value !== 0)
-                ?? cm2Candidates[0]
-                ?? null;
+            // The historic Productwise table uses the computed per-SKU CM2.
+            const rawCm2Profit = recapHistory
+                ? readTotal(row, ["cm2_profit", "cm2_profit_total", "total_cm2_profit"])
+                : cm2Candidates.find((value) => value !== 0) ?? cm2Candidates[0] ?? null;
             return {
                 name: getSkuwiseDisplayProductName(row),
                 sku: platform === "global" ? undefined : String(row.sku || ""),
@@ -14978,10 +15013,10 @@ export default function DashboardPage() {
                 units: rawUnits == null ? 0 : toNumber(rawUnits),
                 cm2Profit: rawCm2Profit == null
                     ? null
-                    : convertToDisplayCurrency(rawCm2Profit, amazonDataCurrency),
+                    : convertToDisplayCurrency(rawCm2Profit, recapCurrency),
                 netSalesIncrease,
                 netSalesDeltaPct: deltaPct,
-                asp: convertToDisplayCurrency(rawAsp, amazonDataCurrency), 
+                asp: convertToDisplayCurrency(rawAsp, recapCurrency),
                 acos: row.acos == null && row.ads_acos == null
                     ? null
                     : toNumber(row.acos ?? row.ads_acos),
@@ -14998,10 +15033,10 @@ export default function DashboardPage() {
             title,
             name: row.name,
             sku: row.sku,
-            netSales: row.netSales,
+            netSales: convertToDisplayCurrency(row.netSales, recapCurrency),
             netSalesChange: row.netSalesIncrease == null
                 ? null
-                : convertToDisplayCurrency(row.netSalesIncrease, amazonDataCurrency),
+                : convertToDisplayCurrency(row.netSalesIncrease, recapCurrency),
             netSalesDeltaPct: row.netSalesDeltaPct,
             units: row.units,
             asp: row.asp,
@@ -15013,29 +15048,18 @@ export default function DashboardPage() {
         if (bestGrowth) skuHighlights.push(toSkuHighlight("Highest Net Sales Growth", bestGrowth));
         if (largestDecline) skuHighlights.push(toSkuHighlight("Largest Net Sales Decline", largestDecline));
 
-        const readTotal = (total: Record<string, unknown> | undefined, fields: string[]) => {
-            for (const field of fields) {
-                const raw = total?.[field];
-                if (typeof raw === "number" && Number.isFinite(raw)) return raw;
-                if (typeof raw === "string") {
-                    const cleaned = raw.replace(/,/g, "").trim();
-                    if (!cleaned) continue;
-                    const value = Number(cleaned);
-                    if (Number.isFinite(value)) return value;
-                }
-            }
-            return null;
-        };
         const metricDefinitions = [
             {
                 label: "Units",
+                key: "units",
                 fields: ["total_quantity", "net_quantity", "quantity"],
                 formatter: (v: number) => Math.round(v).toLocaleString(),
             },
-            { label: "ASP", fields: ["asp"], currency: true, formatter: (v: number) => formatDisplayAmount(v, "ASP") },
-            { label: "Net Sales", fields: ["net_sales"], currency: true, formatter: formatDisplayAmountNoDecimals },
+            { label: "ASP", key: "asp", fields: ["asp"], currency: true, formatter: (v: number) => formatDisplayAmount(v, "ASP") },
+            { label: "Net Sales", key: "net_sales", fields: ["net_sales"], currency: true, formatter: formatDisplayAmountNoDecimals },
             {
                 label: "Marketplace Fees",
+                key: "marketplace_fees",
                 fields: ["amazon_fees", "amazon_fee", "marketplace_fees"],
                 currency: true,
                 formatter: formatDisplayAmountNoDecimals,
@@ -15043,34 +15067,46 @@ export default function DashboardPage() {
             },
             {
                 label: "TACoS",
+                key: "tacos_pct",
                 fields: ["tacos_total_advertising_cost_of_sale", "tacos_pct"],
                 formatter: (v: number) => `${v.toFixed(2)}%`,
                 inverseDelta: true,
             },
             {
                 label: "CM2 Profit",
+                key: "cm2_profit",
                 fields: ["total_cm2_profit", "cm2_profit"],
                 currency: true,
                 formatter: formatDisplayAmountNoDecimals,
             },
         ];
-        const metrics = historicalTotal ? metricDefinitions.map(({ label, fields, currency, formatter, inverseDelta }) => {
-            const value = readTotal(historicalTotal, fields);
-            const previous = readTotal(priorHistoricalTotal, fields);
-            const displayValue = (amount: number | null) =>
-                amount != null && currency ? convertToDisplayCurrency(amount, amazonDataCurrency) : amount;
+        const cards = recapHistory?.card_metrics;
+        const hasPriorMonth = Boolean(recapHistory?.previous_data.length);
+        const metrics = useLegacyHistory && !recapHistory && !historicalTotal
+            ? recapMetrics
+            : metricDefinitions.map(({ label, key, fields, currency, formatter, inverseDelta }) => {
+                const value = cards ? readTotal(cards.current, [key])
+                    : useLegacyHistory ? readTotal(historicalTotal, fields) : null;
+                const previous = cards ? hasPriorMonth ? readTotal(cards.previous, [key]) : null
+                    : useLegacyHistory ? readTotal(priorHistoricalTotal, fields) : null;
+                let deltaPct = null;
+                if (value != null && previous != null && previous !== 0) {
+                    deltaPct = cards
+                        ? readTotal(cards.deltas, [key])
+                        : key === "tacos_pct" ? null : ((value - previous) / Math.abs(previous)) * 100;
+                }
+                const displayValue = (amount: number | null) =>
+                    amount != null && currency ? convertToDisplayCurrency(amount, recapCurrency) : amount;
 
-            return {
-                label,
-                value: displayValue(value),
-                previous: displayValue(previous),
-                deltaPct: value != null && previous != null && previous !== 0
-                    ? ((value - previous) / Math.abs(previous)) * 100
-                    : null,
-                formatter,
-                inverseDelta,
-            };
-        }) : recapMetrics;
+                return {
+                    label,
+                    value: displayValue(value),
+                    previous: displayValue(previous),
+                    deltaPct,
+                    formatter,
+                    inverseDelta,
+                };
+            });
 
         const objectiveContext = liveBiPayload?.objective_context;
         const titleCase = (value: unknown) =>
@@ -15092,70 +15128,74 @@ export default function DashboardPage() {
             .filter((objective): objective is string => typeof objective === "string" && Boolean(objective.trim()))
             .slice(0, 4);
 
+        const recapNetSales = metrics.find((metric) => metric.label === "Net Sales")?.value;
         return {
             monthLabel: `${previousDisplayMonth.monthName} ${previousDisplayMonth.year}`,
             target,
-            actual: historicalTotal
-                ? metrics.find((metric) => metric.label === "Net Sales")?.value ?? actual
-                : actual,
+            actual: recapHistory || historyStatus ? recapNetSales ?? null
+                : historicalTotal ? recapNetSales ?? actual : actual,
             skuHighlights,
             objectives,
             formatMoney: formatDisplayAmountNoDecimals,
-            metrics: metrics.map((metric) => metric.label === "TACoS" ? {
-                ...metric,
-                value: recapTacos?.value ?? metric.value,
-                previous: recapTacos?.previous ?? null,
-                deltaPct: recapTacos?.deltaPct ?? null,
-            } : metric),
+            formatAsp: (value) => formatDisplayAmount(value, "ASP"),
+            historyStatus,
+            metrics,
         };
     }, [
         shouldShowDummyUi, prevTargetSummaries, targetSummaryCountry, convertToDisplayCurrency, data,
         prevFullMonthNetSalesDisp, prevMonthTargetHome, previousSkuwiseRowsForDelta, platform,
         amazonDataCurrency, liveBiPayload, previousDisplayMonth, formatDisplayAmountNoDecimals,
-        recapMetrics, formatDisplayAmount, recapTacos,
+        recapMetrics, formatDisplayAmount, activeRecapHistory, showLiveBI, countryName,
+        profileHomeCurrency, recapOpen,
     ]);
 
-    const shouldFetchRecapTacos = recapOpen && monthlyRecapData !== null && showLiveBI && !unauthorized;
+    const shouldFetchRecapHistory = recapOpen && !shouldShowDummyUi && showLiveBI && !unauthorized;
     useEffect(() => {
-        if (!shouldFetchRecapTacos) return;
+        if (!shouldFetchRecapHistory) return;
         const token = localStorage.getItem("jwtToken");
-        if (!token) return;
-
         const controller = new AbortController();
-        // The live SKU history and the monthly P&L use different ad cost totals.
-        const fetchRecapTacos = async () => {
+        const fetchRecapHistory = async () => {
+            let useDefaultLayout = false;
+            let history: MonthlyRecapHistory | null = null;
             try {
-                const response = await fetch(`${baseURL}/skutableprofit?${recapTacosQuery}`, {
+                if (!token) throw new Error("Missing sign-in token");
+                const layout = await fetchSharedPnlLayout(countryName, token, controller.signal);
+                const promotions = layout.promotions?.stage ?? "in_net_sales";
+                const amazonFees = layout.amazonFees?.stage ?? "before_cm1";
+                useDefaultLayout = promotions === "in_net_sales" && amazonFees === "before_cm1";
+
+                const params = new URLSearchParams(recapHistoryQuery);
+                params.set("promotionsPlacement", promotions);
+                params.set("amazonFeesPlacement", amazonFees);
+                if (promotions === "after_cm1") params.set("allowAfterCm1", "true");
+                const response = await fetch(`${baseURL}/skutableprofit?${params}`, {
                     headers: { Authorization: `Bearer ${token}` },
                     cache: "no-store",
                     signal: controller.signal,
                 });
-                if (!response.ok) return;
-                const payload = await response.json();
-                const cards = payload?.card_metrics;
-                const value = cards?.current?.tacos_pct;
-                const previous = cards?.previous?.tacos_pct;
-                const deltaPct = cards?.deltas?.tacos_pct;
-                if (controller.signal.aborted || payload?.available === false || !Number.isFinite(value)) return;
-
-                setRecapTacosResponse({
-                    query: recapTacosQuery,
-                    refreshedAt: lastRefreshAt,
-                    value,
-                    previous: Number.isFinite(previous) ? previous : null,
-                    deltaPct: Number.isFinite(previous) && previous !== 0 && Number.isFinite(deltaPct) ? deltaPct : null,
-                });
+                if (!response.ok) throw new Error(`Could not load historic P&L (${response.status})`);
+                const payload: MonthlyRecapHistory = await response.json();
+                if (
+                    payload?.available !== false &&
+                    Array.isArray(payload?.current_data) && payload.current_data.length > 0 &&
+                    Array.isArray(payload.previous_data) && payload.card_metrics?.current
+                ) {
+                    history = payload;
+                }
             } catch (error) {
-                if (!controller.signal.aborted) console.error("Failed to load monthly recap TACoS:", error);
+                if (!controller.signal.aborted) console.error("Failed to load monthly recap P&L:", error);
+            }
+            if (!controller.signal.aborted) {
+                setRecapHistoryResponse({ key: recapHistoryKey, history, useDefaultLayout });
             }
         };
 
-        void fetchRecapTacos();
+        void fetchRecapHistory();
         return () => controller.abort();
-    }, [shouldFetchRecapTacos, recapTacosQuery, lastRefreshAt]);
+    }, [shouldFetchRecapHistory, recapHistoryQuery, recapHistoryKey, countryName]);
 
     const handleEmailMonthlyRecap = useCallback(async () => {
-        if (!monthlyRecapData) return;
+        if (!monthlyRecapData || monthlyRecapData.actual == null) return;
         const token = localStorage.getItem("jwtToken");
         if (!token) {
             toast.error("Please sign in again to email this recap.");
@@ -15355,7 +15395,10 @@ export default function DashboardPage() {
                 open={recapOpen}
                 data={monthlyRecapData}
                 onEmailRecap={handleEmailMonthlyRecap}
-                onClose={() => setRecapOpen(false)}
+                onClose={() => {
+                    setRecapOpen(false);
+                    setRecapHistoryResponse(null);
+                }}
                 // onViewBreakdown={() => {
                 //     setRecapOpen(false);
                 //     navigateFromOverview("skuBreakdown");

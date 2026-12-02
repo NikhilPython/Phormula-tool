@@ -4078,6 +4078,8 @@ def skutableprofit():
         year = (request.args.get('year') or '').strip()
         benchmark_only = (request.args.get('benchmarkOnly') or '').strip().lower() in {'1', 'true', 'yes'}
         tacos_only = request.args.get("tacosOnly", "").lower() == "true"
+        recap_only = request.args.get("recapOnly", "").lower() == "true"
+        read_only = tacos_only or recap_only
 
         if not country or not month or not year:
             return jsonify({
@@ -4477,12 +4479,12 @@ def skutableprofit():
 
         try:
             current_data = _fetch_profit_data(table_name, ads_table_name)
-            if not benchmark_only and not tacos_only:
+            if not benchmark_only and not read_only:
                 try:
                     persist_per_unit_fields(engine, table_name, current_data)
                 except Exception:
                     pass
-            if not tacos_only:
+            if not read_only:
                 current_data = _add_product_status(current_data)
             has_current_cm2_data = _has_cm2_data(current_data)
             current_placement = promotions_placement
@@ -4533,7 +4535,7 @@ def skutableprofit():
                     previous_table_name,
                     None
                 )
-                if not tacos_only:
+                if not read_only:
                     try:
                         persist_per_unit_fields(engine, previous_table_name, previous_data)
                     except Exception:
@@ -4598,6 +4600,14 @@ def skutableprofit():
                     response_payload["card_metrics"]["deltas"][metric] = ad_comparison["deltas"][metric]
             except Exception:
                 logging.exception("Failed to load previous-month advertising comparison")
+
+        if recap_only:
+            return jsonify({
+                "available": bool(current_data),
+                "card_metrics": response_payload["card_metrics"],
+                "current_data": current_data,
+                "previous_data": previous_data,
+            }), 200
 
         # Add marketplace-specific views to Global responses without changing
         # the existing combined fields or any country-specific response shape.
