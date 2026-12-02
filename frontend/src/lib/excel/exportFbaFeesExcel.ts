@@ -14,11 +14,14 @@ export function buildFbaReport(rows: Row[]) {
     const expected = optionalNumber(r.fbaanswer);
     const charged = optionalNumber(r.fba_fees);
     const difference = expected === null || charged === null ? null : money(charged - expected);
+    const units = Number(r.fba_quantity ?? r.quantity ?? r.total_quantity ?? 0);
+    const roundingMatch = difference !== null &&
+      Math.abs(Math.round(difference * 100)) <= Math.max(Math.round(Math.abs(units)), 1);
     return {
       order: String(r.order_id), sku: String(r.sku), product: String(r.product_name || r.sku),
-      units: Number(r.fba_quantity ?? r.quantity ?? r.total_quantity ?? 0), expected, charged, difference,
+      units, expected, charged, difference,
       refund,
-      status: refund ? "Refund / credit" : difference === null ? "Needs data" : difference === 0 ? "Accurately Charged" : difference > 0 ? "Overcharged" : "Undercharged",
+      status: refund ? "Refund / credit" : difference === null ? "Needs data" : roundingMatch ? "Accurately Charged" : difference > 0 ? "Overcharged" : "Undercharged",
       basis: ({
         amazon_measurements_2026_09_01_assumed_for_september: "Amazon explanation — September assumption",
         amazon_fee_preview_measurements_historical_estimate: "Amazon Fee Preview estimate",

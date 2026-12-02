@@ -3211,14 +3211,19 @@ export default function ReferralFeesDashboard(): JSX.Element {
   );
 
   const summaryTableRows: Row[] = useMemo(() => {
-    return feeSummaryRows.map((r, index) => ({
+    const includedUnits = feeSummaryRows.reduce((sum, row) =>
+      ["charge - accurate", "charge - undercharged", "charge - overcharged"].includes(row.label.trim().toLowerCase())
+        ? sum + Math.round(toNumberSafe(row.units)) : sum, 0);
+    return feeSummaryRows.filter((r) => ![
+      "chargenoreferallfee", "chargenoreferralfee", "chargenoreferralfees",
+    ].includes(String(r.label ?? "").toLowerCase().replace(/[^a-z]/g, ""))).map((r) => ({
       label: r.label,
-      units: r.units,
+      units: isGrandTotalLabel(r.label) ? includedUnits : r.units,
       sales: r.sales,
       refFeesApplicable: r.refFeesApplicable,
       refFeesCharged: r.refFeesCharged,
       overcharged: r.overcharged,
-      _isTotal: index === feeSummaryRows.length - 1,
+      _isTotal: isGrandTotalLabel(r.label),
     })) as Row[];
   }, [feeSummaryRows]);
 
@@ -3259,6 +3264,24 @@ export default function ReferralFeesDashboard(): JSX.Element {
     }
 
     return corrected;
+  }, [allOrdersByStatus, feeSummaryRows]);
+
+  const reconciledUnitsBySku = useMemo(() => {
+    const unitsBySku = new Map<string, number>();
+    for (const status of ["Accurate", "Undercharged", "Overcharged"] as const) {
+      const matchingRows = allOrdersByStatus.filter((row) =>
+        row?.Category === status && Object.keys(row).length > 1);
+      const summaryRow = feeSummaryRows.find((row) => row.label === `Charge - ${status}`);
+      const units = scaleIntegerBreakdown(
+        matchingRows.map((row) => getDisplayUnits(row)),
+        summaryRow?.units ?? matchingRows.reduce((sum, row) => sum + getDisplayUnits(row), 0)
+      );
+      matchingRows.forEach((row, index) => {
+        const sku = String(row.sku ?? "").trim().toLowerCase();
+        if (sku) unitsBySku.set(sku, (unitsBySku.get(sku) ?? 0) + units[index]);
+      });
+    }
+    return unitsBySku;
   }, [allOrdersByStatus, feeSummaryRows]);
 
   // const skuTableAll: Row[] = useMemo(() => {
@@ -3325,7 +3348,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
       return !skuStr.startsWith("Charge -");
     });
 
-    return filtered.map((r) => {
+    const productRows = filtered.map((r) => {
       const skuStr = String(r.sku ?? "");
       const isTotal = skuStr.toLowerCase() === "grand total";
       const key = monthlyKey(r);
@@ -3402,8 +3425,18 @@ export default function ReferralFeesDashboard(): JSX.Element {
 
         _isTotal: isTotal,
       };
-    });
-  }, [skuwiseRows, skuMonthlyRows, skuMonthlySummary]);
+    }).filter((row) => row._isTotal || [
+      row.sales, row.ref_applicable, row.ref_charged,
+      row.fba_applicable, row.fba_charged, row.other_applicable,
+      row.other_charged, row.total_applicable, row.total_charged,
+    ].some((value) => !Number.isFinite(Number(value)) || Number(value) !== 0));
+    const reconciledRows = productRows.map((row) => !row._isTotal && reconciledUnitsBySku.size
+      ? { ...row, units: reconciledUnitsBySku.get(String(row.sku ?? "").trim().toLowerCase()) ?? 0 }
+      : row);
+    const includedUnits = reconciledRows.reduce((sum, row) =>
+      row._isTotal ? sum : sum + Math.round(toNumberSafe(row.units)), 0);
+    return reconciledRows.map((row) => row._isTotal ? { ...row, units: includedUnits } : row);
+  }, [skuwiseRows, skuMonthlyRows, skuMonthlySummary, reconciledUnitsBySku]);
 
 
   const skuColumns: ColumnDef<Row>[] = [
@@ -3496,8 +3529,9 @@ export default function ReferralFeesDashboard(): JSX.Element {
         ...x,
         sku: skus.length === 1 ? skus[0] : skus.length > 1 ? "Multiple" : "",
       };
-    });
+    }).filter((row) => Math.round(toNumberSafe(row.units)) !== 0);
 
+    // Visibility only: the supplied total still includes zero-unit adjustments.
     if (!aggregated.length) return totalRow ? [totalRow] : [];
 
     // Show the top nine products, with all remaining products aggregated as Others.
