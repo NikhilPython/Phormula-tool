@@ -102,6 +102,14 @@ def register_background_dashboard_refresh(celery_app, flask_app):
                 mtd = call("mtd_transactions", "GET", "/amazon_api/finances/mtd_transactions",
                     {"country":country,"marketplace_id":marketplace,"store_in_db":"true","format":"json"}, timeout=900)
                 update("inventory_current", "running")
+                inventory_snapshot = {
+                    "inventoryInsightsRequestKey": f"{country}:{today.strftime('%B').lower()}:{year}",
+                    "inventoryInsightResponses": [],
+                    "inventoryAgeSummaryResponses": [],
+                    "inventoryInsightsData": None,
+                    "inventoryInsightsError": None,
+                    "inventoryUnavailableNotice": None,
+                }
                 for endpoint, query in (
                     ("/amazon_api/inventory/aged", {"marketplace_id": marketplace}),
                     ("/amazon_api/inventory/awd", {"marketplace_id": marketplace, "store_in_db": "true"}),
@@ -117,6 +125,12 @@ def register_background_dashboard_refresh(celery_app, flask_app):
                         raise RuntimeError(f"Inventory sync {endpoint}: invalid JSON")
                     if isinstance(value, dict) and (value.get("success") is False or value.get("error")):
                         raise RuntimeError(f"Inventory sync {endpoint}: {value.get('error')}")
+                    if endpoint in ("/inventory_current", "/inventory_current_age_summary"):
+                        if not isinstance(value, dict) or value.get("success") is not True:
+                            raise RuntimeError(f"Inventory sync {endpoint}: invalid response")
+                        field = ("inventoryInsightResponses" if endpoint == "/inventory_current"
+                                 else "inventoryAgeSummaryResponses")
+                        inventory_snapshot[field] = [value]
                 update("inventory_current", "completed")
                 # Stage 1: compute/publish useful sales and inventory figures BEFORE
                 # the long-running Amazon Ads reports. The run stays RUNNING.
@@ -133,6 +147,7 @@ def register_background_dashboard_refresh(celery_app, flask_app):
 
                 def make_snapshot(mtd_data, bi_data, phase):
                     current = copy.deepcopy(snapshot)
+                    current.update(inventory_snapshot)
                     current["data"] = mtd_data
                     current["liveBiPayload"] = bi_data
                     current["biPeriods"] = bi_data.get("periods")

@@ -11,6 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app import db
 from app.models.user_models import Email
 import html
+from app.utils.mail_delivery import send_with_connection_retry
 
 
 db_url = os.getenv("DATABASE_URL")
@@ -2685,9 +2686,15 @@ def send_live_bi_email(
     msg.html = html_body
 
     try:
-        mail.send(msg)
+        send_with_connection_retry(mail, msg)
         print(f"[INFO] Live BI email sent to {to_email}")
         return True
+    except smtplib.SMTPAuthenticationError:
+        print("[ERROR] Live BI email authentication failed. Check MAIL_USERNAME and the mail provider's app password or SMTP credentials.")
+        return False
+    except smtplib.SMTPServerDisconnected:
+        print("[ERROR] Live BI mail server disconnected; delivery was not confirmed. Check SMTP access, credentials, and the configured TLS/SSL port.")
+        return False
     except Exception as e:
         print(f"[ERROR] Email send failed: {e}")
         traceback.print_exc()

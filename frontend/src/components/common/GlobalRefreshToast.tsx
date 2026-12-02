@@ -34,6 +34,9 @@ export default function GlobalRefreshToast() {
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let requestInFlight = false;
+    let pollDelay = 10000;
+    const controller = new AbortController();
 
     if (pathname?.startsWith("/live-dashboard/")) return;
 
@@ -42,10 +45,12 @@ export default function GlobalRefreshToast() {
       timer = setTimeout(() => {
         timer = undefined;
         void checkRefreshStatus();
-      }, 3000);
+      }, pollDelay);
     };
 
     const checkRefreshStatus = async () => {
+      if (cancelled || requestInFlight || document.hidden) return;
+      requestInFlight = true;
       try {
         const token = localStorage.getItem("jwtToken");
         const savedScope = localStorage.getItem(REFRESH_SCOPE_KEY);
@@ -71,10 +76,13 @@ export default function GlobalRefreshToast() {
               Accept: "application/json",
             },
             cache: "no-store",
+            signal: controller.signal,
           }
         );
 
         if (!response.ok) {
+          if (response.status === 401 || response.status === 403) return;
+          pollDelay = Math.min(pollDelay * 2, 60000);
           scheduleNextCheck();
           return;
         }
@@ -82,6 +90,16 @@ export default function GlobalRefreshToast() {
         const result = (await response.json()) as RefreshStatus;
 
         if (cancelled) return;
+        if (result.success !== true) {
+          pollDelay = Math.min(pollDelay * 2, 60000);
+          scheduleNextCheck();
+          return;
+        }
+        if (localStorage.getItem(REFRESH_SCOPE_KEY) !== savedScope) {
+          scheduleNextCheck();
+          return;
+        }
+        pollDelay = 10000;
 
         const refreshId = String(result.refresh_id || "");
 
@@ -115,8 +133,12 @@ export default function GlobalRefreshToast() {
           localStorage.removeItem(REFRESH_SCOPE_KEY);
         }
       } catch (error) {
+        if (cancelled) return;
         console.error("Global refresh status check failed:", error);
+        pollDelay = Math.min(pollDelay * 2, 60000);
         scheduleNextCheck();
+      } finally {
+        requestInFlight = false;
       }
     };
 
@@ -129,14 +151,22 @@ export default function GlobalRefreshToast() {
       void checkRefreshStatus();
     };
     window.addEventListener("storage", handleRefreshScopeChange);
+    const handleVisibilityChange = () => {
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+      if (!document.hidden) void checkRefreshStatus();
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
       cancelled = true;
+      controller.abort();
 
       if (timer) {
         clearTimeout(timer);
       }
       window.removeEventListener("storage", handleRefreshScopeChange);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [pathname]);
 

@@ -348,13 +348,13 @@ def save_file_to_db(*, user_id, country, filename, file_bytes, kind, month=None,
 
     return row
 
-def load_file_from_db(*, user_id, country, filename):
-    return (
-        StoredFile.query
-        .filter_by(user_id=user_id, country=country, filename=filename)
-        .order_by(StoredFile.created_at.desc())
-        .first()
-    )
+def load_file_from_db(*, user_id, country, filename, month=None, year=None):
+    query = StoredFile.query.filter_by(user_id=user_id, country=country, filename=filename)
+    if month is not None:
+        query = query.filter_by(month=str(month).lower())
+    if year is not None:
+        query = query.filter_by(year=str(year))
+    return query.order_by(StoredFile.created_at.desc()).first()
 
 
 def get_discontinued_sku_sets(user_id, country="global"):
@@ -842,6 +842,8 @@ def get_forecast():
             user_id=user_id,
             country=country,
             filename=result["filename"],
+            month=mv,
+            year=year,
         )
 
         if not stored_inv:

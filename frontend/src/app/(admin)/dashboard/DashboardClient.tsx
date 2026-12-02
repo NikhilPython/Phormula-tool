@@ -3821,7 +3821,11 @@ export default function DashboardPage() {
         });
     };
 
-    const fetchInventoryInsights = useCallback(async (draft: DashboardCachePayload, signal: AbortSignal) => {
+    type InventoryInsightsSnapshot = Pick<DashboardCachePayload,
+        "inventoryInsightsRequestKey" | "inventoryInsightResponses" | "inventoryAgeSummaryResponses" |
+        "inventoryInsightsData" | "inventoryInsightsError" | "inventoryUnavailableNotice">;
+
+    const fetchInventoryInsights = useCallback(async (draft: InventoryInsightsSnapshot, signal: AbortSignal) => {
         const country = inventoryCountry;
         const { month, year } = invMonthYear;
         const inventoryResults = await Promise.allSettled([
@@ -5244,6 +5248,7 @@ export default function DashboardPage() {
     const refreshPollingActiveRef = useRef(false);
     const observedRefreshRef = useRef<{ scope: string; id: string } | null>(null);
     const publishedRefreshRef = useRef<string | null>(null);
+    const appliedCoreRefreshRef = useRef<{ scope: string; id: string } | null>(null);
     const snapshotRevisionRef = useRef(0);
     const [refreshStatus, setRefreshStatus] = useState<{
         status: "idle" | "running" | "completed" | "failed";
@@ -5251,7 +5256,12 @@ export default function DashboardPage() {
         completed?: number;
         total?: number;
         refreshId?: string | null;
+        publishedPhase?: "core" | "final" | null;
     }>({ status: "idle", message: "" });
+    const waitingForCoreSnapshot = refreshStatus.status === "running" &&
+        refreshStatus.publishedPhase === "core" && !!refreshStatus.refreshId &&
+        (appliedCoreRefreshRef.current?.scope !== refreshStorageKey ||
+            appliedCoreRefreshRef.current.id !== refreshStatus.refreshId);
     const awaitingBootstrapSnapshot = !hasSelectedDayRange &&
         cacheState?.scope === dashboardCacheScope && cacheState.status === "pending";
     const waitingForPublishedSnapshot = refreshStatus.status === "completed" &&
@@ -5259,6 +5269,9 @@ export default function DashboardPage() {
         (awaitingBootstrapSnapshot || (
             observedRefreshRef.current?.scope === refreshStorageKey &&
             observedRefreshRef.current.id === refreshStatus.refreshId
+        ) || (
+            appliedCoreRefreshRef.current?.scope === refreshStorageKey &&
+            appliedCoreRefreshRef.current.id === refreshStatus.refreshId
         ));
     const isRefreshing = refreshStarting || (verifiedRefreshScope === refreshStorageKey &&
         (trackedRefreshId !== null || refreshStatus.status === "running" || waitingForPublishedSnapshot));
@@ -5323,6 +5336,7 @@ export default function DashboardPage() {
                     completed: result.completed,
                     total: result.total,
                     refreshId: result.refresh_id ?? null,
+                    publishedPhase: result.published_phase ?? null,
                 });
                 const runId = state === "running" ? String(result.refresh_id || "") : "";
                 setTrackedRefreshId(runId || null);
@@ -5612,10 +5626,18 @@ export default function DashboardPage() {
         setInvRows(parsed?.invRows ?? []);
         setInventoryAlerts(parsed?.inventoryAlerts ?? {});
         const inventoryMatches = parsed?.inventoryInsightsRequestKey === inventoryInsightsRequestKey;
-        setInventoryInsightsData(inventoryMatches ? parsed?.inventoryInsightsData ?? null : null);
-        setInventoryInsightsDataKey(inventoryMatches && parsed?.inventoryInsightsData ? inventoryInsightsRequestKey : null);
-        setInventoryInsightResponses(inventoryMatches ? parsed?.inventoryInsightResponses ?? [] : []);
-        setInventoryAgeSummaryResponses(inventoryMatches ? parsed?.inventoryAgeSummaryResponses ?? [] : []);
+        const inventoryResponses = inventoryMatches ? parsed?.inventoryInsightResponses ?? [] : [];
+        const ageSummaryResponses = inventoryMatches ? parsed?.inventoryAgeSummaryResponses ?? [] : [];
+        const inventoryData = inventoryMatches
+            ? inventoryResponses.length > 0
+                ? buildInventoryInsightsFromResponses(inventoryResponses, ageSummaryResponses, inventoryCountry,
+                    profileHomeCurrency, parsed?.selectedAgeingTrendBucket ?? "365+ days", selectedGlobalInventoryCountry)
+                : parsed?.inventoryInsightsData ?? null
+            : null;
+        setInventoryInsightsData(inventoryData);
+        setInventoryInsightsDataKey(inventoryData ? inventoryInsightsRequestKey : null);
+        setInventoryInsightResponses(inventoryResponses);
+        setInventoryAgeSummaryResponses(ageSummaryResponses);
         setInventoryInsightsError(inventoryMatches ? parsed?.inventoryInsightsError ?? null : null);
         setInventoryUnavailableNotice(inventoryMatches ? parsed?.inventoryUnavailableNotice ?? null : null);
         setSelectedAgeingTrendBucket(parsed?.selectedAgeingTrendBucket ?? "365+ days");
@@ -5660,14 +5682,16 @@ export default function DashboardPage() {
         setBiLoading(false);
         setSummaryLoading(false);
         setBiError(null);
-    }, [inventoryInsightsRequestKey, normalizeRefreshTimestamp]);
+    }, [inventoryInsightsRequestKey, normalizeRefreshTimestamp, inventoryCountry,
+        profileHomeCurrency, selectedGlobalInventoryCountry]);
 
 
     const getDashboardCacheFromBackend = useCallback(
         async (
             rangeStartDay: number | null = selectedStartDay,
             rangeEndDay: number | null = selectedEndDay,
-            expectedRefreshId?: string
+            expectedRefreshId?: string,
+            expectedPhase: "core" | "final" = "final"
         ) => {
             if (typeof window === "undefined") return null;
 
@@ -5706,11 +5730,11 @@ export default function DashboardPage() {
 
             const payload = json?.data?.payload ?? null;
             const matchesRefresh = !expectedRefreshId || (
-                payload?.refreshRunId === expectedRefreshId && payload?.refreshPhase === "final"
+                payload?.refreshRunId === expectedRefreshId && payload?.refreshPhase === expectedPhase
             );
 
             return {
-                found: Boolean(json?.found && payload?.refreshPhase !== "core" &&
+                found: Boolean(json?.found &&
                     matchesRefresh && isUsableDashboardCachePayload(payload)),
                 hasTemplate: Boolean(json?.found && payload && typeof payload === "object"),
                 payload,
@@ -5742,26 +5766,32 @@ export default function DashboardPage() {
 
     useEffect(() => {
         const id = refreshStatus.refreshId;
-        if (verifiedRefreshScope !== refreshStorageKey || !waitingForPublishedSnapshot ||
+        if (verifiedRefreshScope !== refreshStorageKey || (!waitingForCoreSnapshot && !waitingForPublishedSnapshot) ||
             !id || browserRefreshRef.current) return;
 
+        const phase = waitingForCoreSnapshot ? "core" : "final";
         let cancelled = false;
         let retry: number | undefined;
         const stillInScope = () => !cancelled && currentRefreshScopeRef.current === refreshStorageKey;
         const loadPublishedSnapshot = async (attemptsRemaining: number) => {
             try {
-                const result = await getDashboardCacheFromBackend(selectedStartDay, selectedEndDay, id);
+                const result = await getDashboardCacheFromBackend(selectedStartDay, selectedEndDay, id, phase);
                 if (!stillInScope()) return;
 
                 // A newer saved snapshot can replace the completed run's final row.
-                const saved = !result?.found && result?.hasTemplate && result.payload?.refreshRunId !== id
+                const saved = phase === "final" && !result?.found && result?.hasTemplate && result.payload?.refreshRunId !== id
                     ? await getDashboardCacheFromBackend(selectedStartDay, selectedEndDay)
                     : result;
                 if (!stillInScope()) return;
 
                 if (saved?.found && saved.payload &&
-                    (!showLiveBI || saved.payload.last30BiPayload?.aligned_totals)) {
-                    publishedRefreshRef.current = id;
+                    (phase === "core" || (saved.payload.refreshPhase !== "core" &&
+                        (!showLiveBI || saved.payload.last30BiPayload?.aligned_totals)))) {
+                    if (phase === "core") {
+                        appliedCoreRefreshRef.current = { scope: refreshStorageKey, id };
+                    } else {
+                        publishedRefreshRef.current = id;
+                    }
                     applyDashboardCachePayload(saved.payload, saved.updatedAt);
                     if (!hasSelectedDayRange) {
                         didBootstrapRef.current = dashboardCacheScope;
@@ -5775,7 +5805,7 @@ export default function DashboardPage() {
             }
             if (attemptsRemaining > 0) {
                 retry = window.setTimeout(() => void loadPublishedSnapshot(attemptsRemaining - 1), 3000);
-            } else {
+            } else if (phase === "final") {
                 setRefreshStatus({ status: "failed", message: "The final dashboard snapshot could not be loaded." });
             }
         };
@@ -5785,9 +5815,52 @@ export default function DashboardPage() {
             cancelled = true;
             window.clearTimeout(retry);
         };
-    }, [refreshStatus.refreshId, verifiedRefreshScope, waitingForPublishedSnapshot, refreshStorageKey,
+    }, [refreshStatus.refreshId, verifiedRefreshScope, waitingForCoreSnapshot, waitingForPublishedSnapshot, refreshStorageKey,
         getDashboardCacheFromBackend, applyDashboardCachePayload, selectedStartDay, selectedEndDay,
         dashboardCacheScope, hasSelectedDayRange, showLiveBI]);
+
+    // Older saved snapshots may not include inventory responses. Load that section
+    // from its own APIs without waiting for Ads or replacing the sales snapshot.
+    useEffect(() => {
+        if (shouldShowDummyUi || isMonthYearNA || activeTab !== "inventory" ||
+            (inventoryInsightsDataKey === inventoryInsightsRequestKey && inventoryInsightsData) ||
+            inventoryUnavailableNotice || inventoryInsightsError) return;
+        if (!hasSelectedDayRange && (cacheState?.scope !== dashboardCacheScope || cacheState.status !== "ready")) return;
+
+        const controller = new AbortController();
+        let cancelled = false;
+        const scope = refreshStorageKey;
+        const revision = snapshotRevisionRef.current;
+        const draft: InventoryInsightsSnapshot = {
+            inventoryInsightsRequestKey, inventoryInsightResponses: [], inventoryAgeSummaryResponses: [],
+            inventoryInsightsData: null, inventoryInsightsError: null, inventoryUnavailableNotice: null,
+        };
+        setInventoryInsightsLoading(true);
+        const loadMissingInventory = async () => {
+            try {
+                await fetchInventoryInsights(draft, controller.signal);
+                if (cancelled || currentRefreshScopeRef.current !== scope || snapshotRevisionRef.current !== revision) return;
+                setInventoryInsightsData(draft.inventoryInsightsData);
+                setInventoryInsightsDataKey(draft.inventoryInsightsData ? inventoryInsightsRequestKey : null);
+                setInventoryInsightResponses(draft.inventoryInsightResponses);
+                setInventoryAgeSummaryResponses(draft.inventoryAgeSummaryResponses);
+                setInventoryUnavailableNotice(draft.inventoryUnavailableNotice);
+            } catch (error) {
+                if (cancelled || currentRefreshScopeRef.current !== scope || snapshotRevisionRef.current !== revision) return;
+                setInventoryInsightsError(error instanceof Error ? error.message : "Could not load inventory insights.");
+            } finally {
+                if (!cancelled) setInventoryInsightsLoading(false);
+            }
+        };
+        void loadMissingInventory();
+        return () => {
+            cancelled = true;
+            controller.abort();
+            setInventoryInsightsLoading(false);
+        };
+    }, [shouldShowDummyUi, isMonthYearNA, activeTab, inventoryInsightsDataKey, inventoryInsightsRequestKey,
+        inventoryInsightsData, inventoryUnavailableNotice, inventoryInsightsError, hasSelectedDayRange,
+        cacheState, dashboardCacheScope, refreshStorageKey, fetchInventoryInsights]);
 
     // const liveCacheKey = useMemo(() => {
     //     const country =
@@ -6275,6 +6348,9 @@ export default function DashboardPage() {
                 }
 
                 applyDashboardCachePayload(cache.payload, cache.updatedAt);
+                if (cache.payload.refreshPhase === "core" && cache.payload.refreshRunId) {
+                    appliedCoreRefreshRef.current = { scope: refreshStorageKey, id: cache.payload.refreshRunId };
+                }
                 setCacheState({ scope: dashboardCacheScope, status: "ready", hasTemplate: true });
             } catch (error) {
                 if (cancelled || currentRefreshScopeRef.current !== refreshStorageKey ||
@@ -15522,6 +15598,13 @@ export default function DashboardPage() {
             )}
             {verifiedRefreshScope === refreshStorageKey && refreshStatus.status === "failed" && (
                 <p role="status" className="mt-2 text-right text-xs text-red-700">{refreshStatus.message}</p>
+            )}
+            {verifiedRefreshScope === refreshStorageKey && refreshStatus.status === "running" &&
+                refreshStatus.publishedPhase === "core" && cacheState?.scope === dashboardCacheScope &&
+                cacheState.status === "ready" && (
+                <p role="status" className="mt-2 text-right text-xs text-slate-600">
+                    Sales updated. Ads figures are still refreshing.
+                </p>
             )}
 
             <PreviewLockedSection

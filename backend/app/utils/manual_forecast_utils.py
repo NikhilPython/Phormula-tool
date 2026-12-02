@@ -14,6 +14,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy import text
 import os, base64, warnings
 import re
+from app.utils.planning_sku_utils import load_marketplace_skus, include_master_skus, apply_master_names, sku_key
 
 # ====== CONFIG / GLOBALS ======
 warnings.filterwarnings("ignore")
@@ -731,7 +732,7 @@ def _load_inventory_and_sales_artifacts(
     When allow_missing_inventory=True, if the file is absent we use an empty frame => zeros.
     """
     def _norm_sku_series(s: pd.Series) -> pd.Series:
-        return s.astype(str).str.strip()
+        return s.map(sku_key)
 
     country_n = _norm_country(country)
     mv_n = _norm_mv(mv)
@@ -1068,6 +1069,8 @@ def generate_manual_forecast(
         manual_rows = [{"sku": "Total", **{ml: 0.0 for ml in forecast_cols}}]
 
     forecast_pivot = pd.DataFrame(manual_rows).fillna(0.0)
+    master_skus = load_marketplace_skus(engine, user_id, country)
+    forecast_pivot = include_master_skus(forecast_pivot, master_skus, forecast_cols)
     print(f"[manual] forecast_pivot rows={len(forecast_pivot)}")
 
     # ---- 5) Enrich with inventory & sales (DB-backed) ----
@@ -1212,6 +1215,7 @@ def generate_manual_forecast(
     # Merge sales & product names
     inventory_forecast = inventory_forecast.merge(sales_summary, on="sku", how="left").fillna(0)
     inventory_forecast = inventory_forecast.merge(product_names, on="sku", how="left").fillna("")
+    inventory_forecast = apply_master_names(inventory_forecast, master_skus)
 
     print(f"[manual] after merges rows={len(inventory_forecast)} "
           f"missing_inv={(inventory_forecast['Inventory at Month End']==0).sum() if 'Inventory at Month End' in inventory_forecast else 'n/a'}")
