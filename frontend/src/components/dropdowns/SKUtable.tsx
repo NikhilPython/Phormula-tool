@@ -3559,14 +3559,16 @@ const SKUtable: React.FC<SKUtableProps> = ({
   const TOTAL_ROW_HEIGHT = 52;
   const SUMMARY_ROW_HEIGHT = 48;
   const COLLAPSED_SUMMARY_ROW_COUNT = isUsCountry && !isUkCountry ? 12 : 11;
+  const MONTH_WISE_TABLE_HEIGHT = 436;
 
-  const shouldScrollTable = isMonthWiseView || dataRowCount > COLLAPSED_VISIBLE_ROWS;
+  const scrollViewportHeight = isMonthWiseView && !noDataFound ? MONTH_WISE_TABLE_HEIGHT : undefined;
+  const shouldScrollProductTable = !isMonthWiseView && dataRowCount > COLLAPSED_VISIBLE_ROWS;
 
-  const tableScrollHeight =
+  const productTableMaxHeight =
     SIGN_ROW_HEIGHT +
     DATA_ROW_HEIGHT * COLLAPSED_VISIBLE_ROWS +
     TOTAL_ROW_HEIGHT +
-    (isMonthWiseView ? 0 : SUMMARY_ROW_HEIGHT * COLLAPSED_SUMMARY_ROW_COUNT);
+    SUMMARY_ROW_HEIGHT * COLLAPSED_SUMMARY_ROW_COUNT;
 
   const usOtherFees =
     usSummaryValues.otherAdjustment === null &&
@@ -4062,11 +4064,9 @@ const SKUtable: React.FC<SKUtableProps> = ({
           <div
             className={[
               "relative w-full rounded-xl border border-gray-300",
-              isMonthWiseView
-                ? "overflow-clip"
-                : shouldScrollTable
-                  ? "overflow-hidden"
-                  : "overflow-x-auto overflow-y-hidden",
+              scrollViewportHeight || shouldScrollProductTable
+                ? "overflow-hidden"
+                : "overflow-x-auto overflow-y-hidden",
             ].join(" ")}
             aria-busy={loading}
           >
@@ -4092,8 +4092,8 @@ const SKUtable: React.FC<SKUtableProps> = ({
                   key: "net_sales",
                   direction: "desc",
                 }}
-                bodyMaxHeight={shouldScrollTable ? tableScrollHeight : undefined}
-                stickyHeaderOnPage={isMonthWiseView}
+                bodyMaxHeight={shouldScrollProductTable ? productTableMaxHeight : undefined}
+                scrollViewportHeight={scrollViewportHeight}
                 preserveColumnWidths="responsive"
                 stickyLeftBorderMode="shadow-only"
                 stickyLeftDividerMode="leading"
