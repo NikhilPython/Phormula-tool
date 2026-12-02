@@ -6656,10 +6656,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
     amazonPlacement: AmazonFeesPlacement
   ) => {
     const requestCurrency = countryVal.toLowerCase() === "global" ? homeCurrency : ukCurrencyOverride;
-    const resolvedStage =
-      rangeType !== "monthly" && placement.stage === "after_cm1"
-        ? "before_cm1"
-        : placement.stage;
+    const resolvedStage = rangeType !== "monthly" ? "in_net_sales" : placement.stage;
     const resolvedAmazonStage = amazonPlacement.stage;
 
     if (rangeType === "monthly") {

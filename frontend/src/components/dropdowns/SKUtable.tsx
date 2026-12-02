@@ -1195,22 +1195,22 @@ const SKUtable: React.FC<SKUtableProps> = ({
     ? draftPromotionsPlacement
     : promotionsPlacement;
   const getPromotionsPlacement = useCallback(
-    (canPlaceAfterCm1: boolean): PromotionsPlacement =>
-      !canPlaceAfterCm1 &&
-      (requestedPromotionsPlacement.stage === "after_cm1" ||
-        requestedPromotionsPlacement.stage === "in_ads_spend")
-        ? {
-            anchor: "profit_breakdown",
-            side: "before",
-            stage: "before_cm1",
-          }
-        : requestedPromotionsPlacement,
+    (canShowAdsMetrics: boolean, canPlaceAfterCm1: boolean): PromotionsPlacement => {
+      if (!canShowAdsMetrics) {
+        return { anchor: "net_sales", side: "before", stage: "in_net_sales" };
+      }
+      if (!canPlaceAfterCm1 && requestedPromotionsPlacement.stage === "after_cm1") {
+        return { anchor: "profit_breakdown", side: "before", stage: "before_cm1" };
+      }
+      return requestedPromotionsPlacement;
+    },
     [requestedPromotionsPlacement]
   );
   const effectivePromotionsPlacement = useMemo(
-    () => getPromotionsPlacement(canMovePastCm1 && hasCm2Data),
+    () => getPromotionsPlacement(hasCm2Data, canMovePastCm1 && hasCm2Data),
     [canMovePastCm1, hasCm2Data, getPromotionsPlacement]
   );
+  const canRearrangePromotions = hasCm2Data;
 
   const getCm2PerUnit = (row: Partial<TableRow>) => {
     const cm2 = toNumber((row as any).cm2_profit);
@@ -1584,14 +1584,18 @@ const SKUtable: React.FC<SKUtableProps> = ({
     "promotional_rebates",
     "promotional_rebates_percentage",
   ].includes(activeDragSourceKey || "")
-    ? effectivePromotionsPlacement.stage === "in_ads_spend"
+    ? !canRearrangePromotions
+      ? "Drag Amazon Fees to Sales"
+      : effectivePromotionsPlacement.stage === "in_ads_spend"
       ? "Drag Promotions/Promotions % out of Ads Spend to return"
       : "Drag Promotions/Promotions % to Ads Spend"
     : ["amazon_breakdown", "amazon_fees_in_sales", "selling_fees", "fba_fees"].includes(activeDragSourceKey || "")
       ? activeAmazonFeesPlacement.stage === "in_net_sales"
         ? "Drag Amazon Fees out of Sales to separate"
         : "Drag Amazon Fees to Sales"
-      : "Drag Promotions to Ads Spend · Drag Amazon Fees to Sales";
+      : canRearrangePromotions
+        ? "Drag Promotions to Ads Spend · Drag Amazon Fees to Sales"
+        : "Drag Amazon Fees to Sales";
 
   const buildGroups = useCallback((
     isMonthWiseView: boolean,
@@ -4150,8 +4154,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
                   (onPromotionsPlacementChange || onAmazonFeesPlacementChange)
                     ? [
                         ...(activeAmazonFeesPlacement.stage === "in_net_sales" ? [] : ["amazon_breakdown"]),
-                        "promotional_rebates",
-                        "promotions_breakdown",
+                        ...(canRearrangePromotions ? ["promotional_rebates", "promotions_breakdown"] : []),
                       ]
                     : []
                 }
@@ -4162,8 +4165,8 @@ const SKUtable: React.FC<SKUtableProps> = ({
                       (isUsCountry && effectivePromotionsPlacement.stage === "in_net_sales") ||
                       activeAmazonFeesPlacement.stage === "in_net_sales")
                     ? [
-                        ...(effectivePromotionsPlacement.stage === "in_ads_spend" ||
-                          (isUsCountry && effectivePromotionsPlacement.stage === "in_net_sales")
+                        ...(canRearrangePromotions && (effectivePromotionsPlacement.stage === "in_ads_spend" ||
+                          (isUsCountry && effectivePromotionsPlacement.stage === "in_net_sales"))
                           ? ["promotional_rebates"]
                           : []),
                         ...(activeAmazonFeesPlacement.stage === "in_net_sales"
@@ -4176,9 +4179,11 @@ const SKUtable: React.FC<SKUtableProps> = ({
                   isRearrangingColumns &&
                   (onPromotionsPlacementChange || onAmazonFeesPlacementChange)
                     ? [
-                        ...((isUsCountry || effectivePromotionsPlacement.stage !== "in_net_sales")
-                          ? [{ id: "promotions_breakdown", colKeys: ["promotional_rebates", "promotional_rebates_percentage"] }]
-                          : [{ id: "promotional_rebates", colKeys: ["promotional_rebates", "promotional_rebates_percentage"] }]),
+                        ...(canRearrangePromotions
+                          ? (isUsCountry || effectivePromotionsPlacement.stage !== "in_net_sales"
+                            ? [{ id: "promotions_breakdown", colKeys: ["promotional_rebates", "promotional_rebates_percentage"] }]
+                            : [{ id: "promotional_rebates", colKeys: ["promotional_rebates", "promotional_rebates_percentage"] }])
+                          : []),
                         ...(activeAmazonFeesPlacement.stage === "in_net_sales"
                           ? [{ id: "amazon_fees_in_sales", colKeys: ["selling_fees", "fba_fees"] }]
                           : []),
@@ -4188,13 +4193,17 @@ const SKUtable: React.FC<SKUtableProps> = ({
                 dropTargetGroupIds={
                   isRearrangingColumns &&
                   (onPromotionsPlacementChange || onAmazonFeesPlacementChange)
-                    ? ["ads_spend_breakdown", "sales", "other_transactions_breakdown"]
+                    ? [
+                        ...(canRearrangePromotions ? ["ads_spend_breakdown"] : []),
+                        "sales",
+                        "other_transactions_breakdown",
+                      ]
                     : []
                 }
                 dropTargetColKeys={
                   isRearrangingColumns &&
                   (onPromotionsPlacementChange || onAmazonFeesPlacementChange)
-                    ? ["ads_spend", "net_sales"]
+                    ? [...(canRearrangePromotions ? ["ads_spend"] : []), "net_sales"]
                     : []
                 }
                 onDraggingColumnChange={setActiveDragSourceKey}
@@ -4203,6 +4212,10 @@ const SKUtable: React.FC<SKUtableProps> = ({
                     !isRearrangingColumns ||
                     (!onPromotionsPlacementChange &&
                       !onAmazonFeesPlacementChange)
+                  ) return false;
+                  if (
+                    !canRearrangePromotions &&
+                    ["promotional_rebates", "promotional_rebates_percentage", "promotions_breakdown"].includes(sourceKey)
                   ) return false;
                   const adsSpendTargets = ["ads_spend_breakdown", "product_spend", "display_spend", "brand_spend", "ads_spend"];
                   if (sourceKey === "amazon_breakdown") {
