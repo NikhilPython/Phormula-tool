@@ -1662,12 +1662,23 @@ export default function GroupedCollapsibleTable<RowT>({
               {...dragBoundaryCellProps(c.key, Boolean(isTotalRow?.(row)))}
               {...dropColumnProps(c.key)}
               data-sticky-col-index={colIndex < stickyLeftCount ? colIndex : undefined}
-              style={getStickyLeftStyle(colIndex, "body") ?? getStickyBoundaryNeighborStyle(colIndex)}
+          style={{
+            ...(getStickyLeftStyle(colIndex, "body") ?? getStickyBoundaryNeighborStyle(colIndex)),
+            ...(useCombinedTable && isTotalRow?.(row)
+              ? {
+                position: "sticky",
+                bottom: 0,
+                zIndex: 20,
+                backgroundColor: "#EFEFEF",
+              }
+              : {}),
+          }}
               className={[
                 "border-0 border-r border-b border-gray-200",
                 cellPadding,
                 getStickyLeftClassName(colIndex, "body"),
                 colIndex < stickyLeftCount ? stickyBodyBackgroundClassName : "",
+            useCombinedTable && isTotalRow?.(row) ? "!bg-[#EFEFEF]" : "",
                 c.key === "sku" ? "text-left" : alignClass(c.align),
                 "overflow-hidden truncate",
                 getDragBoundaryEdges(c.key) ? "sku-draggable-boundary-cell" : "",

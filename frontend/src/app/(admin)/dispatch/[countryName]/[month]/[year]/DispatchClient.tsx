@@ -3322,11 +3322,7 @@ export default function DispatchPage({
                     if (!showAllDispatchRows && row.__isOthers) setShowAllDispatchRows(true)
                   }}
                   isTotalRow={(row) => !!row.__isTotal}
-                  bodyMaxHeight={
-                    showAllDispatchRows && tableRows.filter((row) => !row.__isTotal).length > 15
-                      ? 40 * 15
-                      : undefined
-                  }
+                  bodyMaxHeight={40 * 15}
                   tableClassName="w-full table-fixed border-collapse bg-white text-[#414042] text-xs 2xl:text-sm"
                   headerRow1ClassName="bg-[#5EA68E] text-[#f8edcf]"
                   headerRow2ClassName="bg-[#5EA68E] text-[#f8edcf]"
