@@ -3433,7 +3433,7 @@ export default function DashboardPage() {
                 inventoryCountry,
                 invMonthYear.month,
                 invMonthYear.year
-            ),
+            ) + ":rolling-sales-v1",
         [inventoryCountry, invMonthYear.month, invMonthYear.year]
     );
 
@@ -3708,6 +3708,7 @@ export default function DashboardPage() {
             url.searchParams.set("country_key", String(countryValue).toLowerCase());
             url.searchParams.set("month_name", String(monthName).toLowerCase());
             url.searchParams.set("year", String(yearValue));
+            url.searchParams.set("sales_window", "last30days");
 
             const res = await fetch(url.toString(), {
                 method: "GET",

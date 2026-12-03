@@ -1974,6 +1974,41 @@ def attach_inventory_monthly_qty(
 
 
 
+def attach_rolling_sales_coverage(rows, columns, user_id, country_key, as_of):
+    from app.utils.uk_coverage_ratio_utils import fetch_last_30_days_units
+
+    marketplace = {"us": "Amazon.com", "uk": "Amazon.co.uk"}.get(country_key)
+    if not marketplace:
+        return rows, columns
+    sales_frame = fetch_last_30_days_units(
+        int(user_id), country_key, as_of=as_of, marketplace_name=marketplace,
+    )
+    sales = {}
+    for item in sales_frame.to_dict("records"):
+        sku = normalize_sku_key(item.get("sku"))
+        sales[sku] = sales.get(sku, 0) + to_number(item.get("last_30_days_units"))
+
+    updated = [dict(row) for row in rows]
+    seen = {normalize_sku_key(get_row_sku(row)) for row in updated if not is_total_row(row)}
+    for sku, units in sales.items():
+        if sku and sku not in seen and units:
+            updated.append({"SKU": sku, "Product Name": sku, "total_stock": 0, "total_transit": 0})
+    for item in updated:
+        units = sum(sales.values()) if is_total_row(item) else sales.get(normalize_sku_key(get_row_sku(item)), 0)
+        stock = get_first_number(item, ["total_stock"], default=None)
+        if stock is None:
+            stock = to_number(item.get("Sellable Units")) + to_number(item.get("total_onhand_quantity"))
+        transit = get_first_number(item, ["total_transit"], default=0)
+        item["Sales Last 30 Days"] = units
+        item["Coverage Ratio (In Months)"] = round(stock / units, 2) if units > 0 else 0
+        item["inventory_coverage_ratio"] = item["Coverage Ratio (In Months)"]
+        item["Coverage Ratio (Current + Intransit)"] = round((stock + transit) / units, 2) if units > 0 else 0
+    return updated, merge_inventory_columns(columns, [
+        "Sales Last 30 Days", "Coverage Ratio (In Months)",
+        "inventory_coverage_ratio", "Coverage Ratio (Current + Intransit)",
+    ])
+
+
 def attach_zero_to_180_days(rows, columns, use_currentinventory_split=False):
     updated_rows = []
 
@@ -3231,6 +3266,14 @@ def get_inventory_current_table():
         rows, storage_period_summary = attach_period_storage_cost(
             rows, user_id, country_key, range_type, month_name, year, quarter,
         )
+
+        if request.args.get("sales_window") == "last30days" and not is_global_country(country_key):
+            period_end = date(int(year), MONTH_NAME_TO_NUMBER[month_name], 1)
+            period_end = period_end.replace(day=monthrange(period_end.year, period_end.month)[1])
+            as_of = min(date.today(), period_end + timedelta(days=1))
+            rows, columns = attach_rolling_sales_coverage(
+                rows, columns, user_id, country_key, as_of,
+            )
 
         categories = build_inventory_categories(rows)
         inventory_age_summary = build_inventory_age_summary(rows)
