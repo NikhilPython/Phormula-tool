@@ -5286,6 +5286,26 @@ def _refresh_public(row):
     return data
 
 
+def _recover_stalled_global_refresh(row, user_id):
+    """Release abandoned browser merges when polled, preserving the saved dashboard."""
+    if not row or row["country"] != "global" or row["status"] not in ("running", "saving"):
+        return row
+    now = datetime.now(timezone.utc)
+    if row["expires_at"] > now and (now - row["updated_at"]).total_seconds() < 300:
+        return row
+    with PHORMULA_ENGINE.begin() as conn:
+        recovered = conn.execute(text("""
+            UPDATE public.dashboard_refresh_runs
+               SET status='failed', error='Global refresh stopped making progress. Please refresh again.',
+                   updated_at=now(), finished_at=now()
+             WHERE refresh_id=CAST(:rid AS uuid) AND user_id=:uid AND country='global'
+               AND status IN ('running','saving')
+               AND (expires_at <= now() OR updated_at <= now() - interval '5 minutes')
+             RETURNING *
+        """), {"rid": str(row["refresh_id"]), "uid": user_id}).mappings().first()
+    return recovered or row
+
+
 @amazon_api_bp.route("/amazon_api/live-dashboard/refresh", methods=["POST", "PATCH", "GET"])
 def dashboard_refresh_status():
     try:
@@ -5368,6 +5388,7 @@ def dashboard_refresh_status():
             if not row:
                 return jsonify({"success": True, "status": "idle", "refresh_id": None,
                                 "completed": 0, "total": 0}), 200
+            row = _recover_stalled_global_refresh(row, uid)
             result = _refresh_public(row)
             # Expose whether the early, non-Ads cache has been published.
             # No migration needed: phase is embedded in the saved JSON payload.
@@ -5394,6 +5415,7 @@ def dashboard_refresh_status():
                 """), {"rid": rid, "uid": uid}).mappings().first()
             if not row:
                 return jsonify({"success": False, "error": "Unknown refresh"}), 404
+            row = _recover_stalled_global_refresh(row, uid)
             result = _refresh_public(row)
             # Expose whether the early, non-Ads cache has been published.
             # No migration needed: phase is embedded in the saved JSON payload.

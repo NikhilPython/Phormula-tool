@@ -1433,9 +1433,35 @@ def build_global_country_recommendations(
 
     return recommended_actions
 
+def read_saved_country_recommendations(user_id, country, year, month, curr_items):
+    """Reuse country insights during a Global data merge without calling AI."""
+    with engine_hist.connect() as conn:
+        saved = conn.execute(text("""
+            SELECT payload FROM public.live_dashboard_cache
+            WHERE user_id = :user_id AND country = :country
+              AND year = :year AND month = :month
+            ORDER BY saved_at DESC LIMIT 1
+        """), {"user_id": user_id, "country": country,
+                 "year": int(year), "month": int(month)}).mappings().first()
+    payload = saved.get("payload") if saved else {}
+    bi = (payload or {}).get("liveBiPayload") or {}
+    strategies = bi.get("sku_strategy_actions") or {}
+    rendered = bi.get("recommended_actions_mtd") or {}
+    names = {str(row.get("sku") or ""): row.get("product_name") for row in curr_items}
+    actions = {}
+    for sku, action in strategies.items():
+        if not isinstance(action, dict):
+            continue
+        actions[sku] = {**action, "sku": sku, "country": country,
+                        "product_name": names.get(sku) or action.get("product_name") or sku,
+                        "rendered_action": rendered.get(sku, "")}
+    return actions
+
+
 def build_global_product_journey_from_country_actions(
     uk_actions,
     us_actions,
+    generate_ai=True,
 ):
     """
     Combines UK + US journey_summary by product_name.
@@ -1523,6 +1549,8 @@ def build_global_product_journey_from_country_actions(
     add_country_actions("us", us_actions)
 
     for product_key, product_data in product_journey.items():
+        if not generate_ai:
+            continue
         product_data["journey_comparison"] = build_global_journey_comparison_for_product(
             product_name=product_data.get("product_name"),
             uk_data=product_data.get("uk", {}),
@@ -2975,6 +3003,8 @@ def live_mtd_vs_previous(period_mode=None):
             request.args.get("data_only_refresh", "false").lower()
             in ("true", "1", "yes")
         )
+        if country == "global" and not generate_ai_insights and not manual_ai_refresh:
+            data_only_refresh = True
 
 #         print("\n[LIVE BI DEBUG] REQUEST FLAGS", {
 #     "country": country,
@@ -4275,33 +4305,42 @@ def live_mtd_vs_previous(period_mode=None):
                     )
 
             
-            recommended_actions_uk = build_global_country_recommendations(
-                user_id=user_id,
-                country="uk",
-                prev_items=prev_uk_items,
-                curr_items=curr_uk_items,
-                user_objective=user_objective,
-                currency_symbol="$",
-                anchor_year=anchor_year,
-                anchor_month=anchor_month,
-                analysis=analysis,
-            )
+            if data_only_refresh:
+                recommended_actions_uk = read_saved_country_recommendations(
+                    user_id, "uk", anchor_year, anchor_month, curr_uk_items,
+                )
+                recommended_actions_us = read_saved_country_recommendations(
+                    user_id, "us", anchor_year, anchor_month, curr_us_items,
+                )
+            else:
+                recommended_actions_uk = build_global_country_recommendations(
+                    user_id=user_id,
+                    country="uk",
+                    prev_items=prev_uk_items,
+                    curr_items=curr_uk_items,
+                    user_objective=user_objective,
+                    currency_symbol="$",
+                    anchor_year=anchor_year,
+                    anchor_month=anchor_month,
+                    analysis=analysis,
+                )
 
-            recommended_actions_us = build_global_country_recommendations(
-                user_id=user_id,
-                country="us",
-                prev_items=prev_us_items,
-                curr_items=curr_us_items,
-                user_objective=user_objective,
-                currency_symbol="$",
-                anchor_year=anchor_year,
-                anchor_month=anchor_month,
-                analysis=analysis,
-            )
+                recommended_actions_us = build_global_country_recommendations(
+                    user_id=user_id,
+                    country="us",
+                    prev_items=prev_us_items,
+                    curr_items=curr_us_items,
+                    user_objective=user_objective,
+                    currency_symbol="$",
+                    anchor_year=anchor_year,
+                    anchor_month=anchor_month,
+                    analysis=analysis,
+                )
 
             product_journey = build_global_product_journey_from_country_actions(
                 uk_actions=recommended_actions_uk,
                 us_actions=recommended_actions_us,
+                generate_ai=not data_only_refresh,
             )
 
             # -------------------------------------------------

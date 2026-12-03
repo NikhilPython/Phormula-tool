@@ -1818,6 +1818,7 @@ export default function DashboardPage() {
     const [invError, setInvError] = useState("");
     const [invRows, setInvRows] = useState<InventoryRow[]>([]);
     const [inventoryAlerts, setInventoryAlerts] = useState<InventoryAlertRecord>({});
+    const [inventorySyncWarnings, setInventorySyncWarnings] = useState<string[]>([]);
     const [activeTab, setActiveTab] = useState<TopTab>("action");
     const [showDashboardDetails, setShowDashboardDetails] = useState(false);
     const [dismissedSalesDelayNoticeKey, setDismissedSalesDelayNoticeKey] =
@@ -3048,6 +3049,7 @@ export default function DashboardPage() {
             promotions_placement: dashboardPnlPlacementsRef.current.promotions.stage,
             amazon_fees_placement: dashboardPnlPlacementsRef.current.amazonFees.stage,
         });
+        if (biCountryName.toLowerCase() === "global") params.set("data_only_refresh", "true");
         const response = await fetch(`${LIVE_LAST_30_DAYS_ENDPOINT}?${params.toString()}`, {
             headers: token ? { Authorization: `Bearer ${token}` } : undefined,
             cache: "no-store",
@@ -3669,22 +3671,24 @@ export default function DashboardPage() {
 
     const inventoryInsightsSalesLabel = "Sales Last 30 Days";
 
-    const fetchInventory = useCallback(async (draft: DashboardCachePayload) => {
+    const fetchInventory = useCallback(async (draft: DashboardCachePayload, signal?: AbortSignal) => {
         const token = localStorage.getItem("jwtToken");
         if (!token) throw new Error("Authorization token is missing");
 
-        const { rows, alerts } = await fetchCurrentInventoryData({
+        const { rows, alerts, warnings } = await fetchCurrentInventoryData({
             baseURL,
             token,
             country: inventoryCountry,
             month: invMonthYear.month,
             year: invMonthYear.year,
             marketplaceIds: inventoryMarketplaceIds,
+            signal,
             XLSX,
         });
 
         draft.invRows = rows;
         draft.inventoryAlerts = alerts;
+        draft.inventorySyncWarnings = warnings || [];
     }, [inventoryCountry, inventoryMarketplaceIds, invMonthYear.month, invMonthYear.year]);
 
     const fetchSingleMonthInventoryCurrentForInsights = useCallback(
@@ -4500,7 +4504,7 @@ export default function DashboardPage() {
     ]);
 
     /* ===================== AMAZON FETCH ===================== */
-    const fetchAmazon = useCallback(async (strict = false, placementOnly = false, draft?: DashboardCachePayload) => {
+    const fetchAmazon = useCallback(async (strict = false, placementOnly = false, draft?: DashboardCachePayload, signal?: AbortSignal) => {
         if (isMonthYearNA) {
             setLoading(false);
             setUnauthorized(false);
@@ -4600,6 +4604,7 @@ export default function DashboardPage() {
                 },
                 credentials: "omit",
                 cache: "no-store",
+                signal,
             });
 
             if (res.status === 401) {
@@ -4964,7 +4969,8 @@ export default function DashboardPage() {
     const fetchPreviousSkuwiseGlobal = useCallback(async (
         startDay: number | null = selectedStartDay,
         endDay: number | null = selectedEndDay,
-        draft?: DashboardCachePayload
+        draft?: DashboardCachePayload,
+        signal?: AbortSignal
     ) => {
         if (isMonthYearNA) {
             setPreviousSkuwiseGlobalData(null);
@@ -4999,6 +5005,7 @@ export default function DashboardPage() {
                 `${PREVIOUS_SKUWISE_GLOBAL_ENDPOINT}?${params.toString()}`,
                 {
                     method: "GET",
+                    signal,
                     headers: {
                         Accept: "application/json",
                         Authorization: `Bearer ${token}`,
@@ -5388,15 +5395,15 @@ export default function DashboardPage() {
         signal: AbortSignal,
         trackStep?: (step: string, state: "running" | "completed") => Promise<void>,
     ) => {
-        const dashboardTargets = await fetchTargetSummary(undefined, signal, draft);
-        await fetchPrevTargetSummary(undefined, signal, draft);
-        if (platform === "global") {
-            await fetchPreviousSkuwiseGlobal(selectedStartDay, selectedEndDay, draft);
-        }
+        const [dashboardTargets] = await Promise.all([
+            fetchTargetSummary(undefined, signal, draft),
+            fetchPrevTargetSummary(undefined, signal, draft),
+            ...(platform === "global" ? [fetchPreviousSkuwiseGlobal(selectedStartDay, selectedEndDay, draft, signal)] : []),
+        ]);
         if (signal.aborted) throw new Error(DASHBOARD_LOAD_CANCELLED_ERROR);
 
         await trackStep?.("mtd_transactions", "running");
-        const dashboardMtdPayload = await fetchAmazon(true, false, draft);
+        const dashboardMtdPayload = await fetchAmazon(true, false, draft, signal);
         if (shopifyStore?.shop_name && shopifyStore?.access_token) {
             await fetchShopify(draft);
             await fetchShopifyPrev(draft);
@@ -5404,8 +5411,12 @@ export default function DashboardPage() {
         await trackStep?.("mtd_transactions", "completed");
 
         await trackStep?.("inventory_current", "running");
-        await fetchInventory(draft);
-        await fetchInventoryInsights(draft, signal);
+        if (platform === "global") {
+            await Promise.all([fetchInventory(draft, signal), fetchInventoryInsights(draft, signal)]);
+        } else {
+            await fetchInventory(draft, signal);
+            await fetchInventoryInsights(draft, signal);
+        }
         if (signal.aborted) throw new Error(DASHBOARD_LOAD_CANCELLED_ERROR);
         await trackStep?.("inventory_current", "completed");
 
@@ -5626,6 +5637,7 @@ export default function DashboardPage() {
 
         setInvRows(parsed?.invRows ?? []);
         setInventoryAlerts(parsed?.inventoryAlerts ?? {});
+        setInventorySyncWarnings(Array.isArray(parsed?.inventorySyncWarnings) ? parsed.inventorySyncWarnings : []);
         const inventoryMatches = parsed?.inventoryInsightsRequestKey === inventoryInsightsRequestKey;
         const inventoryResponses = inventoryMatches ? parsed?.inventoryInsightResponses ?? [] : [];
         const ageSummaryResponses = inventoryMatches ? parsed?.inventoryAgeSummaryResponses ?? [] : [];
@@ -9071,6 +9083,7 @@ export default function DashboardPage() {
 
             invRows,
             inventoryAlerts,
+            inventorySyncWarnings,
 
             inventoryInsightsData,
             inventoryInsightsRequestKey,
@@ -9117,6 +9130,7 @@ export default function DashboardPage() {
         biAlignedTotals,
         invRows,
         inventoryAlerts,
+        inventorySyncWarnings,
         inventoryInsightsData,
         inventoryInsightsRequestKey,
         inventoryInsightResponses,
@@ -9234,6 +9248,7 @@ export default function DashboardPage() {
         const isCurrentScope = () => currentRefreshScopeRef.current === scope && localStorage.getItem("jwtToken") === token;
         const controller = new AbortController();
         let runId: string | null = null;
+        let globalRefreshTimeout: number | undefined;
         queueingRefreshRef.current = true;
         shouldPostCacheRef.current = false;
         isManualRefreshRef.current = false;
@@ -9303,6 +9318,11 @@ export default function DashboardPage() {
 
             refreshIdRef.current = runId;
             refreshStepRef.current.clear();
+            if (platform === "global") {
+                globalRefreshTimeout = window.setTimeout(() => controller.abort(new Error(
+                    "Global refresh timed out. Your saved dashboard has been kept. Please try Refresh again."
+                )), 180_000);
+            }
 
             const draft = cacheState?.scope === dashboardCacheScope ? buildDashboardCachePayload() : {
                 ...buildDashboardCachePayload(),
@@ -9341,6 +9361,7 @@ export default function DashboardPage() {
             }
             if (isCurrentScope()) setRefreshStatus({ status: "failed", message });
         } finally {
+            if (globalRefreshTimeout !== undefined) window.clearTimeout(globalRefreshTimeout);
             if (browserRefreshRef.current === controller) browserRefreshRef.current = null;
             if (runId) {
                 if (localStorage.getItem(scope) === runId) localStorage.removeItem(scope);
@@ -15606,6 +15627,12 @@ export default function DashboardPage() {
                 <p role="status" className="mt-2 text-right text-xs text-slate-600">
                     Sales updated. Ads figures are still refreshing.
                 </p>
+            )}
+
+            {inventorySyncWarnings.length > 0 && (
+                <div role="status" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                    {inventorySyncWarnings.map((warning) => <p key={warning}>{warning}</p>)}
+                </div>
             )}
 
             <PreviewLockedSection

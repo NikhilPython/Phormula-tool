@@ -33,6 +33,12 @@ const DEFAULT_MARKETPLACE_IDS: Record<string, string> = {
   ca: "A2EUQ1WTGCTBG2",
 };
 
+class InventorySyncError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 function throwIfAborted(signal?: AbortSignal) {
   if (!signal?.aborted) return;
 
@@ -105,7 +111,7 @@ async function hitAgedInventoryOnce(
       const j = await res.json();
       if (j?.error) msg = j.error;
     } catch { }
-    throw new Error(msg);
+    throw new InventorySyncError(msg, res.status);
   }
 
   return res.json().catch(() => ({}));
@@ -133,7 +139,7 @@ async function hitAwdInventory(
   const json = await res.json().catch(() => ({}));
 
   if (!res.ok || json?.success === false) {
-    throw new Error(json?.error || `AWD Inventory API Error: ${res.status}`);
+    throw new InventorySyncError(json?.error || `AWD Inventory API Error: ${res.status}`, res.status);
   }
 
   return json;
@@ -380,7 +386,7 @@ export function normalizeCurrentInventoryResponse(
       alerts: normalizedAlerts,
       filename: json?.filename ?? responseData?.filename,
       excelBase64: typeof responseData === "string" ? responseData : json?.excelBase64,
-      warnings: json?.warnings || responseData?.warnings || [],
+      warnings,
       meta: json?.meta || responseData?.meta,
     };
   }
@@ -419,13 +425,36 @@ export async function fetchCurrentInventoryData(
 ): Promise<NormalizedCurrentInventoryResponse> {
   const { baseURL, token, country, month, year, marketplaceIds, signal } = args;
 
-  const syncMarketplaceIds = getInventoryMarketplaceIds(country, marketplaceIds);
+  // Global consolidates the country snapshots; only country pages sync Amazon.
+  const syncMarketplaceIds = country.trim().toLowerCase() === "global"
+    ? []
+    : getInventoryMarketplaceIds(country, marketplaceIds);
+  const syncWarnings: string[] = [];
+
+  const syncInventory = async (marketplaceId: string, report: "aged" | "AWD") => {
+    try {
+      if (report === "aged") await hitAgedInventoryOnce(baseURL, token, marketplaceId, signal);
+      else await hitAwdInventory(baseURL, token, marketplaceId, signal);
+    } catch (error) {
+      throwIfAborted(signal);
+      // Authentication failures still stop the request. Amazon report failures
+      // must not discard successful sales refreshes or another marketplace.
+      if (error instanceof InventorySyncError && error.status === 401) throw error;
+      const market = Object.entries(DEFAULT_MARKETPLACE_IDS).find(([, id]) => id === marketplaceId)?.[0].toUpperCase() || "Marketplace";
+      const reason = error instanceof InventorySyncError && error.status === 403
+        ? "Amazon denied access to the inventory report. Check the Amazon connection and report permissions."
+        : "The inventory report could not be refreshed.";
+      syncWarnings.push(`${market}: ${reason} Saved inventory will be used where available.`);
+    }
+  };
 
   for (const marketplaceId of syncMarketplaceIds) {
     throwIfAborted(signal);
-    await hitAgedInventoryOnce(baseURL, token, marketplaceId, signal);
+    await syncInventory(marketplaceId, "aged");
     throwIfAborted(signal);
-    await hitAwdInventory(baseURL, token, marketplaceId, signal);
+    if (marketplaceId === DEFAULT_MARKETPLACE_IDS.us) {
+      await syncInventory(marketplaceId, "AWD");
+    }
   }
 
   throwIfAborted(signal);
@@ -449,5 +478,11 @@ export async function fetchCurrentInventoryData(
 
   const json = await res.json().catch(() => ({}));
 
-  return normalizeCurrentInventoryResponse(json, country);
+  const normalized = normalizeCurrentInventoryResponse(json, country);
+  if (syncWarnings.length && normalized.rows.every((row) => String(row.SKU || "").startsWith("DUMMY-SKU-"))) {
+    normalized.rows = [];
+    normalized.alerts = {};
+  }
+  normalized.warnings = Array.from(new Set([...syncWarnings, ...(normalized.warnings || [])]));
+  return normalized;
 }

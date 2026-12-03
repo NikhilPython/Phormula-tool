@@ -1192,6 +1192,32 @@ def generate_inventory_for_country(user_id, country_key, month_name, year):
         db_session.close()
 
 
+def read_saved_country_inventory(user_id, country, month, year):
+    """Read the country report without syncing or rebuilding its inventory."""
+    table_name = f"currentinventory_{int(user_id)}_{country}_{month.lower()}{int(year)}_table"
+    if not table_exists(primary_engine, table_name):
+        return {
+            "skuwise_items": [], "inventory_alerts": {},
+            "warnings": [f"{country.upper()}: No saved inventory for {month} {year}. Refresh that country dashboard first."],
+            "meta": {"country": country, "source": "saved_country_inventory", "available": False},
+        }
+    with primary_engine.connect() as conn:
+        frame = pd.read_sql_query(text(f'SELECT * FROM public."{table_name}"'), conn)
+    if "Product Name" in frame:
+        frame = frame.loc[frame["Product Name"].fillna("").str.strip().str.lower() != "total"]
+    alerts = {}
+    for row in frame.to_dict("records"):
+        sku = norm_sku(row.get("SKU") or row.get("sku"))
+        alert = str(row.get("Inventory Alerts") or "").strip()
+        if sku and alert and alert.lower() != "no alert":
+            alerts[sku] = {"alert": alert, "alert_type": "warning"}
+    return {
+        "skuwise_items": clean_json_value(frame.to_dict("records")),
+        "inventory_alerts": alerts, "warnings": [],
+        "meta": {"country": country, "source": "saved_country_inventory", "available": True},
+    }
+
+
 @current_inventory_bp.route("/current_inventory", methods=["POST", "OPTIONS"])
 def current_inventory():
     if request.method == "OPTIONS":
@@ -1229,11 +1255,11 @@ def current_inventory():
 
     try:
         if country_key == "global":
-            uk_data = generate_inventory_for_country(user_id, "uk", month_name, year)
-            us_data = generate_inventory_for_country(user_id, "us", month_name, year)
+            uk_data = read_saved_country_inventory(user_id, "uk", month_name, year)
+            us_data = read_saved_country_inventory(user_id, "us", month_name, year)
 
             return jsonify(clean_json_value({
-                "message": "Global inventory fetched successfully",
+                "message": "Global inventory merged from saved country reports",
                 "skuwise_items_uk": uk_data.get("skuwise_items", []),
                 "skuwise_items_us": us_data.get("skuwise_items", []),
                 "inventory_alerts_uk": uk_data.get("inventory_alerts", {}),
