@@ -58,9 +58,6 @@ const SummaryMetricCard: React.FC<SummaryMetricCardProps> = ({
         className={[
           "mt-1.5 min-w-0 shrink-0",
           "text-sm font-semibold leading-tight tabular-nums",
-          "sm:text-base xl:text-lg",
-          // Previous desktop value size
-          "2xl:text-lg",
           "text-charcoal-500",
           valueClassName,
         ].join(" ")}
