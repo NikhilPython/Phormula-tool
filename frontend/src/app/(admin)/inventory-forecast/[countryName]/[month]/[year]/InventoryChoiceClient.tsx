@@ -2658,49 +2658,29 @@ export default function InventoryFlowPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      if (activeTab === "dispatch") {
-                        const nextExpanded = !(
-                          showAllDispatchRows && dispatchAllColumnsExpanded
-                        );
-
+                      if (activeTab === 'dispatch') {
+                        const nextExpanded = !(showAllDispatchRows && dispatchAllColumnsExpanded);
                         setShowAllDispatchRows(nextExpanded);
                         setDispatchAllColumnsExpanded(nextExpanded);
-                        return;
+                      } else {
+                        setShowAllPoRows((expanded) => !expanded);
                       }
-
-                      setShowAllPoRows((prev) => !prev);
                     }}
-                    title={
-                      activeTab === "dispatch"
-                        ? showAllDispatchRows && dispatchAllColumnsExpanded
-                          ? "Collapse rows and columns"
-                          : "Expand rows and columns"
-                        : showAllPoRows
-                          ? "Collapse rows"
-                          : "Expand all rows"
-                    }
-                    aria-label={
-                      activeTab === "dispatch"
-                        ? showAllDispatchRows && dispatchAllColumnsExpanded
-                          ? "Collapse rows and columns"
-                          : "Expand rows and columns"
-                        : showAllPoRows
-                          ? "Collapse rows"
-                          : "Expand all rows"
-                    }
+                    title={activeTab === 'dispatch'
+                      ? showAllDispatchRows && dispatchAllColumnsExpanded ? 'Collapse rows and columns' : 'Expand rows and columns'
+                      : showAllPoRows ? 'Collapse rows' : 'Expand all rows'}
+                    aria-label={activeTab === 'dispatch'
+                      ? showAllDispatchRows && dispatchAllColumnsExpanded ? 'Collapse rows and columns' : 'Expand rows and columns'
+                      : showAllPoRows ? 'Collapse rows' : 'Expand all rows'}
                     className="inline-flex rounded-md border border-gray-300 bg-white p-1.5 text-blue-700 transition-all duration-200 ease-out hover:-translate-y-[2px] hover:shadow-lg active:translate-y-0 active:shadow-md"
                   >
-                    {activeTab === "dispatch" ? (
-                      showAllDispatchRows && dispatchAllColumnsExpanded ? (
-                        <RiCollapseDiagonalFill size={18} className="font-extrabold" />
-                      ) : (
-                        <RiExpandDiagonalFill size={18} className="font-extrabold" />
-                      )
-                    ) : showAllPoRows ? (
-                      <RiCollapseDiagonalFill size={18} className="font-extrabold" />
-                    ) : (
-                      <RiExpandDiagonalFill size={18} className="font-extrabold" />
-                    )}
+                    {activeTab === 'dispatch'
+                      ? showAllDispatchRows && dispatchAllColumnsExpanded
+                        ? <RiCollapseDiagonalFill size={18} className="font-extrabold" />
+                        : <RiExpandDiagonalFill size={18} className="font-extrabold" />
+                      : showAllPoRows
+                        ? <RiCollapseDiagonalFill size={18} className="font-extrabold" />
+                        : <RiExpandDiagonalFill size={18} className="font-extrabold" />}
                   </button>
                 </div>
               )}

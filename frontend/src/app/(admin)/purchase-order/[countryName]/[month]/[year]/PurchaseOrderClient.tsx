@@ -12,6 +12,7 @@ import DownloadIconButton from "@/components/ui/button/DownloadIconButton";
 import PageBreadcrumb from '@/components/common/PageBreadCrumb';
 import { useGetUserDataQuery } from '@/lib/api/profileApi';
 import { exportPurchaseOrderExcel } from '@/lib/excel/exportCurrentInventoryExcel';
+import useSkuProductStatus from '@/lib/hooks/useSkuProductStatus';
 import { RiExpandDiagonalFill, RiCollapseDiagonalFill } from "react-icons/ri";
 
 interface Row {
@@ -232,6 +233,7 @@ export default function PurchaseOrderPage({
   ).trim();
 
   const countryName = (countryNameProp ?? params?.countryName ?? '').toString();
+  const isDiscontinuedSku = useSkuProductStatus(countryName);
   const urlMonth = (selectedMonthProp ?? params?.month ?? '').toString();
   const urlYear = (selectedYearProp ?? params?.year ?? '').toString();
 
@@ -243,15 +245,8 @@ export default function PurchaseOrderPage({
   const [showModal, setShowModal] = useState(false);
   const [noData, setNoData] = useState(false);
   const [localShowAllPoRows, setLocalShowAllPoRows] = useState(false);
-
-  const showAllPoRows =
-    typeof showAllRowsProp === 'boolean'
-      ? showAllRowsProp
-      : localShowAllPoRows;
-
-  const setShowAllPoRows =
-    onShowAllRowsChange ?? setLocalShowAllPoRows;
-
+  const showAllPoRows = typeof showAllRowsProp === 'boolean' ? showAllRowsProp : localShowAllPoRows;
+  const setShowAllPoRows = onShowAllRowsChange ?? setLocalShowAllPoRows;
   const isGlobalRoute = useMemo(
     () => countryName.toLowerCase() === 'global',
     [countryName]
@@ -692,6 +687,10 @@ export default function PurchaseOrderPage({
 
     const sortedRows = [...sourceRows]
       .sort((a, b) => {
+        const aDiscontinued = isDiscontinuedSku(a);
+        const bDiscontinued = isDiscontinuedSku(b);
+        if (aDiscontinued !== bDiscontinued) return aDiscontinued ? 1 : -1;
+
         const valA = isGlobalRoute
           ? toNumber(a['Total Dispatches'])
           : toNumber(a[normalCountryDispatchKey]);
@@ -703,16 +702,19 @@ export default function PurchaseOrderPage({
         return valB - valA;
       })
 
+    const activeRows = sortedRows.filter((row) => !isDiscontinuedSku(row));
+    const discontinuedRows = sortedRows.filter((row) => isDiscontinuedSku(row));
     let rowsForDisplay: Row[] = []
 
-    if (showAllPoRows || sortedRows.length <= 9) {
-      rowsForDisplay = [...sortedRows]
-    } else {
-      const firstNine = sortedRows.slice(0, 9)
-      const remainingRows = sortedRows.slice(9)
+    if (showAllPoRows) {
+      rowsForDisplay = [...activeRows, ...discontinuedRows]
+    } else if (activeRows.length > 9 || discontinuedRows.length > 0) {
+      const remainingRows = [...activeRows.slice(9), ...discontinuedRows]
+      const firstNine = activeRows.slice(0, 9)
       const othersRow = buildOthersPoRow(remainingRows, displayedColumns)
-
       rowsForDisplay = [...firstNine, othersRow]
+    } else {
+      rowsForDisplay = [...activeRows, ...discontinuedRows]
     }
 
     rowsForDisplay.push(
@@ -757,6 +759,7 @@ export default function PurchaseOrderPage({
         String(row['Product Name'] ?? '').trim().toLowerCase() === 'others'
       output.__isTotalRow =
         String(row['Product Name'] ?? '').trim().toLowerCase() === 'total'
+      output.__isDiscontinued = !output.__isOthersRow && !output.__isTotalRow && isDiscontinuedSku(row)
 
       return output
     })
@@ -766,9 +769,10 @@ export default function PurchaseOrderPage({
     skuData,
     displayedColumns,
     signRowMap,
-    showAllPoRows,
     isGlobalRoute,
     normalCountryDispatchKey,
+    isDiscontinuedSku,
+    showAllPoRows,
   ])
 
   const getDispatchHeaderLabel = (col: string) => {
@@ -824,6 +828,7 @@ export default function PurchaseOrderPage({
               !['total', 'others', 'other skus', '-'].includes(normalized);
 
             if (isClickable) {
+              const nameClassName = row.__isDiscontinued ? 'text-[#FF5C5C]' : 'text-green-500';
               return (
                 <button
                   type="button"
@@ -831,7 +836,7 @@ export default function PurchaseOrderPage({
                     event.stopPropagation();
                     onProductNameClick?.(text);
                   }}
-                  className="cursor-zoom-in text-left text-green-500"
+                  className={`cursor-zoom-in text-left ${nameClassName}`}
                 >
                   {text}
                 </button>
@@ -848,6 +853,7 @@ export default function PurchaseOrderPage({
   const getTableRowClassName = useCallback((row: Row) => {
     if (row.__isSignRow) return 'bg-white'
     if (row.__isTotalRow) return 'bg-[#EFEFEF] font-semibold'
+    if (row.__isDiscontinued) return 'bg-[#FFF1F2] text-[#FF5C5C] [&>td]:!bg-[#FFF1F2] [&>td]:!text-[#FF5C5C]'
     if (row.__isOthersRow) return showAllPoRows ? 'bg-white' : 'bg-white cursor-pointer'
     return 'bg-white'
   }, [showAllPoRows])
@@ -1048,21 +1054,17 @@ export default function PurchaseOrderPage({
             />
 
             {skuData.filter(isPurchaseOrderProductRow).length > 9 && (
-                <button
-                  type="button"
-                  onClick={() => setShowAllPoRows((prev) => !prev)}
-                  title={showAllPoRows ? "Collapse rows" : "Expand all rows"}
-                  aria-label={showAllPoRows ? "Collapse rows" : "Expand all rows"}
-                  disabled={loading || noData}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-gray-300 bg-white text-blue-700 transition-all duration-200 ease-out hover:-translate-y-[2px] hover:shadow-lg active:translate-y-0 active:shadow-md disabled:cursor-not-allowed disabled:opacity-50 lg:h-9 lg:w-9"
-                >
-                  {showAllPoRows ? (
-                    <RiCollapseDiagonalFill className="h-4 w-4 font-extrabold lg:h-[18px] lg:w-[18px]" />
-                  ) : (
-                    <RiExpandDiagonalFill className="h-4 w-4 font-extrabold lg:h-[18px] lg:w-[18px]" />
-                  )}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setShowAllPoRows((expanded) => !expanded)}
+                title={showAllPoRows ? "Collapse rows" : "Expand all rows"}
+                aria-label={showAllPoRows ? "Collapse rows" : "Expand all rows"}
+                disabled={loading || noData}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-gray-300 bg-white text-blue-700"
+              >
+                {showAllPoRows ? <RiCollapseDiagonalFill className="h-4 w-4" /> : <RiExpandDiagonalFill className="h-4 w-4" />}
+              </button>
+            )}
 
             <DownloadIconButton onClick={handleExportToExcel} size="md" />
           </div>
@@ -1094,14 +1096,11 @@ export default function PurchaseOrderPage({
           emptyMessage="No Data Available for selected period"
           rowClassName={getTableRowClassName}
           onRowClick={(row) => {
-            if (!showAllPoRows && row.__isOthersRow) {
-              setShowAllPoRows(true);
-            }
+            if (!showAllPoRows && row.__isOthersRow) setShowAllPoRows(true);
           }}
           isTotalRow={(row) => !!row.__isTotalRow}
           bodyMaxHeight={
-            showAllPoRows &&
-              tableData.filter((row) => !row.__isTotalRow).length > 16
+            showAllPoRows && tableData.filter((row) => !row.__isTotalRow).length > 16
               ? 40 * 16
               : undefined
           }
