@@ -15,7 +15,7 @@ import numpy as np
 from io import BytesIO
 import os, base64, warnings
 from app.models.user_models import Inventory
-from app.utils.planning_sku_utils import load_marketplace_skus, include_master_skus, apply_master_names, sku_key
+from app.utils.planning_sku_utils import load_marketplace_skus, include_master_skus, apply_master_names, sku_key, include_historical_sales
 import json
 from statsmodels.tsa.holtwinters import ExponentialSmoothing
 # import pmdarima as pm
@@ -3208,6 +3208,7 @@ def generate_forecast(user_id, new_df, country, mv, year, hybrid_allowed: bool =
     dispatch_sheet_cols = [c for c in dispatch_sheet_cols if c in inventory_forecast.columns]
 
     inventory_sheet_df = inventory_forecast[inventory_sheet_cols].copy()
+    inventory_sheet_df = include_historical_sales(inventory_sheet_df, sold_df, sold_labels, master_skus)
     dispatch_sheet_df = inventory_forecast[dispatch_sheet_cols].copy()
     dispatch_sheet_df.rename(
         columns={

@@ -5,7 +5,7 @@ from dotenv import load_dotenv, find_dotenv
 
 from app.utils.forecasting_utils import process_forecasting
 from app.utils.forecast_file_db_utils import load_file_from_db, save_file_to_db
-from app.utils.planning_sku_utils import load_marketplace_skus, cached_forecast_has_master_skus
+from app.utils.planning_sku_utils import load_marketplace_skus, cached_forecast_has_master_skus, cached_forecast_has_current_sales
 
 dotenv_path = find_dotenv(filename=".env", usecwd=True)
 load_dotenv(dotenv_path, override=True)
@@ -63,7 +63,8 @@ def generate_forecast_for_user(
     if (stored_inv
             and _normalize_forecast_month(stored_inv.month) == mv
             and str(stored_inv.year) == str(year)
-            and cached_forecast_has_master_skus(stored_inv.data, master_skus)):
+            and cached_forecast_has_master_skus(stored_inv.data, master_skus)
+            and cached_forecast_has_current_sales(stored_inv.data, engine, user_id, country)):
         engine.dispose()
         return {
             "success": True,
