@@ -3092,6 +3092,54 @@ def _sanitize_non_awd_current_inventory_table(
     ))
     return int(result.rowcount or 0)
 
+def _attach_current_inventory_fba_to_rows(
+    items: list[dict], user_id: int, country: str, snapshot_date: date,
+) -> None:
+    """Use the selected period's Inventory Insights FBA closing snapshot."""
+    table_name = _current_inventory_table_name(user_id, country, snapshot_date)
+    with user_engine.connect() as conn:
+        if not _table_exists(conn, "public", table_name):
+            return
+        columns = {
+            row["column_name"] for row in conn.execute(text("""
+                SELECT column_name FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = :table_name
+            """), {"table_name": table_name}).mappings()
+        }
+        sku_col = next((key for key in ["SKU", "sku", "msku", "seller_sku"] if key in columns), None)
+        if not sku_col or "available" not in columns:
+            return
+        transfer = 'COALESCE("fc-transfer", 0)' if "fc-transfer" in columns else '0'
+        product = 'MAX(NULLIF(TRIM("Product Name"), \'\'))' if "Product Name" in columns else 'NULL'
+        # Snapshot totals have no SKU and must not be counted as another product.
+        snapshot = conn.execute(text(f"""
+            SELECT UPPER(TRIM("{sku_col}"::text)) AS sku,
+                   {product} AS product_name,
+                   SUM(COALESCE(available, 0) + {transfer}) AS fba
+            FROM public."{table_name}"
+            WHERE TRIM(COALESCE("{sku_col}"::text, '')) <> ''
+              AND UPPER(TRIM("{sku_col}"::text)) NOT IN ('TOTAL', 'GRAND TOTAL')
+            GROUP BY UPPER(TRIM("{sku_col}"::text))
+        """)).mappings().all()
+
+    by_sku = {row["sku"]: row for row in snapshot}
+    seen = set()
+    for item in items:
+        sku = _normalize_sku_key(item.get("msku"))
+        seen.add(sku)
+        if sku not in by_sku:
+            continue
+        fba = int(by_sku[sku]["fba"] or 0)
+        # Retain damaged/expired balances while replacing only sellable FBA.
+        item["ending_total"] = int(item.get("ending_total") or 0) - int(item.get("sellable_sum_last") or 0) + fba
+        item["sellable_sum_last"] = fba
+    for sku, row in by_sku.items():
+        fba = int(row["fba"] or 0)
+        if sku not in seen and fba > 0:
+            items.append({"msku": sku, "product_name": row["product_name"] or sku,
+                          "sellable_sum_last": fba, "ending_total": fba})
+
+
 def _fetch_current_inventory_awd_by_sku(
     conn,
     user_id: int,
@@ -3971,6 +4019,8 @@ def inventory_ledger_summary_store_month():
                 end_date=end_date,
             )
 
+            _attach_current_inventory_fba_to_rows(items, user_id, country, end_date)
+
             # Re-apply the US/UK/CA SKU master mapping while rebuilding the
             # summary table, so existing NULL product names are backfilled.
             _attach_product_names_to_rows(
@@ -4191,6 +4241,8 @@ def inventory_ledger_summary_store_quarter():
 
             items = _aggregate_from_monthwise_inventory(conn, user_id, mp, start_date, end_date)
 
+            _attach_current_inventory_fba_to_rows(items, user_id, country, end_date)
+
             # Use the same short product_name mapping as the monthly table.
             # This overwrites long Amazon ledger titles with product_name from
             # public.sku_{user_id}_data_table (sku_us / sku_uk / sku_canada).
@@ -4403,6 +4455,8 @@ def inventory_ledger_summary_store_year():
             )
 
             items = _aggregate_from_monthwise_inventory(conn, user_id, mp, start_date, end_date)
+
+            _attach_current_inventory_fba_to_rows(items, user_id, country, end_date)
 
             # Use the same short product_name mapping as the monthly table.
             # This overwrites long Amazon ledger titles with product_name from
