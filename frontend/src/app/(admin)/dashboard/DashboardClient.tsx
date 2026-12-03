@@ -3435,7 +3435,7 @@ export default function DashboardPage() {
                 inventoryCountry,
                 invMonthYear.month,
                 invMonthYear.year
-            ) + ":rolling-sales-v1",
+            ) + ":rolling-sales-v2-transit",
         [inventoryCountry, invMonthYear.month, invMonthYear.year]
     );
 

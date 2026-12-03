@@ -1264,7 +1264,6 @@ export default function DispatchPage({
   const inlineShipmentFooterRef = useRef<HTMLDivElement | null>(null)
   const awdInputResolverRef = useRef<((rows: AwdDispatchInputRow[] | null) => void) | null>(null)
   const lastShipmentDetailsRequestKeyRef = useRef(shipmentDetailsRequestKey ?? 0)
-  const shouldPromptForInitialShipmentDetailsRef = useRef(Boolean(embedded))
   const modalPopupContainer = popupContainer ?? dispatchPopupContainer
   const showAllDispatchRows = typeof showAllRowsProp === 'boolean' ? showAllRowsProp : localShowAllDispatchRows
   const setShowAllDispatchRows = onShowAllRowsChange ?? setLocalShowAllDispatchRows
@@ -1868,6 +1867,7 @@ export default function DispatchPage({
     setInboundInputRows(normalizedInboundRows)
     setAwdInputError(initialError)
     setAwdInputDisplayMode(displayMode)
+    setLoading(false)
     setAwdInputOpen(true)
 
     const savedRows = await new Promise<AwdDispatchInputRow[] | null>((resolve) => {
@@ -2047,7 +2047,7 @@ export default function DispatchPage({
 
     setError('')
     setNoData(false)
-    setLoading(false)
+    setLoading(true)
 
     try {
       let awdRows = options.promptForShipmentDetails
@@ -2227,12 +2227,12 @@ export default function DispatchPage({
             if (!hasBackendDispatchPlan) {
               const inTransit = toNumber(obj['In transit'])
               const computedShortfall = Math.max(
-                toNumber(obj['Projected Sales Total']) - availableStock - inTransit,
+                toNumber(obj['Projected Sales Total']) - availableStock,
                 0,
               )
 
               obj['Shortfall Unit'] = computedShortfall
-              obj['To be Dispatch'] = computedShortfall
+              obj['To be Dispatch'] = Math.max(computedShortfall - inTransit, 0)
 
               if (
                 obj['SEA'] === undefined ||
@@ -2304,14 +2304,9 @@ export default function DispatchPage({
 
   useEffect(() => {
     if (isInitialized && monthdp && yeardp) {
-      const shouldPromptForShipmentDetails = shouldPromptForInitialShipmentDetailsRef.current
-      shouldPromptForInitialShipmentDetailsRef.current = false
-
-      void fetchDispatchFile(monthdp, yeardp, {
-        promptForShipmentDetails: shouldPromptForShipmentDetails,
-        shipmentDetailsDisplayMode: 'inline',
-        promptOnlyWhenShipmentDetailsMissing: true,
-      })
+      // Read the report first. Amazon shipment sync belongs to the explicit
+      // shipment editor, and must not block opening the Dispatch tab.
+      void fetchDispatchFile(monthdp, yeardp)
     }
   }, [isInitialized, monthdp, yeardp])
 

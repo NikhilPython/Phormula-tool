@@ -843,9 +843,8 @@ def getDispatchfile(*, dispatch_params=None, return_dataframe=False):
                 cleaned['Shortfall Unit'] = (
                     cleaned['Projected Sales Total']
                     - cleaned['In stock']
-                    - cleaned['In transit']
                 ).clip(lower=0)
-                cleaned['To be Dispatch'] = cleaned['Shortfall Unit'].clip(lower=0)
+                cleaned['To be Dispatch'] = (cleaned['Shortfall Unit'] - cleaned['In transit']).clip(lower=0)
 
             if 'SEA' not in cleaned.columns:
                 cleaned['SEA'] = cleaned['To be Dispatch'].clip(lower=0)
@@ -1509,25 +1508,24 @@ def getDispatchfile(*, dispatch_params=None, return_dataframe=False):
                     transit_total
                 )
 
-                # Actual inventory shortfall: projected sales minus
-                # current stock and all existing inbound inventory.
+                # Shortfall is the shortage before transit. Dispatch is the
+                # remaining shortage after this SKU's inbound inventory.
                 projected_sales_total = scalar_number(
                     row.get("Projected Sales Total", 0)
                 )
 
                 actual_shortfall = max(
                     projected_sales_total
-                    - opening_stock
-                    - transit_total,
+                    - opening_stock,
                     0.0,
                 )
 
-                target_dispatch = int(round(actual_shortfall))
+                target_dispatch = int(round(max(actual_shortfall - transit_total, 0.0)))
 
                 planned.at[
                     idx,
                     "Shortfall Unit"
-                ] = target_dispatch
+                ] = int(round(actual_shortfall))
 
                 # Keep AIR/SEA timing logic, but force the split to equal
                 # the FULL shortfall. Any remaining non-urgent quantity is
@@ -1662,9 +1660,8 @@ def getDispatchfile(*, dispatch_params=None, return_dataframe=False):
                 refreshed["Shortfall Unit"] = (
                     pd.to_numeric(refreshed["Projected Sales Total"], errors="coerce").fillna(0)
                     - refreshed["In stock"]
-                    - refreshed["In transit"]
                 ).clip(lower=0)
-                refreshed["To be Dispatch"] = refreshed["Shortfall Unit"].clip(lower=0)
+                refreshed["To be Dispatch"] = (refreshed["Shortfall Unit"] - refreshed["In transit"]).clip(lower=0)
 
             return refreshed
 
@@ -1784,9 +1781,8 @@ def getDispatchfile(*, dispatch_params=None, return_dataframe=False):
                 refreshed["Shortfall Unit"] = (
                     pd.to_numeric(refreshed["Projected Sales Total"], errors="coerce").fillna(0)
                     - refreshed["In stock"]
-                    - refreshed["In transit"]
                 ).clip(lower=0)
-                refreshed["To be Dispatch"] = refreshed["Shortfall Unit"].clip(lower=0)
+                refreshed["To be Dispatch"] = (refreshed["Shortfall Unit"] - refreshed["In transit"]).clip(lower=0)
                 refreshed["SEA"] = refreshed["To be Dispatch"].clip(lower=0)
                 refreshed["AIR"] = 0
 
@@ -1870,9 +1866,8 @@ def getDispatchfile(*, dispatch_params=None, return_dataframe=False):
                 refreshed["Shortfall Unit"] = (
                     pd.to_numeric(refreshed["Projected Sales Total"], errors="coerce").fillna(0)
                     - refreshed["In stock"]
-                    - refreshed["In transit"]
                 ).clip(lower=0)
-                refreshed["To be Dispatch"] = refreshed["Shortfall Unit"].clip(lower=0)
+                refreshed["To be Dispatch"] = (refreshed["Shortfall Unit"] - refreshed["In transit"]).clip(lower=0)
                 refreshed["SEA"] = refreshed["To be Dispatch"].clip(lower=0)
                 refreshed["AIR"] = 0
 
@@ -1977,9 +1972,8 @@ def getDispatchfile(*, dispatch_params=None, return_dataframe=False):
                 final_df['Shortfall Unit'] = (
                     final_df['Projected Sales Total']
                     - final_df['In stock']
-                    - final_df['In transit']
                 ).clip(lower=0)
-                final_df['To be Dispatch'] = final_df['Shortfall Unit'].clip(lower=0)
+                final_df['To be Dispatch'] = (final_df['Shortfall Unit'] - final_df['In transit']).clip(lower=0)
             if 'SEA' not in final_df.columns and 'Shortfall Unit' in final_df.columns:
                 final_df['SEA'] = final_df['To be Dispatch'].clip(lower=0)
             if 'AIR' not in final_df.columns:
@@ -2463,9 +2457,8 @@ def merge_dispatch_files(file_uk, file_us):
         final_df['Shortfall Unit'] = (
             final_df['Projected Sales Total']
             - final_df['In stock']
-            - final_df['In transit']
         ).clip(lower=0)
-        final_df['To be Dispatch'] = final_df['Shortfall Unit'].clip(lower=0)
+        final_df['To be Dispatch'] = (final_df['Shortfall Unit'] - final_df['In transit']).clip(lower=0)
     if 'SEA' not in final_df.columns:
         final_df['SEA'] = final_df['To be Dispatch'].clip(lower=0)
     if 'AIR' not in final_df.columns:

@@ -358,7 +358,9 @@ const getInventoryCurrentAwdValue = (row: InventoryCurrentRow) =>
     ]);
 
 const getInventoryTransitFbaValue = (row: InventoryCurrentRow) =>
-    firstInventoryNumberValue(row, [
+    row?.["In Transit FBA"] !== undefined && row?.["In Transit FBA"] !== null
+    ? inventoryToNum(row["In Transit FBA"])
+    : firstInventoryNumberValue(row, [
         "inbound-shipped\r",
         "inbound-shipped",
         "In Transit FBA",
@@ -371,7 +373,9 @@ const getInventoryTransitFbaValue = (row: InventoryCurrentRow) =>
     ]);
 
 const getInventoryTransitAwdValue = (row: InventoryCurrentRow) =>
-    firstInventoryNumberValue(row, [
+    row?.["In Transit AWD"] !== undefined && row?.["In Transit AWD"] !== null
+    ? inventoryToNum(row["In Transit AWD"])
+    : firstInventoryNumberValue(row, [
         "total_inbound_quantity",
         "In Transit AWD",
         "in_transit_awd",

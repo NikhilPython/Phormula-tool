@@ -1032,6 +1032,10 @@ def generate_inventory_for_country(user_id, country_key, month_name, year):
                 ascending=[True, True]
             ).reset_index(drop=True)
 
+        from app.routes.inventory_current_routes import normalize_inventory_transit
+        if not final_df.empty:
+            final_df = pd.DataFrame(normalize_inventory_transit(final_df.to_dict("records"), country_key))
+
         # Coverage based on current stock only.
         # Formula: total_stock / Sales Last 30 Days
         sales_last_30_days = safe_numeric(final_df["Sales Last 30 Days"], 0)
@@ -1162,7 +1166,7 @@ def generate_inventory_for_country(user_id, country_key, month_name, year):
         skuwise_df = skuwise_df.replace([np.inf, -np.inf], np.nan)
         skuwise_df = skuwise_df.astype(object).where(pd.notnull(skuwise_df), None)
 
-        skuwise_items = clean_json_value(skuwise_df.to_dict(orient="records"))
+        skuwise_items = clean_json_value(normalize_inventory_transit(skuwise_df.to_dict(orient="records"), country_key))
         inventory_alerts = clean_json_value(inventory_alerts)
         warnings = clean_json_value(warnings)
 
@@ -1211,8 +1215,9 @@ def read_saved_country_inventory(user_id, country, month, year):
         alert = str(row.get("Inventory Alerts") or "").strip()
         if sku and alert and alert.lower() != "no alert":
             alerts[sku] = {"alert": alert, "alert_type": "warning"}
+    from app.routes.inventory_current_routes import normalize_inventory_transit
     return {
-        "skuwise_items": clean_json_value(frame.to_dict("records")),
+        "skuwise_items": clean_json_value(normalize_inventory_transit(frame.to_dict("records"), country)),
         "inventory_alerts": alerts, "warnings": [],
         "meta": {"country": country, "source": "saved_country_inventory", "available": True},
     }

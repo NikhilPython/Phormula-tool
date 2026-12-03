@@ -1775,6 +1775,34 @@ def fetch_inventory_monthly_qty_map(user_id, country_key, month_name, year):
     }
 
 
+def normalize_inventory_transit(rows, country_key):
+    """Rebuild combined transit from its FBA and AWD components, including old snapshots."""
+    updated = [dict(row) for row in rows]
+    awd_supported = str(country_key).lower() in {"us", "usa", "united states"}
+    details = [row for row in updated if not is_total_row(row) and not is_percentage_row(row)]
+    for row in details:
+        fba = get_first_number(row, ["In Transit FBA", "inbound-shipped", "inbound-shipped\r", "in_transit_fba"])
+        awd = 0
+        if awd_supported:
+            if row.get("In Transit AWD") is not None:
+                awd = to_number(row["In Transit AWD"])
+            else:
+                # Older snapshots stored the displayed AWD inbound in inbound_quantity.
+                awd = next((to_number(row.get(key)) for key in [
+                    "total_inbound_quantity", "in_transit_awd", "inbound_quantity",
+                    "inbound-quantity", "Inbound Units",
+                ] if to_number(row.get(key)) != 0), 0)
+        row["In Transit FBA"] = fba
+        row["In Transit AWD"] = awd
+        row["total_transit"] = fba + awd
+    for row in updated:
+        if is_total_row(row):
+            row["In Transit FBA"] = sum(item["In Transit FBA"] for item in details)
+            row["In Transit AWD"] = sum(item["In Transit AWD"] for item in details)
+            row["total_transit"] = row["In Transit FBA"] + row["In Transit AWD"]
+    return updated
+
+
 def attach_inventory_monthly_qty(
     rows,
     columns,
@@ -1965,6 +1993,8 @@ def attach_inventory_monthly_qty(
         if col not in updated_columns:
             updated_columns.append(col)
 
+    updated_rows = normalize_inventory_transit(updated_rows, country_key)
+    updated_columns = merge_inventory_columns(updated_columns, ["In Transit FBA", "In Transit AWD", "total_transit"])
     return {
         "rows": updated_rows,
         "columns": updated_columns,

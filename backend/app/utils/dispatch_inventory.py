@@ -27,11 +27,13 @@ def apply_inventory_snapshot(frame, rows, country):
         if fba is None:
             continue
         awd = number(row, ["total_onhand_quantity"]) if awd_supported else 0
-        transit_fba = number(row, ["inbound-shipped\r", "inbound-shipped", "In Transit FBA", "in_transit_fba", "fc-transfer", "inbound-working"])
-        transit_awd = number(row, ["total_inbound_quantity", "In Transit AWD", "in_transit_awd", "inbound_quantity", "inbound-quantity", "Inbound Units", "inbound-shipped"], nonzero=True) if awd_supported else 0
+        transit_fba = number(row, ["In Transit FBA", "inbound-shipped\r", "inbound-shipped", "in_transit_fba"])
+        transit_awd = number(row, ["In Transit AWD"], None) if awd_supported else 0
+        if transit_awd is None:
+            transit_awd = number(row, ["total_inbound_quantity", "in_transit_awd", "inbound_quantity", "inbound-quantity", "Inbound Units"], nonzero=True)
         values = [fba, awd, transit_fba, transit_awd,
                   number(row, ["total_stock"], fba + awd),
-                  number(row, ["total_transit"], transit_fba + transit_awd)]
+                  transit_fba + transit_awd]
         lookup[sku] = [a + b for a, b in zip(lookup.get(sku, [0] * 6), values)]
         names[sku] = str(row.get("Product Name") or row.get("product_name") or sku).strip()
 
