@@ -2216,7 +2216,9 @@ export default function DispatchPage({
               obj['AWD'] = 0
             }
 
-            const availableStock = toNumber(obj['FBA']) + toNumber(obj['AWD'])
+            const availableStock = obj['In stock'] !== undefined && obj['In stock'] !== ''
+              ? toNumber(obj['In stock'])
+              : toNumber(obj['FBA']) + toNumber(obj['AWD'])
             const hasBackendDispatchPlan =
               obj['Shortfall Unit'] !== undefined &&
               obj['Shortfall Unit'] !== '' &&
@@ -2564,7 +2566,10 @@ export default function DispatchPage({
           }
 
           if (col === 'Inventory Coverage Ratio Before Dispatch') {
-            obj[col] = '-'
+            const coverage = row[col]
+            obj[col] = typeof coverage === 'number'
+              ? coverage.toLocaleString('en-US', { maximumFractionDigits: 2 })
+              : '-'
             return
           }
         }

@@ -399,31 +399,12 @@ export default function PurchaseOrderPage({
       try {
         const token = getTokenOrThrow();
 
-        let res = await fetchGeneratedPOFile(selectedMonth, selectedYear);
-
-        if (!res.ok && res.status === 404) {
-          const shouldGenerateForCurrentMonth = isCurrentMonthYear(
-            selectedMonth,
-            selectedYear
-          );
-
-          if (!shouldGenerateForCurrentMonth) {
-            setNoData(true);
-            return;
-          }
-
-          // Only for current month: ensure forecast exists, then generate PO
-          await ensureInventoryForecastReady(
-            token,
-            countryName,
-            selectedMonth,
-            selectedYear
-          );
-
-          await generatePurchaseOrder(selectedMonth, selectedYear);
-
-          res = await fetchGeneratedPOFile(selectedMonth, selectedYear);
+        // Refresh the PO so dispatch and warehouse edits are reflected on every visit.
+        if (isCurrentMonthYear(selectedMonth, selectedYear)) {
+          await ensureInventoryForecastReady(token, countryName, selectedMonth, selectedYear);
         }
+        await generatePurchaseOrder(selectedMonth, selectedYear);
+        const res = await fetchGeneratedPOFile(selectedMonth, selectedYear);
 
         if (!res.ok) {
           const errJson = await res.json().catch(() => ({}));
@@ -455,6 +436,7 @@ export default function PurchaseOrderPage({
 
         if (
           msg.toLowerCase().includes('inventory forecast not found') ||
+          msg.toLowerCase().includes('forecast file not found') ||
           msg.toLowerCase().includes('purchase order file not found') ||
           msg.toLowerCase().includes('generated file not found')
         ) {

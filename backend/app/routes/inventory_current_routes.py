@@ -1038,22 +1038,22 @@ def attach_current_month_units_sold(rows, columns, user_id, country_key, month_n
             existing_units_column = column
             break
 
-    # If currentinventory table already has units sold, do not overwrite it.
-    if existing_units_column:
-        return {
-            "rows": rows,
-            "columns": columns,
-            "units_column": existing_units_column,
-            "units_source_table": None,
-            "units_source_error": None,
-        }
-
     sold_result = fetch_current_month_units_sold_map(
         user_id=user_id,
         country_key=country_key,
         month_name=month_name,
         year=year,
     )
+
+    # Snapshot sales can be older than the completed monthly sales report.
+    # Retain them only when that report is unavailable.
+    if sold_result["error"]:
+        return {
+            "rows": rows, "columns": columns,
+            "units_column": existing_units_column,
+            "units_source_table": sold_result["table_name"],
+            "units_source_error": sold_result["error"],
+        }
 
     units_by_sku = sold_result["units_by_sku"]
     monthly_product_by_sku = sold_result["product_by_sku"]
@@ -1140,6 +1140,18 @@ def attach_current_month_units_sold(rows, columns, user_id, country_key, month_n
 
     total_row[units_column] = total_units
     updated_rows.append(total_row)
+
+    for item in updated_rows:
+        sales = to_number(item.get(units_column))
+        stock = get_first_number(item, ["total_stock"], default=None)
+        if stock is None:
+            stock = (to_number(item.get("Sellable Units"))
+                     + to_number(item.get("total_onhand_quantity")))
+        transit = get_first_number(item, ["total_transit"], default=0)
+        coverage = round(stock / sales, 2) if sales > 0 else 0
+        item["Coverage Ratio (In Months)"] = coverage
+        item["inventory_coverage_ratio"] = coverage
+        item["Coverage Ratio (Current + Intransit)"] = round((stock + transit) / sales, 2) if sales > 0 else 0
 
     updated_columns = list(columns)
 
