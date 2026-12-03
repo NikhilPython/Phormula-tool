@@ -20,6 +20,7 @@ import PageBreadcrumb from "../common/PageBreadCrumb";
 import { exportInventoryForecastViewExcel } from "@/lib/excel/exportCurrentInventoryExcel";
 import { useGetUserDataQuery } from '@/lib/api/profileApi';
 import "@/lib/chartSetup";
+import useSkuProductStatus from '@/lib/hooks/useSkuProductStatus';
 import { RiExpandDiagonalFill, RiCollapseDiagonalFill } from "react-icons/ri";
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend);
@@ -88,6 +89,7 @@ const DisplayInventoryForecast: React.FC<DisplayInventoryForecastProps> = ({
 }) => {
   const { data: userData } = useGetUserDataQuery();
   const hideSku = useHideSkuColumn(countryName);
+  const isDiscontinuedSku = useSkuProductStatus(countryName, !isDemoMode);
 
   const companyName =
     (userData as any)?.companyName ||
@@ -256,37 +258,41 @@ const DisplayInventoryForecast: React.FC<DisplayInventoryForecastProps> = ({
           totalUnits,
         };
       })
-      .sort((a, b) => b.f1 - a.f1);
+      .sort((a, b) => {
+        const aDiscontinued = isDiscontinuedSku({ sku: a.sku, product: a.product });
+        const bDiscontinued = isDiscontinuedSku({ sku: b.sku, product: b.product });
+        if (aDiscontinued !== bDiscontinued) return aDiscontinued ? 1 : -1;
+        return b.f1 - a.f1;
+      });
 
-    let rows = baseRows;
+    const activeRows = baseRows.filter((row) => !isDiscontinuedSku({ sku: row.sku, product: row.product }));
+    const discontinuedRows = baseRows.filter((row) => isDiscontinuedSku({ sku: row.sku, product: row.product }));
+    const remainingRows = [...activeRows.slice(9), ...discontinuedRows];
+    let rows = showAllForecastRows
+      ? [...activeRows, ...discontinuedRows]
+      : [...activeRows.slice(0, 9)];
 
-    if (!showAllForecastRows) {
-      const first9 = baseRows.slice(0, 9);
-      const remaining = baseRows.slice(9);
-
-      rows = [...first9];
-
-      if (remaining.length > 0) {
-        const othersRow = remaining.reduce(
-          (acc, r) => ({
-            product: "Others",
-            sku: "-",
-            sold1: acc.sold1 + r.sold1,
-            sold2: acc.sold2 + r.sold2,
-            sold3: acc.sold3 + r.sold3,
-            f1: acc.f1 + r.f1,
-            f2: acc.f2 + r.f2,
-            f3: acc.f3 + r.f3,
-            totalUnits:
-              acc.totalUnits +
-              r.sold1 +
-              r.sold2 +
-              r.sold3 +
-              r.f1 +
-              r.f2 +
-              r.f3,
-          }),
-          {
+    if (!showAllForecastRows && remainingRows.length > 0) {
+      const othersRow = remainingRows.reduce(
+        (acc, r) => ({
+          product: "Others",
+          sku: "-",
+          sold1: acc.sold1 + r.sold1,
+          sold2: acc.sold2 + r.sold2,
+          sold3: acc.sold3 + r.sold3,
+          f1: acc.f1 + r.f1,
+          f2: acc.f2 + r.f2,
+          f3: acc.f3 + r.f3,
+          totalUnits:
+            acc.totalUnits +
+            r.sold1 +
+            r.sold2 +
+            r.sold3 +
+            r.f1 +
+            r.f2 +
+            r.f3,
+        }),
+        {
             product: "Others",
             sku: "-",
             sold1: 0,
@@ -296,15 +302,17 @@ const DisplayInventoryForecast: React.FC<DisplayInventoryForecastProps> = ({
             f2: 0,
             f3: 0,
             totalUnits: 0,
-          }
-        );
+        }
+      );
 
-        rows.push(othersRow);
-      }
+      rows = [...activeRows.slice(0, 9), othersRow];
+    } else if (!showAllForecastRows) {
+      rows = [...activeRows];
     }
 
     return rows.map((r, idx) => ({
       sNo: idx + 1,
+      isDiscontinued: !demoMode && isDiscontinuedSku({ sku: r.sku, product: r.product }),
       ...(demoMode
         ? {
           product: r.product,
@@ -325,6 +333,7 @@ const DisplayInventoryForecast: React.FC<DisplayInventoryForecastProps> = ({
     demoMode,
     hasRenderableData,
     showAllForecastRows,
+    isDiscontinuedSku,
   ]);
 
   const excelTableRows = useMemo(() => {
@@ -761,9 +770,9 @@ const DisplayInventoryForecast: React.FC<DisplayInventoryForecastProps> = ({
 
   const FORECAST_VISIBLE_ROWS = 15;
   const FORECAST_ROW_HEIGHT = 40;
-
   const shouldScrollForecastTable =
     showAllForecastRows && tableRows.length > FORECAST_VISIBLE_ROWS;
+  const forecastTableBodyMaxHeight = FORECAST_ROW_HEIGHT * FORECAST_VISIBLE_ROWS;
 
   const isForecastStickyHeaderVisible = useStickyTableHeaderVisibility(
     forecastHeaderScrollRef,
@@ -799,9 +808,6 @@ const DisplayInventoryForecast: React.FC<DisplayInventoryForecastProps> = ({
       window.removeEventListener("resize", measureScrollbar);
     };
   }, [shouldScrollForecastTable, tableRows.length]);
-
-  const forecastTableBodyMaxHeight =
-    FORECAST_ROW_HEIGHT * FORECAST_VISIBLE_ROWS;
 
   const forecastTableClassName =
     "min-w-225 w-full table-fixed border-separate border-spacing-0 text-xs text-slate-700 2xl:text-sm";
@@ -982,23 +988,17 @@ const DisplayInventoryForecast: React.FC<DisplayInventoryForecastProps> = ({
               align="left"
               textSize="2xl"
             />
-
-            {hasRenderableData &&
-              forecastData.filter((r) => r && r.sku && r.sku !== "Total").length > 9 && (
-                <button
-                  type="button"
-                  onClick={() => setShowAllForecastRows((prev) => !prev)}
-                  title={showAllForecastRows ? "Collapse rows" : "Expand all rows"}
-                  aria-label={showAllForecastRows ? "Collapse rows" : "Expand all rows"}
-                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-gray-300 bg-white text-blue-700 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-lg active:translate-y-0 active:shadow-md"
-                >
-                  {showAllForecastRows ? (
-                    <RiCollapseDiagonalFill size={18} className="font-extrabold" />
-                  ) : (
-                    <RiExpandDiagonalFill size={18} className="font-extrabold" />
-                  )}
-                </button>
-              )}
+            {forecastData.filter((row) => row && row.sku && row.sku !== 'Total').length > 9 && (
+              <button
+                type="button"
+                onClick={() => setShowAllForecastRows((expanded) => !expanded)}
+                title={showAllForecastRows ? "Collapse rows" : "Expand all rows"}
+                aria-label={showAllForecastRows ? "Collapse rows" : "Expand all rows"}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-gray-300 bg-white text-blue-700"
+              >
+                {showAllForecastRows ? <RiCollapseDiagonalFill size={18} /> : <RiExpandDiagonalFill size={18} />}
+              </button>
+            )}
           </div>
 
           <div className="mt-4 w-full rounded-xl">
@@ -1060,19 +1060,20 @@ const DisplayInventoryForecast: React.FC<DisplayInventoryForecastProps> = ({
                         <tr
                           key={i}
                           onClick={() => {
-                            if (isOthersRow && !showAllForecastRows) {
-                              setShowAllForecastRows(true);
-                            }
+                            if (isOthersRow && !showAllForecastRows) setShowAllForecastRows(true);
                           }}
                           className={[
-                            "h-10 bg-white text-center transition-colors",
+                            "h-10 text-center transition-colors",
+                            row.isDiscontinued
+                              ? "bg-[#FFF1F2] text-[#FF5C5C] [&>td]:!bg-[#FFF1F2] [&>td]:!text-[#FF5C5C]"
+                              : "bg-white",
                             isOthersRow && !showAllForecastRows ? "cursor-pointer" : "",
                           ].join(" ")}
                         >
                           <td className={tableBodyCell}>{row.sNo}</td>
 
                           <td className={tableBodyTextCell}>
-                            <div className="leading-snug max-w-65 text-green-500 text-left cursor-pointer">
+                            <div className={`leading-snug max-w-65 text-left cursor-pointer ${row.isDiscontinued ? "text-[#FF5C5C]" : "text-green-500"}`}>
                               {row.product}
                             </div>
                           </td>

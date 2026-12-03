@@ -26,6 +26,7 @@ import { exportDispatchExcel } from "@/lib/excel/exportCurrentInventoryExcel";
 import { useGetUserDataQuery } from '@/lib/api/profileApi'
 import { RiExpandDiagonalFill, RiCollapseDiagonalFill } from "react-icons/ri";
 import { CalendarDays } from 'lucide-react'
+import useSkuProductStatus from '@/lib/hooks/useSkuProductStatus'
 
 interface SkuRow {
   [key: string]: string | number | undefined
@@ -51,6 +52,7 @@ interface SkuRow {
 type DispatchTableRow = Record<string, React.ReactNode> & {
   __isTotal?: boolean
   __isOthers?: boolean
+  __isDiscontinued?: boolean
 }
 
 type DispatchPageProps = {
@@ -1211,6 +1213,7 @@ export default function DispatchPage({
     () => (countryNameProp ?? params?.countryName ?? '').toString(),
     [countryNameProp, params]
   )
+  const isDiscontinuedSku = useSkuProductStatus(countryName)
 
   const month = useMemo(
     () => (selectedMonthProp ?? params?.month ?? '').toString(),
@@ -1236,7 +1239,6 @@ export default function DispatchPage({
     () => [...monthNames],
     []
   )
-  const [localShowAllDispatchRows, setLocalShowAllDispatchRows] = useState(false)
   const [dispatchCollapsedGroups, setDispatchCollapsedGroups] = useState<Record<string, boolean>>({
     in_stock: true,
     in_transit: true,
@@ -1254,6 +1256,7 @@ export default function DispatchPage({
   )
   const [dispatchPopupContainer, setDispatchPopupContainer] = useState<HTMLDivElement | null>(null)
   const [modalOverlayRect, setModalOverlayRect] = useState<React.CSSProperties | null>(null)
+  const [localShowAllDispatchRows, setLocalShowAllDispatchRows] = useState(false)
   const [inlineShipmentPanelMaxHeight, setInlineShipmentPanelMaxHeight] = useState<number | null>(null)
   const [inlineShipmentBodyMaxHeight, setInlineShipmentBodyMaxHeight] = useState<number | null>(null)
   const inlineShipmentPanelRef = useRef<HTMLDivElement | null>(null)
@@ -1263,14 +1266,8 @@ export default function DispatchPage({
   const lastShipmentDetailsRequestKeyRef = useRef(shipmentDetailsRequestKey ?? 0)
   const shouldPromptForInitialShipmentDetailsRef = useRef(Boolean(embedded))
   const modalPopupContainer = popupContainer ?? dispatchPopupContainer
-
-  const showAllDispatchRows =
-    typeof showAllRowsProp === 'boolean'
-      ? showAllRowsProp
-      : localShowAllDispatchRows
-
-  const setShowAllDispatchRows =
-    onShowAllRowsChange ?? setLocalShowAllDispatchRows
+  const showAllDispatchRows = typeof showAllRowsProp === 'boolean' ? showAllRowsProp : localShowAllDispatchRows
+  const setShowAllDispatchRows = onShowAllRowsChange ?? setLocalShowAllDispatchRows
 
   const actionFilteredSkuData = useMemo(() => {
     if (!isActionSkuFilterActive) return skuData
@@ -2454,6 +2451,10 @@ export default function DispatchPage({
     const sortedRows = [...sourceRows]
       .filter((row) => !isTotalRow(row))
       .sort((a, b) => {
+        const aDiscontinued = isDiscontinuedSku(a)
+        const bDiscontinued = isDiscontinuedSku(b)
+        if (aDiscontinued !== bDiscontinued) return aDiscontinued ? 1 : -1
+
         const valA = Number(a['FBA'] ?? 0)
         const valB = Number(b['FBA'] ?? 0)
         return valB - valA
@@ -2476,16 +2477,20 @@ export default function DispatchPage({
         return sum + (Number.isFinite(num) ? num : 0)
       }, 0)
 
+    const activeRows = sortedRows.filter((row) => !isDiscontinuedSku(row))
+    const discontinuedRows = sortedRows.filter((row) => isDiscontinuedSku(row))
     let rowsForDisplay: SkuRow[] = []
 
-    if (isActionSkuFilterActive || showAllDispatchRows || sortedRows.length <= 9) {
-      rowsForDisplay = [...sortedRows]
+    const remainingRows = [...activeRows.slice(9), ...discontinuedRows]
+    if (isActionSkuFilterActive || showAllDispatchRows) {
+      rowsForDisplay = [...activeRows, ...discontinuedRows]
+    } else if (remainingRows.length > 0) {
+      rowsForDisplay = [
+        ...activeRows.slice(0, 9),
+        buildOthersRow(remainingRows),
+      ]
     } else {
-      const firstNine = sortedRows.slice(0, 9)
-      const remainingRows = sortedRows.slice(9)
-      const othersRow = buildOthersRow(remainingRows)
-
-      rowsForDisplay = [...firstNine, othersRow]
+      rowsForDisplay = [...activeRows, ...discontinuedRows]
     }
 
     if (totalRow) {
@@ -2501,6 +2506,7 @@ export default function DispatchPage({
       const obj: DispatchTableRow = {
         __isTotal: isTotal,
         __isOthers: isOthers,
+        __isDiscontinued: !isTotal && !isOthers && isDiscontinuedSku(row),
       }
 
       displayedColumns.forEach((col) => {
@@ -2621,7 +2627,7 @@ export default function DispatchPage({
             event.stopPropagation()
             onProductNameClick?.(rawProductName, rawSku || undefined)
           }}
-          className="cursor-zoom-in text-left  text-green-500"
+          className={`cursor-zoom-in text-left ${obj.__isDiscontinued ? 'text-[#FF5C5C]' : 'text-green-500'}`}
         >
           {rawProductName}
         </button>
@@ -2643,7 +2649,7 @@ export default function DispatchPage({
 
       return obj
     })
-  }, [skuData, actionFilteredSkuData, isActionSkuFilterActive, displayedColumns, showAllDispatchRows, onProductNameClick])
+  }, [skuData, actionFilteredSkuData, isActionSkuFilterActive, displayedColumns, onProductNameClick, isDiscontinuedSku, showAllDispatchRows])
 
   const dispatchLeftCols = useMemo<LeafCol<DispatchTableRow>[]>(
     () => [
@@ -2753,15 +2759,11 @@ export default function DispatchPage({
     []
   )
 
-  const canExpandDispatchRows =
-    !isActionSkuFilterActive &&
-    skuData.filter((row) => !isTotalRow(row)).length > 9
   const areAllDispatchColumnsExpanded =
     dispatchGroups.length > 0 &&
     dispatchGroups.every((group) => dispatchCollapsedGroups[group.id] === false)
-  const isDispatchTableFullyExpanded =
-    (!canExpandDispatchRows || showAllDispatchRows) &&
-    areAllDispatchColumnsExpanded
+  const canExpandDispatchRows = !isActionSkuFilterActive && skuData.filter((row) => !isTotalRow(row)).length > 9
+  const isDispatchTableFullyExpanded = (!canExpandDispatchRows || showAllDispatchRows) && areAllDispatchColumnsExpanded
 
   const setAllDispatchColumnsExpanded = useCallback(
     (expanded: boolean) => {
@@ -2775,11 +2777,7 @@ export default function DispatchPage({
 
   const handleToggleDispatchTableExpansion = () => {
     const nextExpanded = !isDispatchTableFullyExpanded
-
-    if (canExpandDispatchRows) {
-      setShowAllDispatchRows(nextExpanded)
-    }
-
+    if (canExpandDispatchRows) setShowAllDispatchRows(nextExpanded)
     setAllDispatchColumnsExpanded(nextExpanded)
   }
 
@@ -3217,25 +3215,6 @@ export default function DispatchPage({
           </div>
         ) : (
           <>
-            {/* {embedded && skuData.filter((row) => !isTotalRow(row)).length > 9 && (
-            <div className="mb-3 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setShowAllDispatchRows((prev) => !prev)}
-                title={showAllDispatchRows ? "Collapse rows" : "Expand all rows"}
-                aria-label={showAllDispatchRows ? "Collapse rows" : "Expand all rows"}
-                disabled={loading || noData}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-gray-300 bg-white text-blue-700 transition-all duration-200 ease-out hover:-translate-y-[2px] hover:shadow-lg active:translate-y-0 active:shadow-md disabled:cursor-not-allowed disabled:opacity-50 lg:h-9 lg:w-9"
-              >
-                {showAllDispatchRows ? (
-                  <RiCollapseDiagonalFill className="h-4 w-4 font-extrabold lg:h-[18px] lg:w-[18px]" />
-                ) : (
-                  <RiExpandDiagonalFill className="h-4 w-4 font-extrabold lg:h-[18px] lg:w-[18px]" />
-                )}
-              </button>
-            </div>
-          )} */}
-
             {isActionSkuFilterActive && (
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D9E7E2] bg-white px-3 py-2 shadow-xl">
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -3335,18 +3314,16 @@ export default function DispatchPage({
                   getValue={(row, colKey) => row[colKey] ?? ''}
                   getRowClassName={(row, index) => {
                     if (row.__isTotal) return "bg-[#EFEFEF] font-semibold"
+                    if (row.__isDiscontinued) return "bg-[#FFF1F2] text-[#FF5C5C] [&>td]:!bg-[#FFF1F2] [&>td]:!text-[#FF5C5C]"
                     if (row.__isOthers && !showAllDispatchRows) return "cursor-pointer bg-white"
                     return index % 2 === 0 ? "bg-white" : "bg-gray-50"
                   }}
                   onRowClick={(row) => {
-                    if (!showAllDispatchRows && row.__isOthers) {
-                      setShowAllDispatchRows(true)
-                    }
+                    if (!showAllDispatchRows && row.__isOthers) setShowAllDispatchRows(true)
                   }}
                   isTotalRow={(row) => !!row.__isTotal}
                   bodyMaxHeight={
-                    showAllDispatchRows &&
-                      tableRows.filter((row) => !row.__isTotal).length > 15
+                    showAllDispatchRows && tableRows.filter((row) => !row.__isTotal).length > 15
                       ? 40 * 15
                       : undefined
                   }
