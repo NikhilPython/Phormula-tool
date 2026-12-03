@@ -763,10 +763,10 @@ const DisplayInventoryForecast: React.FC<DisplayInventoryForecastProps> = ({
     "h-[40px] border-b border-r border-[#e1e5ea] px-3 py-2 align-middle text-left min-w-0 whitespace-normal break-words";
 
   const tableTotalCell =
-    "border-b border-r border-[#e1e5ea] bg-[#D9D9D933] px-3 py-2 align-middle text-center min-w-0 whitespace-nowrap font-bold";
+    "border-b border-r border-[#e1e5ea] bg-[#EFEFEF] px-3 py-2 align-middle text-center min-w-0 whitespace-nowrap font-bold";
 
   const tableTotalTextCell =
-    "border-b border-r border-[#e1e5ea] bg-[#D9D9D933] px-3 py-2 align-middle text-left min-w-0 whitespace-normal break-words font-bold";
+    "border-b border-r border-[#e1e5ea] bg-[#EFEFEF] px-3 py-2 align-middle text-left min-w-0 whitespace-normal break-words font-bold";
 
   const FORECAST_VISIBLE_ROWS = 15;
   const FORECAST_ROW_HEIGHT = 40;
@@ -1107,7 +1107,7 @@ const DisplayInventoryForecast: React.FC<DisplayInventoryForecastProps> = ({
                   <tfoot>
                     <tr
                       data-sticky-header-boundary="true"
-                      className="sticky bottom-0 z-30 h-10 bg-[#D9D9D933] text-center font-bold"
+                      className="sticky bottom-0 z-30 h-10 bg-[#EFEFEF] text-center font-bold"
                     >
                       <td className={tableTotalCell}></td>
 
