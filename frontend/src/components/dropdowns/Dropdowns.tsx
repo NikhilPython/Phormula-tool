@@ -12336,7 +12336,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
 
                       return (
                         <div className="flex items-baseline gap-1 leading-tight">
-                          <span className="text-sm font-semibold">
+                          <span className="text-lg font-semibold">
                             {totalText}
                           </span>
 
@@ -12388,7 +12388,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
 
                       return (
                         <div className="flex items-baseline gap-1 leading-tight">
-                          <span className="text-sm font-semibold">
+                          <span className="text-lg font-semibold">
                             {formatWholeMoney(displayAmount)}
                           </span>
 
