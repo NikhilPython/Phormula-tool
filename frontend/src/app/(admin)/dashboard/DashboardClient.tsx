@@ -15594,7 +15594,7 @@ export default function DashboardPage() {
                 comparisonPeriodLoading={last30Loading || biLoading}
             />
 
-            {comparisonPeriodNotice && showDashboardDetails && activeTab !== "inventory" && activeTab !== "reviews" && (
+            {/* {comparisonPeriodNotice && showDashboardDetails && activeTab !== "inventory" && activeTab !== "reviews" && (
                 <p role="status" className="mt-2 text-right text-xs text-slate-600">{comparisonPeriodNotice}</p>
             )}
             {verifiedRefreshScope === refreshStorageKey && refreshStatus.status === "failed" && (
@@ -15606,7 +15606,7 @@ export default function DashboardPage() {
                 <p role="status" className="mt-2 text-right text-xs text-slate-600">
                     Sales updated. Ads figures are still refreshing.
                 </p>
-            )}
+            )} */}
 
             <PreviewLockedSection
                 enabled={isUsingDummyData}
