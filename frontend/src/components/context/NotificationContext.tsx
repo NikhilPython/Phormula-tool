@@ -7,7 +7,11 @@ import React, {
   useState,
   useEffect,
   useCallback,
+  useRef,
 } from "react";
+import { Toaster } from "sonner";
+
+export const SKU_NOTIFICATION_TOASTER = "amazon-sku-notifications";
 
 export type HeaderNotificationItem = {
   id: string;
@@ -19,10 +23,22 @@ export type HeaderNotificationItem = {
   alertTime?: string | null;
 };
 
+type NotificationPeriod = { month: string; year: string };
+
+type NewSkuNotification = {
+  id: string;
+  country: string;
+  count: number;
+  month: string;
+  year: number;
+};
+
+const SKU_COUNTRY_LABELS: Record<string, string> = { uk: "UK", us: "US", canada: "Canada" };
+
 type NotificationContextType = {
   items: HeaderNotificationItem[];
   loading: boolean;
-  refreshNotifications: () => Promise<void>;
+  refreshNotifications: (skuPeriod?: NotificationPeriod) => Promise<void>;
 };
 
 const NotificationContext = createContext<NotificationContextType | undefined>(
@@ -98,6 +114,7 @@ export function NotificationProvider({
 }) {
   const [items, setItems] = useState<HeaderNotificationItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const latestRequest = useRef(0);
 
   const rawCountry = (countryName || "uk").toLowerCase();
 
@@ -108,7 +125,8 @@ export function NotificationProvider({
   const month = routeMonth || "NA";
   const year = routeYear || "NA";
 
-  const refreshNotifications = useCallback(async () => {
+  const refreshNotifications = useCallback(async (skuPeriod?: NotificationPeriod) => {
+    const requestId = ++latestRequest.current;
     try {
       setLoading(true);
 
@@ -144,10 +162,12 @@ export function NotificationProvider({
           country,
           month: month !== "NA" ? month : null,
           year: year !== "NA" ? year : null,
+          sku_period: skuPeriod,
         }),
       });
 
       const result = await response.json();
+      if (requestId !== latestRequest.current) return;
 
       if (!response.ok || !result?.success) {
         console.error("Failed to fetch notifications:", result);
@@ -190,12 +210,29 @@ export function NotificationProvider({
         })
         .filter(Boolean) as HeaderNotificationItem[];
 
-      setItems(mappedItems);
+      const skuNotifications: NewSkuNotification[] = Array.isArray(result.new_sku_notifications)
+        ? result.new_sku_notifications
+        : [];
+      const skuItems = skuNotifications
+        .filter((item) => SKU_COUNTRY_LABELS[item.country] && item.count > 0)
+        .map((item): HeaderNotificationItem => {
+          const countryCode = item.country === "canada" ? "ca" : item.country;
+          return {
+            id: item.id,
+            title: `${item.count} new ${item.count === 1 ? "SKU" : "SKUs"} detected in ${SKU_COUNTRY_LABELS[item.country]}`,
+            message: "",
+            type: "new_skus",
+            href: `/objectives-targets/${countryCode}/${encodeURIComponent(item.month)}/${item.year}?tab=settings_configuration`,
+          };
+        });
+
+      setItems([...skuItems, ...mappedItems]);
     } catch (error) {
+      if (requestId !== latestRequest.current) return;
       console.error("Notification fetch error:", error);
       setItems([]);
     } finally {
-      setLoading(false);
+      if (requestId === latestRequest.current) setLoading(false);
     }
   }, [country, month, year]);
 
@@ -209,7 +246,7 @@ export function NotificationProvider({
     const interval = setInterval(() => {
       setItems((prev) =>
         prev
-          .filter((item) => isWithinLast7Days(item.alertTime))
+          .filter((item) => item.type === "new_skus" || isWithinLast7Days(item.alertTime))
           .map((item) => ({
             ...item,
             timeAgo: getTimeAgo(item.alertTime),
@@ -232,6 +269,7 @@ export function NotificationProvider({
   return (
     <NotificationContext.Provider value={value}>
       {children}
+      <Toaster id={SKU_NOTIFICATION_TOASTER} position="top-right" richColors closeButton />
     </NotificationContext.Provider>
   );
 }

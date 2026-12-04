@@ -30,6 +30,7 @@ const FIXED_COLUMNS = [
 ] as const;
 
 const OPTIONAL_COLUMNS = ["product_status"] as const;
+const SKU_COUNTRIES = ["uk", "us", "canada"] as const;
 
 const HEADER_LABELS: Record<string, string> = {
   s_no: "S. No.",
@@ -87,6 +88,25 @@ function normalizeHeader(key: string): string {
   };
 
   return aliases[raw] || raw;
+}
+
+function makeWideSheetPreview(rows: Row[]): Row[] {
+  return rows.flatMap((row) => {
+    const values = Object.fromEntries(
+      Object.entries(row).map(([key, value]) => [normalizeHeader(key), value])
+    );
+    const countries = SKU_COUNTRIES.filter((country) => String(values[`sku_${country}`] ?? "").trim());
+    if (!countries.length) return [values];
+    return countries.map((country) => ({
+      ...values,
+      country: country.toUpperCase(),
+      sku: values[`sku_${country}`],
+      asin: values[`asin_${country}`],
+      product_barcode: values[`product_barcode_${country}`],
+      local_stock: values[`local_stock_${country}`],
+      product_status: values[`product_status_${country}`],
+    }));
+  });
 }
 
 export default function SkuMultiCountryUpload({ onClose, onComplete, initialFile }: Props) {
@@ -225,7 +245,11 @@ export default function SkuMultiCountryUpload({ onClose, onComplete, initialFile
         return;
       }
 
-      const headerError = validateHeadersFromRawRow(firstNonEmptyRow);
+      const headers = new Set(Object.keys(firstNonEmptyRow).map(normalizeHeader));
+      const wideSheet = SKU_COUNTRIES.some((country) => headers.has(`sku_${country}`));
+      const headerError = wideSheet
+        ? (!headers.has("product_name") || !headers.has("landing_cost") ? "Product Name and Landing Cost columns are required." : "")
+        : validateHeadersFromRawRow(firstNonEmptyRow);
       if (headerError) {
         setError(
           `Invalid file format. Please upload a file using the provided template. (${headerError})`
@@ -234,7 +258,7 @@ export default function SkuMultiCountryUpload({ onClose, onComplete, initialFile
         return;
       }
 
-      const cleaned = cleanParsedData(rawRows);
+      const cleaned = cleanParsedData(wideSheet ? makeWideSheetPreview(rawRows) : rawRows);
 
       if (!cleaned.length) {
         setError("No valid rows found in the uploaded file.");
@@ -377,50 +401,16 @@ export default function SkuMultiCountryUpload({ onClose, onComplete, initialFile
     setError("");
 
     try {
-      // 👇 Transform long format into wide format for the backend
-      const grouped = new Map();
+      let uploadFile = file;
+      if (/\.xls$/i.test(file.name)) {
+        const workbook = XLSX.read(await file.arrayBuffer(), { type: "array" });
+        const content = XLSX.write(workbook, { bookType: "xlsx", type: "array" });
+        uploadFile = new File([content], file.name.replace(/\.xls$/i, ".xlsx"), {
+          type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        });
+      }
 
-      rows.forEach((row: any) => {
-        const key = row.product_barcode || row.product_name;
-
-        if (!grouped.has(key)) {
-          grouped.set(key, {
-            "S. No.": row.s_no,
-            "Product Name": row.product_name,
-            "Product Barcode": row.product_barcode,
-            "ASIN": row.asin,
-            "Landing Cost": row.landing_cost,
-            "Currency": row.currency,
-            product_status: row.product_status,
-          });
-        }
-
-        const item = grouped.get(key);
-        const country = String(row.country || "").toLowerCase();
-
-        if (country) {
-          item[`sku_${country}`] = row.sku;
-          item[`asin_${country}`] = row.asin;
-          item[`product_barcode_${country}`] = row.product_barcode;
-          item[`local_stock_${country}`] = row.local_stock;
-          if (row.product_status) {
-            item[`product_status_${country}`] = row.product_status;
-          }
-        }
-      });
-
-      const wideData = Array.from(grouped.values());
-      const ws = XLSX.utils.json_to_sheet(wideData);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "Sheet1");
-
-      // Create the file object to upload
-      const wbout = XLSX.write(wb, { bookType: "xlsx", type: "array" });
-      const newFile = new File([wbout], file.name, {
-        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      });
-
-      await uploadSku({ file: newFile }).unwrap();
+      await uploadSku({ file: uploadFile }).unwrap();
 
       setError("");
       resetPreview();

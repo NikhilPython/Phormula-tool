@@ -1,19 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { saveAs } from "file-saver";
+import { useDownloadCurrentSkuSheetMutation } from "@/lib/api/skuApi";
+import type { HeaderNotificationItem } from "../context/NotificationContext";
 import { Dropdown } from "../ui/dropdown/Dropdown";
 import { DropdownItem } from "../ui/dropdown/DropdownItem";
-
-type NotificationItem = {
-  id: string;
-  title: string;
-  message: string;
-  type?: string;
-  href?: string;
-  timeAgo?: string;
-  alertTime?: string | null;
-};
 
 export default function NotificationDropdown({
   items,
@@ -21,19 +14,29 @@ export default function NotificationDropdown({
   onToggle,
   onClose,
 }: {
-  items: NotificationItem[];
+  items: HeaderNotificationItem[];
   isOpen: boolean;
   onToggle: (e: React.MouseEvent<HTMLElement>) => void;
   onClose: () => void;
 }) {
-  const [notifying, setNotifying] = useState(true);
+  const [seenIds, setSeenIds] = useState<Set<string>>(() => new Set());
+  const [downloadSheet, { isLoading: isDownloading }] = useDownloadCurrentSkuSheetMutation();
+  const [downloadErrorId, setDownloadErrorId] = useState<string | null>(null);
 
-  const handleClick = (e: React.MouseEvent<HTMLElement>) => {
-    onToggle(e);
-    setNotifying(false);
+  useEffect(() => {
+    if (isOpen) setSeenIds(new Set(items.map((item) => item.id)));
+  }, [isOpen, items]);
+
+  const unread = !isOpen && items.some((item) => !seenIds.has(item.id));
+
+  const handleDownload = async (itemId: string) => {
+    setDownloadErrorId(null);
+    try {
+      saveAs(await downloadSheet().unwrap(), "SKU Information.xlsx");
+    } catch {
+      setDownloadErrorId(itemId);
+    }
   };
-
-  const unread = items.length > 0 && notifying;
 
   const getDotColor = (type?: string) => {
     const t = (type || "").toLowerCase();
@@ -52,8 +55,11 @@ export default function NotificationDropdown({
   return (
     <div className="relative">
       <button
+        type="button"
+        aria-label="Notifications"
+        aria-expanded={isOpen}
         className="relative dropdown-toggle flex items-center justify-center transition-colors bg-blue-700 text-yellow-200 text-xs rounded-full w-7 h-7 sm:w-8 sm:h-8"
-        onClick={handleClick}
+        onClick={onToggle}
       >
         <span
           className={`absolute right-0 top-0.5 z-10 h-2 w-2 rounded-full bg-[#B75A5A] ${!unread ? "hidden" : "flex"
@@ -114,7 +120,33 @@ export default function NotificationDropdown({
               No notifications
             </li>
           ) : (
-            items.map((item) => (
+            items.map((item) => item.type === "new_skus" ? (
+              <li key={item.id} className="border-b border-gray-100 px-4 py-3 dark:border-gray-800">
+                <p className="text-sm font-semibold text-gray-800 dark:text-white/90">{item.title}</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={isDownloading}
+                    onClick={() => void handleDownload(item.id)}
+                    className="rounded-md border border-gray-300 px-2.5 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-60 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-white/5"
+                  >
+                    {isDownloading ? "Downloading…" : "Download sheet"}
+                  </button>
+                  {item.href && (
+                    <Link
+                      href={item.href}
+                      onClick={onClose}
+                      className="rounded-md bg-blue-700 px-2.5 py-1.5 text-xs font-semibold text-yellow-200"
+                    >
+                      Upload sheet
+                    </Link>
+                  )}
+                </div>
+                {downloadErrorId === item.id && (
+                  <p role="alert" className="mt-1.5 text-xs text-red-700 dark:text-red-300">Download failed. Try again.</p>
+                )}
+              </li>
+            ) : (
               <li key={item.id}>
                 <DropdownItem
                   onItemClick={onClose}

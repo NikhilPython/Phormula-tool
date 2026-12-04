@@ -2,6 +2,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import React, { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { Dropdown } from "../ui/dropdown/Dropdown";
 import { DropdownItem } from "../ui/dropdown/DropdownItem";
 import { useParams, useRouter } from "next/navigation";
@@ -11,13 +12,17 @@ import { logout, setUser } from "@/lib/features/auth/authSlice";
 import { useAppSelector } from "@/lib/store";
 import { useGetUserQuery } from "@/lib/api/userApi";
 import NotificationDropdown from "./NotificationDropdown";
-import { useHeaderNotifications } from "../context/NotificationContext";
+import { SKU_NOTIFICATION_TOASTER, useHeaderNotifications } from "../context/NotificationContext";
 
 type OpenDropdown = "user" | "notifications" | null;
 
-export default function UserDropdown() {
+const SKU_REMINDER_INTERVAL_MS = 30_000;
+
+export default function UserDropdown({ onShowApplicationMenu }: { onShowApplicationMenu: () => void }) {
   const [openDropdown, setOpenDropdown] = useState<OpenDropdown>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const viewedSkuNotifications = useRef(new Set<string>());
+  const skuReminders = useRef(new Map<string, () => void>());
 
   const dispatch = useAppDispatch();
   const router = useRouter();
@@ -120,6 +125,72 @@ export default function UserDropdown() {
     !!month && !!year && month !== "NA" && year !== "NA" && !isMember;
 
   const { items } = useHeaderNotifications();
+  const accountId = userFromApi?.owner_user_id ?? userFromStore?.owner_user_id;
+
+  useEffect(() => {
+    const reminders = skuReminders.current;
+    return () => {
+      for (const stop of reminders.values()) stop();
+      reminders.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    const reminders = skuReminders.current;
+    const activeKeys = new Set<string>();
+    const activeItems = token && accountId != null ? items : [];
+
+    for (const item of activeItems) {
+      if (item.type !== "new_skus") continue;
+      const noticeKey = `amazon-sku-viewed:${accountId}:${item.id}`;
+      activeKeys.add(noticeKey);
+      if (reminders.has(noticeKey) || viewedSkuNotifications.current.has(noticeKey)) continue;
+
+      try {
+        if (sessionStorage.getItem(noticeKey)) continue;
+      } catch {
+        // Acknowledgements still work in memory when session storage is unavailable.
+      }
+
+      function showReminder() {
+        timer = window.setTimeout(showReminder, SKU_REMINDER_INTERVAL_MS);
+        if (toast.getToasts().some((notice) => notice.id === noticeKey)) return;
+
+        toast.info(item.title, {
+          id: noticeKey,
+          toasterId: SKU_NOTIFICATION_TOASTER,
+          duration: 6000,
+          action: {
+            label: "View",
+            onClick: () => {
+              viewedSkuNotifications.current.add(noticeKey);
+              window.clearTimeout(timer);
+              reminders.delete(noticeKey);
+              try {
+                sessionStorage.setItem(noticeKey, "1");
+              } catch {
+                // The in-memory acknowledgement is already set.
+              }
+              onShowApplicationMenu();
+              setOpenDropdown("notifications");
+            },
+          },
+        });
+      }
+
+      let timer = window.setTimeout(showReminder, 0);
+      reminders.set(noticeKey, () => {
+        window.clearTimeout(timer);
+        toast.dismiss(noticeKey);
+      });
+    }
+
+    for (const [noticeKey, stop] of reminders) {
+      if (activeKeys.has(noticeKey)) continue;
+      stop();
+      reminders.delete(noticeKey);
+    }
+  }, [accountId, items, onShowApplicationMenu, token]);
 
   return (
     <div ref={wrapperRef} className="relative z-99999">

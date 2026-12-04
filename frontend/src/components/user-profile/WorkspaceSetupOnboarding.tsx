@@ -24,6 +24,7 @@ import SkuMultiCountryUpload from "@/components/ui/modal/SkuMultiCountryUpload";
 import DataTable, { Row as TableRow, ColumnDef } from "@/components/ui/table/DataTable";
 import IntegrationToggleButton from "@/features/integration/IntegrationToggleButton";
 import { useModal } from "@/hooks/useModal";
+import { useHeaderNotifications } from "@/components/context/NotificationContext";
 import { useConnectedPlatforms } from "@/lib/utils/useConnectedPlatforms";
 import ForgotPasswordModal from "@/components/auth/ForgotPasswordModal";
 import {
@@ -43,7 +44,7 @@ import {
   type PersonalInfoFormErrors,
 } from "@/lib/validations/authValidation";
 
-import * as XLSX from "xlsx-js-style";
+import { saveAs } from "file-saver";
 import PageBreadcrumb from "@/components/common/PageBreadCrumb";
 
 const API_BASE =
@@ -252,6 +253,7 @@ export default function WorkspaceSetupOnboarding({
   view = "profile",
 }: WorkspaceSetupOnboardingProps) {
   const skuViewModal = useModal();
+  const { refreshNotifications } = useHeaderNotifications();
   const connected = useConnectedPlatforms();
 
   const [
@@ -568,160 +570,18 @@ export default function WorkspaceSetupOnboarding({
     skuViewModal.openModal();
 
     try {
-      await getCurrentSkuSheet().unwrap();
+      await getCurrentSkuSheet(true).unwrap();
     } catch (error) {
       console.error("Failed to load SKU sheet:", error);
     }
   };
 
-  // const handleDownloadCurrentSkuSheet = async () => {
-  //   try {
-  //     const blob = await downloadCurrentSkuSheet().unwrap();
-  //     const url = window.URL.createObjectURL(blob);
-  //     const link = document.createElement("a");
-
-  //     link.href = url;
-  //     link.download = "SKU Information.xlsx";
-  //     document.body.appendChild(link);
-  //     link.click();
-  //     document.body.removeChild(link);
-  //     window.URL.revokeObjectURL(url);
-  //   } catch (error) {
-  //     console.error("Failed to download SKU sheet:", error);
-  //     window.alert("Failed to download SKU sheet.");
-  //   }
-  // };
-
-  const handleDownloadCurrentSkuSheet = () => {
+  const handleDownloadCurrentSkuSheet = async () => {
     try {
-      if (!flattenedSkuRows || flattenedSkuRows.length === 0) {
-        window.alert("No SKU data available to download.");
-        return;
-      }
-
-      // Use the upload timestamp from the SKU record and keep the exported
-      // value date-only, independent of the browser's locale/time zone.
-      const uploadTimestamp = currentSkuSheet?.rows?.find(
-        (row: any) => row.last_upload_sku_file
-      )?.last_upload_sku_file;
-      const uploadedDate = uploadTimestamp
-        ? (() => {
-          const match = String(uploadTimestamp).match(/^(\d{4})-(\d{2})-(\d{2})/);
-          return match ? `${match[3]}-${match[2]}-${match[1]}` : "";
-        })()
-        : "";
-
-      const formattedData = flattenedSkuRows.map((row: any) => {
-        return {
-          "S. No.": row.s_no || "",
-          "Product Name": row.product_name || "",
-          "Barcode": row.product_barcode || "-",
-          "ASIN": row.asin || "-",
-          "Country": row.country || "-",
-          "SKU": row.sku || "-",
-          "Landing Cost": row.landing_cost || "",
-          "Currency": row.currency || "",
-          "Local Stock": row.local_stock || 0,
-          "Product Status": row.product_status || "Active",
-          "Last Updated": formatLastUpdated(row.last_upload_sku_file),
-        };
-      });
-
-      const headers = [
-        "S. No.",
-        "Product Name",
-        "Barcode",
-        "ASIN",
-        "Country",
-        "SKU",
-        "Landing Cost",
-        "Currency",
-        "Local Stock",
-        "Product Status",
-        "Last Updated",
-      ];
-
-      // 3. Create the worksheet
-      const worksheet = XLSX.utils.json_to_sheet(formattedData, { header: headers });
-
-      // Set column widths
-      worksheet["!cols"] = [
-        { wch: 8 },  // 0: S. No.
-        { wch: 25 }, // 1: Product Name
-        { wch: 20 }, // 2: Product Barcode
-        { wch: 15 }, // 3: ASIN
-        { wch: 10 }, // 4: Country
-        { wch: 20 }, // 5: SKU
-        { wch: 15 }, // 6: Landing Cost
-        { wch: 10 }, // 7: Currency
-        { wch: 15 }, // 8: Local Stock
-        { wch: 15 }, // 9: Product Status
-        { wch: 15 }, // 10: Date
-      ];
-
-      // 4. Apply borders and font sizes
-      const range = XLSX.utils.decode_range(worksheet["!ref"] || "A1:K1");
-
-      // Define which columns should be center-aligned based on their index
-      const centerAlignedColumns = [0, 4, 7, 9, 10]; // S.No, Country, Currency, Product Status, Date
-
-      for (let R = range.s.r; R <= range.e.r; ++R) {
-        for (let C = range.s.c; C <= range.e.c; ++C) {
-          const cellAddress = { c: C, r: R };
-          const cellRef = XLSX.utils.encode_cell(cellAddress);
-
-          // If the cell doesn't exist (empty), create it so borders render properly
-          if (!worksheet[cellRef]) {
-            worksheet[cellRef] = { t: 's', v: '' };
-          }
-
-          const isHeader = R === 0;
-          const isCenterAligned = centerAlignedColumns.includes(C);
-
-          // Apply style to the cell
-          worksheet[cellRef].s = {
-            font: {
-              sz: 11,
-              name: "Calibri",
-              color: { rgb: "000000" },
-              bold: isHeader // Bold headers
-            },
-            border: {
-              top: {
-                style: "thin",
-                color: { rgb: "808080" }
-              },
-              bottom: {
-                style: "thin",
-                color: { rgb: "808080" }
-              },
-              left: {
-                style: "thin",
-                color: { rgb: "808080" }
-              },
-              right: {
-                style: "thin",
-                color: { rgb: "808080" }
-              }
-            },
-            alignment: {
-              vertical: "center",
-              // Center the specific columns (and all headers)
-              horizontal: (isHeader || isCenterAligned) ? "center" : "left"
-            }
-          };
-        }
-      }
-
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, "SKU Information");
-
-      // 5. Trigger the download
-      XLSX.writeFile(workbook, "SKU Information.xlsx");
-
-    } catch (error: any) {
-      console.error("Failed to generate Excel:", error);
-      window.alert("Failed to generate Excel file.");
+      saveAs(await downloadCurrentSkuSheet().unwrap(), "SKU Information.xlsx");
+    } catch (error) {
+      console.error("Failed to download SKU sheet:", error);
+      window.alert("Failed to download SKU sheet.");
     }
   };
 
@@ -1073,6 +933,9 @@ export default function WorkspaceSetupOnboarding({
         header: "Product Status",
         width: "170px",
         render: (row: any) => {
+          if (row.needs_details) {
+            return <span className="text-xs font-medium text-amber-800">Pending details</span>;
+          }
           const currentStatus: 'Active' | 'Discontinued' =
             row.product_status === 'Discontinued' || row.product_status === 'Discontinuous'
               ? 'Discontinued'
@@ -1849,6 +1712,7 @@ export default function WorkspaceSetupOnboarding({
                 setUploadSuccess(true);
                 setData((previous: any) => ({ ...previous, sku_sheet_exists: true }));
                 void fetchUserData();
+                void refreshNotifications();
                 setSkuFile(null);
 
                 window.setTimeout(() => {
@@ -2002,7 +1866,7 @@ export default function WorkspaceSetupOnboarding({
                 </p>
                 <button
                   type="button"
-                  onClick={() => void getCurrentSkuSheet()}
+                  onClick={() => void getCurrentSkuSheet(true)}
                   className="mt-3 text-xs font-semibold text-green-500"
                 >
                   Try again

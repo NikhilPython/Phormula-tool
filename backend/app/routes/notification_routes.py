@@ -1,8 +1,11 @@
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 import jwt
 import pandas as pd
-from datetime import datetime
+from datetime import datetime, timezone
 from calendar import month_name
+from collections import defaultdict
+from hashlib import sha256
+import json
 
 from sqlalchemy import func, case, inspect
 from sqlalchemy.dialects.postgresql import insert
@@ -10,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from config import Config
 from app import db
 from app.models.user_models import Notification, NotificationAlertSKU
+from app.services.amazon_sku_discovery import detect_stocked_amazon_skus
 from app.utils.token_utils import get_effective_user_id_from_token
 from app.utils.live_bi_utils import (
     generate_inventory_alerts_for_all_skus,
@@ -293,6 +297,39 @@ def upsert_high_alert_sku_atomic(
     return dict(row)
 
 
+def build_new_sku_notifications(user_id, month, year):
+    now = datetime.now(timezone.utc)
+    months = {name.lower(): name for name in list(month_name)[1:]}
+    month_label = months.get(str(month or "").strip().lower(), month_name[now.month])
+    try:
+        year = int(str(year))
+    except (TypeError, ValueError):
+        year = now.year
+    if not 1 <= year <= 9999:
+        year = now.year
+
+    try:
+        pending = detect_stocked_amazon_skus(db.engine, user_id, month_label.lower(), year)
+    except Exception:
+        current_app.logger.exception("Failed to load new SKU notifications for user %s", user_id)
+        return []
+
+    grouped = defaultdict(set)
+    for row in pending:
+        grouped[row["country"]].add(row["sku"].upper())
+    notifications = []
+    for country, skus in sorted(grouped.items()):
+        fingerprint = sha256(json.dumps(sorted(skus)).encode()).hexdigest()[:16]
+        notifications.append({
+            "id": f"new-skus-{country}-{fingerprint}",
+            "country": country,
+            "count": len(skus),
+            "month": month_label,
+            "year": year,
+        })
+    return notifications
+
+
 @notification_bp.route("/notification", methods=["GET", "POST"])
 def notification():
     try:
@@ -351,6 +388,11 @@ def notification():
                 "error": "Country must be uk, us, or global"
             }), 400
 
+        sku_period = request_data.get("sku_period")
+        sku_period = sku_period if isinstance(sku_period, dict) else {}
+        new_sku_notifications = build_new_sku_notifications(
+            user_id, sku_period.get("month"), sku_period.get("year")
+        )
         current_dt = datetime.now()
 
         # ------------------------------------------------------------
@@ -498,7 +540,8 @@ def notification():
             ),
             "current_inventory_table": current_inventory_table_name,
             "high_alert_stored_count": len(high_alert_seen_skus),
-            "data": final_data
+            "data": final_data,
+            "new_sku_notifications": new_sku_notifications,
         }
 
         save_notification_to_db(
@@ -521,4 +564,3 @@ def notification():
             "success": False,
             "error": str(e)
         }), 500
-    

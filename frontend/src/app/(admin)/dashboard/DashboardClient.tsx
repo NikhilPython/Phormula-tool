@@ -1534,8 +1534,7 @@ export default function DashboardPage() {
     const router = useRouter();
     const params = useParams();
     const shownInventoryToastIdsRef = useRef<Set<string>>(new Set());
-
-    // const { setItems: setHeaderNotifications } = useHeaderNotifications();
+    const { refreshNotifications } = useHeaderNotifications();
 
     const urlMonthParam = Array.isArray(params?.month)
         ? params.month[0]
@@ -3428,6 +3427,11 @@ export default function DashboardPage() {
             year: String(year),
         };
     }, [getBackendCountryYearMonth]);
+    useEffect(() => {
+        if (lastRefreshAt && !shouldShowDummyUi && !unauthorized) {
+            void refreshNotifications({ month: invMonthYear.month, year: invMonthYear.year });
+        }
+    }, [invMonthYear.month, invMonthYear.year, lastRefreshAt, refreshNotifications, shouldShowDummyUi, unauthorized]);
 
     const inventoryInsightsRequestKey = useMemo(
         () =>
@@ -15614,20 +15618,6 @@ export default function DashboardPage() {
                 onComparisonPeriodChange={switchComparisonPeriod}
                 comparisonPeriodLoading={last30Loading || biLoading}
             />
-
-            {/* {comparisonPeriodNotice && showDashboardDetails && activeTab !== "inventory" && activeTab !== "reviews" && (
-                <p role="status" className="mt-2 text-right text-xs text-slate-600">{comparisonPeriodNotice}</p>
-            )}
-            {verifiedRefreshScope === refreshStorageKey && refreshStatus.status === "failed" && (
-                <p role="status" className="mt-2 text-right text-xs text-red-700">{refreshStatus.message}</p>
-            )}
-            {verifiedRefreshScope === refreshStorageKey && refreshStatus.status === "running" &&
-                refreshStatus.publishedPhase === "core" && cacheState?.scope === dashboardCacheScope &&
-                cacheState.status === "ready" && (
-                <p role="status" className="mt-2 text-right text-xs text-slate-600">
-                    Sales updated. Ads figures are still refreshing.
-                </p>
-            )} */}
 
             {inventorySyncWarnings.length > 0 && (
                 <div role="status" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">

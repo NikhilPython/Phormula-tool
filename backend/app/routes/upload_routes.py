@@ -1,12 +1,14 @@
-from flask import Blueprint, request, jsonify, send_file
+from flask import Blueprint, request, jsonify, send_file, current_app
 import jwt
 from io import BytesIO
 import calendar
 from datetime import datetime, timezone
+from math import isfinite
 from werkzeug.utils import secure_filename
 import pandas as pd
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, Side
 from sqlalchemy import create_engine, Table, MetaData, Column, Integer, String, Float, DateTime, text
-from sqlalchemy.orm import sessionmaker
 from sqlalchemy import func, inspect
 import os
 import io, re
@@ -18,6 +20,10 @@ from app import db
 from app.models.user_models import UploadHistory , CountryProfile , User
 from app.utils.data_utils import generate_pnl_report 
 from app.utils.token_utils import get_effective_user_id_from_token
+from app.services.amazon_sku_discovery import (
+    COUNTRIES, clean_sheet_value, detect_stocked_amazon_skus, has_sku_details, lock_sku_sheet,
+    mark_pending_sku_rows, pending_amazon_skus, read_current_sku_rows, sku_master_table,
+)
 from app.utils.us_process_utils  import process_skuwise_us_data , process_us_yearly_skuwise_data, process_us_quarterly_skuwise_data
 from app.utils.uk_process_utils import process_skuwise_data , process_quarterly_skuwise_data, process_yearly_skuwise_data 
 from app.utils.plotting_utils import (
@@ -1440,33 +1446,8 @@ def multiCountry():
     # ---------- DB ----------
     engine = user_engine
     inspector = inspect(engine)
-    metadata = MetaData()
-    table_name = f"sku_{user_id}_data_table"
-
-    user_specific_table = Table(
-        table_name, metadata,
-        Column('id', Integer, primary_key=True),
-        Column('user_id', Integer, nullable=False),
-        Column('s_no', Integer, nullable=True),
-        Column('product_name', String(255), nullable=True),
-        Column('product_barcode_uk', String(255), nullable=True),
-        Column('product_barcode_us', String(255), nullable=True),
-        Column('sku_uk', String(255), nullable=True),
-        Column('sku_us', String(255), nullable=True),
-        Column('sku_canada', String(255), nullable=True),
-        Column('asin_uk', String(255), nullable=True),
-        Column('asin_us', String(255), nullable=True),
-        Column('price', Float, nullable=True),
-        Column('currency', String(255), nullable=True),
-        Column('local_stock_uk', Integer, nullable=True, server_default=text("0")),
-        Column('local_stock_us', Integer, nullable=True, server_default=text("0")),
-        Column('product_status_uk', String(32), nullable=True, server_default=text("'Active'")),
-        Column('product_status_us', String(32), nullable=True, server_default=text("'Active'")),
-        Column('product_status_canada', String(32), nullable=True, server_default=text("'Active'")),
-
-        # ✅ Tracks the timestamp of the last SKU file upload for every row
-        Column('last_upload_sku_file', DateTime(timezone=True), nullable=True),
-    )
+    user_specific_table = sku_master_table(user_id)
+    table_name = user_specific_table.name
 
     # ---------- helpers ----------
     def _safe_int(val, default=0):
@@ -1509,17 +1490,16 @@ def multiCountry():
                     if key:
                         prior_status[key] = dict(old)
 
-    session = None
     try:
         # ---------- Read into DataFrame ----------
         if file.filename.lower().endswith('.csv'):
             try:
-                df = pd.read_csv(BytesIO(file.read()))
+                df = pd.read_csv(BytesIO(file.read()), dtype=str, keep_default_na=False)
             except UnicodeDecodeError:
                 file.stream.seek(0)
-                df = pd.read_csv(BytesIO(file.read()), encoding='latin-1')
+                df = pd.read_csv(BytesIO(file.read()), encoding='latin-1', dtype=str, keep_default_na=False)
         else:
-            df = pd.read_excel(BytesIO(file.read()))
+            df = pd.read_excel(BytesIO(file.read()), dtype=object, keep_default_na=False)
 
         # Fix “Unnamed” header case, then normalize
         df = _promote_first_row_to_header_if_needed(df)
@@ -1527,24 +1507,22 @@ def multiCountry():
         df = df.where(pd.notnull(df), None)
 
         # Validate and consolidate all rows before replacing any existing SKU master.
-        Session = sessionmaker(bind=engine)
-        session = Session()
-
         inserts = []
         for _, r in df.iterrows():
             row = r.to_dict()
 
-            s_no = _pick(row, ['s_no', 's_no.', 's._no.', 'no', '#'])
+            s_no = _pick(row, ['s_no', 's_no.', 's._no.', 's._no', 's.no.', 's.no', 'serial_no', 'serial_number', 'no', '#'])
             try:
                 s_no = int(s_no) if s_no not in (None, '') else None
             except Exception:
                 s_no = None
 
-            product_name = _pick(row, ['product_name', 'product-name', 'title', 'item_name'])
+            product_name = _pick(row, ['product_name', 'product', 'product-name', 'title', 'item_name'])
             product_barcode = _pick(row, ['product_barcode', 'barcode', 'ean', 'upc'])
             asin = _pick(row, ['asin'])
             asin_uk = _pick(row, ['asin_uk', 'uk_asin'])
             asin_us = _pick(row, ['asin_us', 'us_asin'])
+            asin_canada = _pick(row, ['asin_canada', 'canada_asin', 'asin_ca', 'ca_asin'])
             product_barcode_uk = _pick(row, ['product_barcode_uk', 'barcode_uk'])
             product_barcode_us = _pick(row, ['product_barcode_us', 'barcode_us'])
 
@@ -1563,9 +1541,11 @@ def multiCountry():
                 elif country == 'Canada':
                     sku_canada = str(raw_sku).strip()
 
-            price_value = _pick(row, ['landing_cost', 'your_price', 'sales_price', 'price'])
+            price_value = _pick(row, ['landing_cost', 'cost', 'your_price', 'sales_price', 'price'])
             try:
                 price_value = float(price_value) if price_value not in (None, '') else None
+                if price_value is not None and not isfinite(price_value):
+                    price_value = None
             except Exception:
                 price_value = None
 
@@ -1578,9 +1558,11 @@ def multiCountry():
             elif country == 'US':
                 asin_us = asin_us or asin
                 product_barcode_us = product_barcode_us or product_barcode
+            elif country == 'Canada':
+                asin_canada = asin_canada or asin
 
             # ✅ NEW: read stock columns (support different headers)
-            local_stock = _safe_int(_pick(row, ['local_stock', 'local stock', 'Local Stock']), default=0)
+            local_stock = _safe_int(_pick(row, ['local_stock', 'stock']), default=0)
             local_stock_uk_input = _pick(row, ['local_stock_uk', 'uk_local_stock'])
             local_stock_us_input = _pick(row, ['local_stock_us', 'us_local_stock'])
             local_stock_uk = _safe_int(local_stock_uk_input, default=0) if local_stock_uk_input is not None else (local_stock if country == 'UK' else None)
@@ -1614,14 +1596,15 @@ def multiCountry():
                 'sku_canada': _s(sku_canada),
                 'asin_uk': _s(asin_uk),
                 'asin_us': _s(asin_us),
+                'asin_canada': _s(asin_canada),
                 'price': price_value,
                 'currency': _s(currency),
 
                 'local_stock_uk': local_stock_uk,
                 'local_stock_us': local_stock_us,
-                'product_status_uk': product_status_uk or prior_status.get(str(product_name or '').strip().casefold(), {}).get('product_status_uk') or 'Active',
-                'product_status_us': product_status_us or prior_status.get(str(product_name or '').strip().casefold(), {}).get('product_status_us') or 'Active',
-                'product_status_canada': product_status_canada or prior_status.get(str(product_name or '').strip().casefold(), {}).get('product_status_canada') or 'Active',
+                'product_status_uk': product_status_uk,
+                'product_status_us': product_status_us,
+                'product_status_canada': product_status_canada,
 
                 # ✅ Record the timestamp of this SKU file upload
                 'last_upload_sku_file': datetime.now(timezone.utc),
@@ -1631,7 +1614,7 @@ def multiCountry():
         # Explicit marketplace fields override only that marketplace; never copy UK values to US.
         merged = {}
         marketplace_fields = ('sku_uk','sku_us','sku_canada',
-                              'asin_uk','asin_us','product_barcode_uk','product_barcode_us',
+                              'asin_uk','asin_us','asin_canada','product_barcode_uk','product_barcode_us',
                               'local_stock_uk','local_stock_us',
                               'product_status_uk','product_status_us','product_status_canada')
         for item in inserts:
@@ -1653,16 +1636,37 @@ def multiCountry():
                 if current.get(field) is None and item.get(field) is not None:
                     current[field] = item[field]
         inserts = list(merged.values())
+        for item in inserts:
+            previous = prior_status.get(str(item.get('product_name') or '').strip().casefold(), {})
+            for country in COUNTRIES:
+                status_column = f"product_status_{country}"
+                item[status_column] = item[status_column] or previous.get(status_column) or 'Active'
 
         sync_result = None
 
         if inserts:
-            # Avoid destroying the existing table for invalid/empty input.
-            if inspect(engine).has_table(table_name):
-                Table(table_name, MetaData(), autoload_with=engine).drop(engine, checkfirst=True)
-            metadata.create_all(engine)
-            session.execute(user_specific_table.insert(), inserts)
-            session.commit()
+            with engine.begin() as conn:
+                lock_sku_sheet(conn, user_id)
+                detected = {
+                    (entry["country"], entry["sku"].upper()): entry
+                    for entry in pending_amazon_skus(conn, user_id, read_current_sku_rows(conn, user_id))
+                }
+                for item in inserts:
+                    for country in COUNTRIES:
+                        sku = clean_sheet_value(item.get(f"sku_{country}"))
+                        entry = detected.get((country, sku.upper()))
+                        if not entry:
+                            continue
+                        if not has_sku_details(item["product_name"], item["price"]):
+                            raise ValueError(
+                                f'Enter a Product Name and a valid Landing Cost (COGS) for {country.upper()} SKU {sku}.'
+                            )
+                        if not clean_sheet_value(item.get(f"asin_{country}")):
+                            item[f"asin_{country}"] = entry["asin"]
+
+                user_specific_table.drop(conn, checkfirst=True)
+                user_specific_table.create(conn)
+                conn.execute(user_specific_table.insert(), inserts)
 
             # ✅ Update ONLY sku and product_name in all user tables
             sync_result = sync_uploaded_sku_to_all_user_tables(
@@ -1683,8 +1687,6 @@ def multiCountry():
         else:
             msg = 'File processed, but no valid rows found to insert.'
 
-        session.close()
-
         return jsonify({
             'success': True,
             'message': msg,
@@ -1696,206 +1698,177 @@ def multiCountry():
             )
         }), 200
 
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
     except Exception as e:
-        try:
-            if session is not None:
-                session.rollback()
-                session.close()
-        except Exception:
-            pass
         print(f"Error processing file: {str(e)}")
         return jsonify({'error': f'Error processing file: {str(e)}'}), 500
 
 
 
-@upload_bp.route('/multiCountry/current', methods=['GET'])
-def get_current_sku_sheet():
-    # ---------- Auth ----------
-    auth_header = request.headers.get('Authorization')
-    if not auth_header or not auth_header.startswith('Bearer '):
+@upload_bp.route('/multiCountry/detected', methods=['POST'])
+def detect_amazon_skus_for_sheet():
+    auth_header = request.headers.get('Authorization', '')
+    if not auth_header.startswith('Bearer '):
         return jsonify({'error': 'Authorization token is missing or invalid'}), 401
-
-    token = auth_header.split(' ')[1]
     try:
-        payload, user_id, member_id = get_effective_user_id_from_token(token)
+        _, user_id, _ = get_effective_user_id_from_token(auth_header.split(' ', 1)[1])
     except jwt.ExpiredSignatureError:
         return jsonify({'error': 'Token has expired'}), 401
     except jwt.InvalidTokenError:
         return jsonify({'error': 'Invalid token'}), 401
 
-    # ---------- DB ----------
-    engine = user_engine
-    inspector = inspect(engine)
-    table_name = f"sku_{user_id}_data_table"
-
-    if not inspector.has_table(table_name):
-        return jsonify({'success': True, 'rows': []}), 200
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Expected a JSON object'}), 400
+    now = datetime.now(timezone.utc)
+    month = str(data.get('month') or now.strftime('%B')).strip().lower()
+    try:
+        year = int(str(data.get('year', now.year)))
+        if month not in {name.lower() for name in list(calendar.month_name)[1:]} or not 1 <= year <= 9999:
+            raise ValueError
+    except ValueError:
+        return jsonify({'error': 'Invalid month or year'}), 400
 
     try:
-        _existing_cols = {c['name'] for c in inspect(engine).get_columns(table_name)}
-        query = text(f"""
-            SELECT
-                id,
-                s_no,
-                product_name,
-                product_barcode_uk,
-                product_barcode_us,
-                asin_uk,
-                asin_us,
-                sku_uk,
-                sku_us,
-                sku_canada,
-                price AS landing_cost,
-                currency,
-                local_stock_uk,
-                local_stock_us,
-                {", ".join((field if field in _existing_cols else "'Active' AS " + field) for field in ('product_status_uk','product_status_us','product_status_canada'))},
-                {"last_upload_sku_file" if 'last_upload_sku_file' in _existing_cols else "NULL AS last_upload_sku_file"}
-            FROM {table_name}
-            WHERE user_id = :user_id
-            ORDER BY s_no NULLS LAST
-        """)
+        detected = detect_stocked_amazon_skus(user_engine, user_id, month, year)
+        return jsonify({'success': True, 'skus': detected}), 200
+    except Exception:
+        current_app.logger.exception("Failed detecting Amazon SKUs for user %s", user_id)
+        return jsonify({'error': 'Failed to check for new Amazon SKUs'}), 500
 
-        with engine.connect() as conn:
-            df = pd.read_sql(
-                query,
-                conn,
-                params={"user_id": user_id}
-            )
 
-        if df.empty:
-            return jsonify({'success': True, 'rows': []}), 200
+@upload_bp.route('/multiCountry/current', methods=['GET'])
+def get_current_sku_sheet():
+    auth_header = request.headers.get('Authorization', '')
+    if not auth_header.startswith('Bearer '):
+        return jsonify({'error': 'Authorization token is missing or invalid'}), 401
+    try:
+        _, user_id, _ = get_effective_user_id_from_token(auth_header.split(' ', 1)[1])
+    except jwt.ExpiredSignatureError:
+        return jsonify({'error': 'Token has expired'}), 401
+    except jwt.InvalidTokenError:
+        return jsonify({'error': 'Invalid token'}), 401
 
-        df = df.astype(object).where(pd.notnull(df), None)
+    try:
+        with user_engine.connect() as conn:
+            rows = read_current_sku_rows(conn, user_id)
+            if request.args.get('include_detected') == 'true':
+                mark_pending_sku_rows(rows, pending_amazon_skus(conn, user_id, rows))
+        return jsonify({'success': True, 'rows': rows}), 200
+    except Exception:
+        current_app.logger.exception("Failed to fetch SKU sheet for user %s", user_id)
+        return jsonify({'error': 'Failed to fetch SKU sheet'}), 500
 
-        return jsonify({
-            'success': True,
-            'rows': df.to_dict(orient="records")
-        }), 200
 
-    except Exception as e:
-        print(f"Error fetching current SKU sheet: {str(e)}")
-        return jsonify({
-            'error': f'Failed to fetch SKU sheet: {str(e)}'
-        }), 500
+def _build_sku_workbook(rows, pending):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "SKU Information"
+    sheet.append((
+        "S. No.", "Product Name", "Barcode", "ASIN", "Country", "SKU",
+        "Landing Cost", "Currency", "Local Stock", "Product Status", "Last Updated",
+    ))
+    pending_keys = {(entry["country"], entry["sku"].upper()) for entry in pending}
+    sequence = 0
+
+    for row in rows:
+        markets = [
+            country for country in COUNTRIES
+            if any(clean_sheet_value(row.get(f"{field}_{country}")) for field in ("sku", "asin", "product_barcode"))
+            or row.get(f"local_stock_{country}") not in (None, 0)
+            or row.get(f"product_status_{country}") == "Discontinued"
+        ]
+        updated = row.get("last_upload_sku_file")
+        if isinstance(updated, str):
+            try:
+                updated = datetime.fromisoformat(updated)
+            except ValueError:
+                updated = None
+        if isinstance(updated, datetime) and updated.tzinfo is not None:
+            updated = updated.astimezone(timezone.utc)
+        updated_date = updated.date() if isinstance(updated, datetime) else None
+
+        for country in markets or [None]:
+            sku = clean_sheet_value(row.get(f"sku_{country}"))
+            stock = row.get(f"local_stock_{country}")
+            status = row.get(f"product_status_{country}")
+            if updated_date is None and (country, sku.upper()) in pending_keys:
+                # Older detected rows may already have database defaults filled in.
+                if stock == 0:
+                    stock = None
+                if status == "Active":
+                    status = None
+            sequence += 1
+            sheet.append((
+                sequence,
+                row.get("product_name") or None,
+                clean_sheet_value(row.get(f"product_barcode_{country}")) or None,
+                clean_sheet_value(row.get(f"asin_{country}")) or None,
+                country.upper() if country else None,
+                sku or None,
+                row.get("landing_cost"),
+                row.get("currency") or None,
+                stock,
+                status,
+                updated_date,
+            ))
+
+    widths = (8.83, 25.83, 20.83, 15.83, 10.83, 20.83, 15.83, 10.83, 15.83, 15.83, 15.83)
+    for cell, width in zip(sheet[1], widths):
+        sheet.column_dimensions[cell.column_letter].width = width
+    line = Side(style="thin", color="808080")
+    border = Border(left=line, right=line, top=line, bottom=line)
+    header_font = Font(name="Calibri", size=11, bold=True, color="000000")
+    body_font = Font(name="Calibri", size=11, color="000000")
+    center = Alignment(horizontal="center", vertical="center")
+    left = Alignment(horizontal="left", vertical="center")
+    for cells in sheet.iter_rows():
+        for cell in cells:
+            header = cell.row == 1
+            cell.font = header_font if header else body_font
+            cell.border = border
+            cell.alignment = center if header or cell.column in (1, 5, 8, 10, 11) else left
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
+            if not header and cell.column == 11:
+                cell.number_format = "dd-mmm-yyyy"
+    output = BytesIO()
+    workbook.save(output)
+    output.seek(0)
+    return output
 
 
 @upload_bp.route('/multiCountry/current/download', methods=['GET'])
 def download_current_sku_sheet():
-    # ---------- Auth ----------
-    auth_header = request.headers.get('Authorization')
-    if not auth_header or not auth_header.startswith('Bearer '):
+    auth_header = request.headers.get('Authorization', '')
+    if not auth_header.startswith('Bearer '):
         return jsonify({'error': 'Authorization token is missing or invalid'}), 401
-
-    token = auth_header.split(' ')[1]
     try:
-        payload, user_id, member_id = get_effective_user_id_from_token(token)
+        _, user_id, _ = get_effective_user_id_from_token(auth_header.split(' ', 1)[1])
     except jwt.ExpiredSignatureError:
         return jsonify({'error': 'Token has expired'}), 401
     except jwt.InvalidTokenError:
         return jsonify({'error': 'Invalid token'}), 401
 
-    # ---------- DB ----------
-    engine = user_engine
-    inspector = inspect(engine)
-    table_name = f"sku_{user_id}_data_table"
-
-    if not inspector.has_table(table_name):
-        return jsonify({'error': 'SKU sheet not found'}), 404
-
     try:
-        query = text(f"""
-            SELECT
-                id,
-                s_no,
-                product_name,
-                product_barcode_uk,
-                product_barcode_us,
-                asin_uk,
-                asin_us,
-                sku_uk,
-                sku_us,
-                sku_canada,
-                price AS landing_cost,
-                currency,
-                local_stock_uk,
-                local_stock_us,
-                {", ".join((field if field in {c['name'] for c in inspect(engine).get_columns(table_name)} else "'Active' AS " + field) for field in ('product_status_uk','product_status_us','product_status_canada'))}
-            FROM {table_name}
-            WHERE user_id = :user_id
-            ORDER BY s_no NULLS LAST
-        """)
-
-        with engine.connect() as conn:
-            df = pd.read_sql(
-                query,
-                conn,
-                params={"user_id": user_id}
-            )
-
-        if df.empty:
+        with user_engine.connect() as conn:
+            rows = read_current_sku_rows(conn, user_id)
+            pending = pending_amazon_skus(conn, user_id, rows) if rows else []
+        if not rows:
             return jsonify({'error': 'SKU sheet is empty'}), 404
 
-        column_order = [
-            "s_no",
-            "product_name",
-            "product_barcode_uk",
-            "product_barcode_us",
-            "asin_uk",
-            "asin_us",
-            "sku_uk",
-            "sku_us",
-            "sku_canada",
-            "landing_cost",
-            "currency",
-            "local_stock_uk",
-            "local_stock_us",
-            "product_status_uk",
-            "product_status_us",
-            "product_status_canada",
-        ]
-        df = df[[column for column in column_order if column in df.columns]]
-
-        df.rename(columns={
-            "s_no": "S. No.",
-            "product_name": "Product Name",
-            "product_barcode_uk": "Product Barcode_UK",
-            "product_barcode_us": "Product Barcode_US",
-            "asin_uk": "ASIN_UK",
-            "asin_us": "ASIN_US",
-            "sku_uk": "SKU_UK",
-            "sku_us": "SKU_US",
-            "sku_canada": "SKU_CANADA",
-            "landing_cost": "Landing Cost",
-            "currency": "Currency",
-            "local_stock_uk": "Local Stock_UK",
-            "local_stock_us": "Local Stock_US",
-            "product_status_uk": "Product Status_UK",
-            "product_status_us": "Product Status_US",
-            "product_status_canada": "Product Status_CANADA",
-        }, inplace=True)
-
-        output = BytesIO()
-        with pd.ExcelWriter(output, engine="openpyxl") as writer:
-            df.to_excel(writer, sheet_name="SKU Information", index=False)
-
-        output.seek(0)
-
         return send_file(
-            output,
+            _build_sku_workbook(rows, pending),
             as_attachment=True,
             download_name="SKU Information.xlsx",
-            mimetype=(
-                "application/vnd.openxmlformats-officedocument."
-                "spreadsheetml.sheet"
-            )
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
-
-    except Exception as e:
-        print(f"Error downloading current SKU sheet: {str(e)}")
-        return jsonify({
-            'error': f'Failed to download SKU sheet: {str(e)}'
-        }), 500
+    except Exception:
+        current_app.logger.exception("Failed downloading SKU sheet for user %s", user_id)
+        return jsonify({'error': 'Failed to download SKU sheet'}), 500
 
 
 @upload_bp.route('/file-upload-status', methods=['GET'])

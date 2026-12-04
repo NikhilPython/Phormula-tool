@@ -1,6 +1,6 @@
 "use client";
 import React, { useEffect, useMemo, useState, useRef } from "react";
-import { useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useSelector } from "react-redux";
 import Button from "@/components/ui/button/Button";
 import DataTable, { type ColumnDef, type Row } from "@/components/ui/table/DataTable";
@@ -1113,6 +1113,7 @@ export default function ObjectivesPageClient({
 }: ObjectivesPageClientProps) {
   const dispatch = useAppDispatch();
   const searchParams = useSearchParams();
+  const pathname = usePathname();
   const token = useSelector((state: any) => state.auth?.token);
 
   const isPreviewMode = month === "NA" || year === "NA";
@@ -2574,7 +2575,17 @@ export default function ObjectivesPageClient({
       </div>
 
 
-      <SummaryTabs activeTab={activeTab} onChange={setActiveTab} />
+      <SummaryTabs
+        activeTab={activeTab}
+        onChange={(tab) => {
+          setActiveTab(tab);
+          if (searchParams.has("tab") && searchParams.get("tab") !== tab) {
+            const params = new URLSearchParams(searchParams.toString());
+            params.set("tab", tab);
+            router.replace(`${pathname}?${params}`, { scroll: false });
+          }
+        }}
+      />
 
       <PreviewLockedSection
         enabled={isPreviewMode}

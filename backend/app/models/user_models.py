@@ -141,6 +141,17 @@ class Notification(db.Model):
     )
 
 
+class DetectedAmazonSku(db.Model):
+    __tablename__ = "detected_amazon_sku"
+
+    user_id = db.Column(db.Integer, primary_key=True)
+    country = db.Column(db.String(10), primary_key=True)
+    sku_key = db.Column(db.String(255), primary_key=True)
+    sku = db.Column(db.String(255), nullable=False)
+    asin = db.Column(db.String(255))
+    detected_at = db.Column(db.DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class NotificationAlertSKU(db.Model):
     __tablename__ = "notification_alert_sku"
     __bind_key__ = "amazon"
