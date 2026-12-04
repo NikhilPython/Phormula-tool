@@ -275,7 +275,6 @@ export default function PurchaseOrderPage({
         ...dispatchColumns,
         'Total Dispatches',
         'Current Inventory - Local Warehouse',
-        'In Transit Units',
         'PO to be raised',
         'Cost per Unit (in INR)',
         'PO Cost (in INR)',
@@ -287,7 +286,6 @@ export default function PurchaseOrderPage({
       'Product Name',
       'Dispatch',
       'Current Inventory - Local Warehouse',
-      'In Transit Units',
       'PO to be raised',
       'Cost per Unit (in INR)',
       'PO Cost (in INR)',
@@ -301,7 +299,6 @@ export default function PurchaseOrderPage({
       'Dispatches Canada': '(+)',
       'Dispatches Amazon US': '(+)',
       'Current Inventory - Local Warehouse': '(-)',
-      'In Transit Units': '(-)',
     }),
     []
   );

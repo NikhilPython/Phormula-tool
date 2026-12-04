@@ -155,29 +155,11 @@ const COUNTRY_TO_MARKETPLACE: Record<string, string> = {
 
 const AWD_SUPPORTED_COUNTRIES = new Set(['us', 'usa'])
 
-const FBA_ALL_STATUSES = [
-  'WORKING',
-  'READY_TO_SHIP',
-  'ACTIVE',
-  'SHIPPED',
-  'RECEIVING',
-  'IN_TRANSIT',
-  'CHECKED_IN',
-  'CLOSED',
-  'DELIVERED',
-  'CANCELLED',
-] as const
-
-const FBA_EXCLUDED_STATUSES = new Set(['DELETED', 'ERROR', 'VOIDED'])
+const FBA_DISPATCH_STATUSES = ['ACTIVE', 'IN_TRANSIT'] as const
 
 const FBA_ACTIONABLE_STATUSES = new Set([
-  'WORKING',
-  'READY_TO_SHIP',
   'ACTIVE',
-  'SHIPPED',
-  'RECEIVING',
   'IN_TRANSIT',
-  'CHECKED_IN',
 ])
 
 const normalizeShipmentStatus = (status: unknown) =>
@@ -418,38 +400,6 @@ function isReachDateActiveForSelectedMonth(
   const parsed = new Date(`${String(value).slice(0, 10)}T00:00:00`)
   if (Number.isNaN(parsed.getTime())) return true
   return parsed >= bounds.start && parsed <= bounds.end
-}
-
-function isDateWithinSelectedMonth(
-  value: string | null | undefined,
-  monthValue: string,
-  yearValue: string
-) {
-  const bounds = getSelectedMonthBounds(monthValue, yearValue)
-  if (!bounds) return true
-
-  const parsed = new Date(`${String(value || '').slice(0, 10)}T00:00:00`)
-  if (Number.isNaN(parsed.getTime())) return false
-
-  return parsed >= bounds.start && parsed <= bounds.end
-}
-
-function shouldShowFbaDispatchRowForSelectedMonth(
-  row: FbaDispatchInputRow,
-  monthValue: string,
-  yearValue: string
-) {
-  const shipmentStatus = normalizeShipmentStatus(row.shipment_status)
-
-  if (FBA_EXCLUDED_STATUSES.has(shipmentStatus)) {
-    return false
-  }
-
-  if (shipmentStatus !== 'CLOSED') {
-    return true
-  }
-
-  return isDateWithinSelectedMonth(row.updated_at, monthValue, yearValue)
 }
 
 function formatAwdDate(value?: string | null): string {
@@ -1581,31 +1531,18 @@ export default function DispatchPage({
     return Array.isArray(data?.items) ? data.items : []
   }
 
-  async function fetchFbaDispatchInputs(
-    token: string,
-    requestedMonth = monthdp,
-    requestedYear = yeardp
-  ): Promise<FbaDispatchInputRow[]> {
+  async function fetchFbaDispatchInputs(token: string): Promise<FbaDispatchInputRow[]> {
     const countryKey = countryName.trim().toLowerCase()
     const marketplaceId = COUNTRY_TO_MARKETPLACE[countryKey]
 
     if (!marketplaceId) return []
 
-    // Show every known FBA status in the shipment-details view for every marketplace.
-    // Terminal statuses are display-only and are excluded from dispatch-date validation below.
-    const shipmentStatuses = FBA_ALL_STATUSES.join(',')
+    // The API limits these shipments to those created within the last three months.
+    const shipmentStatuses = FBA_DISPATCH_STATUSES.join(',')
     const params = new URLSearchParams({
       marketplace_id: marketplaceId,
       shipment_statuses: shipmentStatuses,
     })
-
-    if (requestedMonth) {
-      params.set('closed_month', requestedMonth)
-    }
-
-    if (requestedYear) {
-      params.set('closed_year', requestedYear)
-    }
 
     const response = await fetch(
       `${process.env.NEXT_PUBLIC_API_BASE_URL}/amazon_api/fba/inbound-shipments/dispatch-inputs?${params.toString()}`,
@@ -1635,7 +1572,7 @@ export default function DispatchPage({
 
     return Array.isArray(data?.items)
       ? data.items.filter((row: FbaDispatchInputRow) =>
-        shouldShowFbaDispatchRowForSelectedMonth(row, requestedMonth, requestedYear)
+        isActionableFbaStatus(row.shipment_status)
       )
       : []
   }

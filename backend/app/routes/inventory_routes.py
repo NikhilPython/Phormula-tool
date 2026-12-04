@@ -6810,6 +6810,27 @@ def get_sku_product_names():
     }), 200
 
 
+def _is_recent_dispatch_shipment(item, today=None):
+    """Only open shipments created within the last three calendar months."""
+    from calendar import monthrange
+
+    today = today or datetime.now(timezone.utc).date()
+    month_index = today.year * 12 + today.month - 1 - 3
+    cutoff_year, cutoff_month = divmod(month_index, 12)
+    cutoff_month += 1
+    cutoff = date(
+        cutoff_year, cutoff_month,
+        min(today.day, monthrange(cutoff_year, cutoff_month)[1]),
+    )
+    status = str(item.get("shipment_status") or "").strip().upper().replace("-", "_").replace(" ", "_")
+    created_at = _parse_date_like(item.get("created_at"))
+    return (
+        status in {"ACTIVE", "IN_TRANSIT"}
+        and created_at is not None
+        and cutoff <= created_at <= today
+    )
+
+
 @inventory_bp.route("/amazon_api/awd/inbound-shipments/dispatch-inputs", methods=["GET"])
 def get_awd_inbound_dispatch_inputs():
     try:
@@ -6884,6 +6905,8 @@ def get_awd_inbound_dispatch_inputs():
     items = []
     for row in rows:
         item = dict(row)
+        if not _is_recent_dispatch_shipment(item):
+            continue
         for key in ("created_at", "updated_at", "ship_by"):
             value = item.get(key)
             item[key] = value.isoformat() if value else None
@@ -6942,20 +6965,18 @@ def get_fba_inbound_dispatch_inputs():
     # Shipment statuses
     #
     # Default Dispatch statuses:
-    # WORKING
-    # READY_TO_SHIP
     # ACTIVE
     # IN_TRANSIT
     #
-    # You can still override them using:
-    # ?shipment_statuses=WORKING,IN_TRANSIT
+    # Requests may select a subset of these dispatch statuses:
+    # ?shipment_statuses=IN_TRANSIT
     # ---------------------------------------------------------
     status_values = [
         value.strip().upper().replace("-", "_")
         for value in (
             request.args.get("shipment_statuses")
             or request.args.get("statuses")
-            or "WORKING,READY_TO_SHIP,ACTIVE,IN_TRANSIT"
+            or "ACTIVE,IN_TRANSIT"
         ).split(",")
         if value.strip()
     ]
@@ -6975,7 +6996,6 @@ def get_fba_inbound_dispatch_inputs():
         "CHECKED_IN",
         "VOIDED",
     }
-    excluded_dispatch_statuses = {"DELETED", "ERROR", "VOIDED"}
 
     invalid_statuses = [
         value
@@ -6994,7 +7014,7 @@ def get_fba_inbound_dispatch_inputs():
     status_values = [
         value
         for value in status_values
-        if value not in excluded_dispatch_statuses
+        if value in {"ACTIVE", "IN_TRANSIT"}
     ]
 
     if not status_values:
@@ -7203,6 +7223,9 @@ def get_fba_inbound_dispatch_inputs():
 
     for row in rows:
         item = dict(row)
+
+        if not _is_recent_dispatch_shipment(item):
+            continue
 
         item["quantity"] = int(
             item.get("quantity") or 0
