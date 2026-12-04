@@ -1558,6 +1558,8 @@ def manual_forecast():
         # If util already saved into DB elsewhere, just return it
         stored = load_file_from_db(user_id=user_id, country=country, filename=output_file)
         if stored:
+            from app.services.forecast_service import persist_completed_forecast
+            persist_completed_forecast(user_id, country, mv_lower, req_year)
             return send_db_file(stored, download_name=output_file)
 
         
@@ -1587,6 +1589,8 @@ def manual_forecast():
         )
 
         stored = load_file_from_db(user_id=user_id, country=country, filename=output_file)
+        from app.services.forecast_service import persist_completed_forecast
+        persist_completed_forecast(user_id, country, mv_lower, req_year)
         return send_db_file(stored, download_name=output_file)
 
 

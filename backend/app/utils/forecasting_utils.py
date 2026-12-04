@@ -18,7 +18,6 @@ from app.models.user_models import Inventory
 from app.utils.planning_sku_utils import load_marketplace_skus, include_master_skus, apply_master_names, sku_key, include_historical_sales
 import json
 from statsmodels.tsa.holtwinters import ExponentialSmoothing
-# import pmdarima as pm
 import re  # <-- added
 from multiprocessing import cpu_count
 
@@ -1063,7 +1062,9 @@ def _hybrid_forecast_for_sku(
             return fit.forecast(horizon).values.astype(float)
 
         def _auto_arima(y: pd.Series, seasonal: int, horizon: int) -> np.ndarray:
-            model = pm.auto_arima(
+            from pmdarima import auto_arima
+
+            model = auto_arima(
                 y.astype(float),
                 start_p=0,
                 start_q=0,
@@ -2404,7 +2405,9 @@ def arima_forecast_3m_monthly(sku_id: str, sku_daily_qty: pd.Series, global_last
             return None
 
         # Fit ARIMA once
-        model = pm.auto_arima(
+        from pmdarima import auto_arima
+
+        model = auto_arima(
             s_m.values,
             seasonal=False,
             stepwise=True,

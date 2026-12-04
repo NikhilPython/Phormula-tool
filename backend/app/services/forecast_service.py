@@ -34,6 +34,22 @@ def _normalize_forecast_month(mv: str) -> str:
     }
     return month_map.get(mv, mv)
 
+
+def persist_completed_forecast(user_id, country, month, year):
+    """Finalize using the same stock, shipment timing and PO rules as the UI."""
+    if country not in {"us", "uk", "canada"}:
+        return
+    from app.routes.dashboard_routes import getDispatchfile
+    import pandas as pd
+    plan = getDispatchfile(
+        dispatch_params={"country": country, "month": month, "year": year},
+        return_dataframe=True, _user_id=user_id, _forecast_ready=True,
+    )
+    if not isinstance(plan, pd.DataFrame):
+        detail = plan[0] if isinstance(plan, tuple) else plan
+        detail = detail.get_json() if hasattr(detail, "get_json") else {}
+        raise RuntimeError(detail.get("error", "Unable to save complete inventory"))
+
 def generate_forecast_for_user(
     *,
     user_id: int,
@@ -66,6 +82,7 @@ def generate_forecast_for_user(
             and cached_forecast_has_master_skus(stored_inv.data, master_skus)
             and cached_forecast_has_current_sales(stored_inv.data, engine, user_id, country)):
         engine.dispose()
+        persist_completed_forecast(user_id, country, mv, year)
         return {
             "success": True,
             "cached": True,
@@ -132,6 +149,8 @@ def generate_forecast_for_user(
             "success": False,
             "error": "Saved forecast not found in DB after generation."
         }
+
+    persist_completed_forecast(user_id, country, mv, year)
 
     if send_email:
         try:

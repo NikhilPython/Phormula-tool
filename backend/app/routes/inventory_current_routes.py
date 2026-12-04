@@ -2222,6 +2222,32 @@ def resolve_inventory_current_source(user_id, country_key, range_type, month_nam
         "tried_sources": tried_sources,
     }
 
+def enrich_inventory_current_snapshot(source, user_id, country_key, year):
+    """Apply the Inventory Insights refreshes before another workflow saves rows."""
+    if not source.get("found"):
+        return source
+    rows, columns = source["rows"], source["columns"]
+    selected_month = source.get("selected_month")
+    if selected_month:
+        units = attach_current_month_units_sold(
+            rows, columns, user_id, country_key, selected_month, year,
+        )
+        monthly = attach_inventory_monthly_qty(
+            units["rows"], units["columns"], user_id, country_key, selected_month, year,
+            use_currentinventory_sellable=source["source_type"] == "currentinventory_table",
+        )
+        age = attach_zero_to_180_days(
+            monthly["rows"], monthly["columns"],
+            use_currentinventory_split=source["source_type"] == "currentinventory_table",
+        )
+        rank = attach_previous_month_sales_rank(
+            age["rows"], age["columns"], user_id, country_key, selected_month, year,
+        )
+        rows, columns = rank["rows"], rank["columns"]
+    rows = attach_historical_storage_cost(rows, user_id, country_key, selected_month, year)
+    return {**source, "rows": rows, "columns": columns}
+
+
 def fetch_high_alert_threshold(user_id: int, country_key: str):
     """
     Return the main High Alert threshold in months.

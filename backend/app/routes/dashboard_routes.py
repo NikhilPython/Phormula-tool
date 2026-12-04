@@ -354,16 +354,21 @@ def passcountryfromprofiles():
 
 
 @dashboard_bp.route('/getDispatchfile', methods=['GET'])
-def getDispatchfile(*, dispatch_params=None, return_dataframe=False):
-    auth_header = request.headers.get('Authorization')
-    if not auth_header or not auth_header.startswith('Bearer '):
-        return jsonify({'error': 'Authorization token is missing or invalid'}), 401
-
-    token = auth_header.split(' ')[1]
+def getDispatchfile(*, dispatch_params=None, return_dataframe=False,
+                    _user_id=None, _forecast_ready=False):
+    # Internal generation already has an authenticated owner (also used by jobs).
+    # These keyword arguments are never read from HTTP input.
+    if _user_id is None:
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authorization token is missing or invalid'}), 401
+        token = auth_header.split(' ')[1]
 
     try:
-        payload, user_id, member_id = get_effective_user_id_from_token(token)
-
+        if _user_id is None:
+            payload, user_id, member_id = get_effective_user_id_from_token(token)
+        else:
+            user_id = _user_id
         params = dispatch_params if dispatch_params is not None else request.args
         country = params.get('country')
         month = params.get('month')
@@ -407,12 +412,13 @@ def getDispatchfile(*, dispatch_params=None, return_dataframe=False):
 
             # Direct visits to Dispatch must also refresh forecasts missing new SKUs.
             from app.services.forecast_service import generate_forecast_for_user
-            refreshed = generate_forecast_for_user(
-                user_id=user_id, country=ctry.lower(), mv=requested_month,
-                year=requested_year, send_email=False,
-            )
-            if not refreshed.get("success"):
-                raise ValueError(refreshed.get("error", "Unable to refresh inventory forecast"))
+            if not _forecast_ready:
+                refreshed = generate_forecast_for_user(
+                    user_id=user_id, country=ctry.lower(), mv=requested_month,
+                    year=requested_year, send_email=False,
+                )
+                if not refreshed.get("success"):
+                    raise ValueError(refreshed.get("error", "Unable to refresh inventory forecast"))
             with engine.connect() as conn:
                 row = conn.execute(q, {
                     "user_id": user_id, "country": ctry.lower(),
@@ -444,6 +450,10 @@ def getDispatchfile(*, dispatch_params=None, return_dataframe=False):
                 'awd.1': 'In Transit AWD',
                 'in transit fba': 'In Transit FBA',
                 'in transit awd': 'In Transit AWD',
+                'in_transit_fba': 'In Transit FBA',
+                'in_transit_awd': 'In Transit AWD',
+                'total_sellable_in_stock': 'In stock',
+                'total_sellable_in_transit': 'In transit',
                 'in stock': 'In stock',
                 'in transit': 'In transit',
                 'projected sales total': 'Projected Sales Total',
@@ -539,9 +549,11 @@ def getDispatchfile(*, dispatch_params=None, return_dataframe=False):
             )
 
             if not dispatch_sheet_name:
-                raise ValueError(
-                    "Dispatch sheet not found in inventory forecast workbook."
-                )
+                # Finalized manual forecasts keep forecast and dispatch columns
+                # together in one unformatted sheet.
+                if len(excel_file.sheet_names) == 1:
+                    return read_formatted_sheet(excel_file.sheet_names[0])
+                raise ValueError("Dispatch sheet not found in inventory forecast workbook.")
 
             dispatch_df = read_formatted_sheet(
                 dispatch_sheet_name
@@ -1575,8 +1587,12 @@ def getDispatchfile(*, dispatch_params=None, return_dataframe=False):
                 return "December", year_value - 1
             return datetime(year_value, parsed.month - 1, 1).strftime("%B"), year_value
 
+        inventory_snapshot_rows = {}
+
         def refresh_inventory_snapshot(df: pd.DataFrame, ctry: str) -> pd.DataFrame:
-            from app.routes.inventory_current_routes import resolve_inventory_current_source
+            from app.routes.inventory_current_routes import (
+                resolve_inventory_current_source, enrich_inventory_current_snapshot,
+            )
             from app.utils.dispatch_inventory import apply_inventory_snapshot
 
             # December dispatch opens with the November Inventory Insights snapshot.
@@ -1584,6 +1600,8 @@ def getDispatchfile(*, dispatch_params=None, return_dataframe=False):
             source = resolve_inventory_current_source(
                 user_id, ctry, "monthly", snapshot_month.lower(), snapshot_year, None
             )
+            source = enrich_inventory_current_snapshot(source, user_id, ctry, snapshot_year)
+            inventory_snapshot_rows[ctry] = source["rows"]
             if not source["found"]:
                 return df
             return apply_inventory_snapshot(df, source["rows"], ctry)
@@ -2151,6 +2169,13 @@ def getDispatchfile(*, dispatch_params=None, return_dataframe=False):
         df = apply_rolling_dispatch_plan(df, country.lower())
 
         df = recalculate_coverage_before_dispatch(df, country.lower())
+        from app.utils.complete_inventory import persist_complete_inventory_plan
+        persist_complete_inventory_plan(
+            engine=engine, user_id=user_id, country=country.lower(),
+            month=requested_month, year=requested_year,
+            forecast_bytes=data_bytes, dispatch=df,
+            inventory_rows=inventory_snapshot_rows.get(country.lower(), []),
+        )
         if return_dataframe:
             return df
         output = build_global_dispatch_file([df])
