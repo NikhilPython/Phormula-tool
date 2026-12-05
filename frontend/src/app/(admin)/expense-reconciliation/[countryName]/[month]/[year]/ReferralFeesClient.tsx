@@ -26,7 +26,7 @@ import SkuAgeingDonutChart, {
   type DonutChartItem,
 } from "@/components/common/inventory/SkuAgeingDonutChart";
 import Button from "@/components/ui/button/Button";
-import { exportReferralFeesExcel } from "@/lib/excel/exportCurrentInventoryExcel";
+import { buildReferralFeeDetails, exportReferralFeesExcel } from "@/lib/excel/exportCurrentInventoryExcel";
 import { exportFbaFeesExcel } from "@/lib/excel/exportFbaFeesExcel";
 import { reconcileFbaAmounts } from "@/lib/fbaReconciliation";
 import { useAppSelector } from "@/lib/store";
@@ -2177,7 +2177,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
     window.location.href = "/profile/uk/NA/NA";
   };
 
-  const [card6, setCard6] = useState<Card6Summary>({
+  const [sourceCard6, setCard6] = useState<Card6Summary>({
     sales: 0,
     units: 0,
     productSales: 0,
@@ -2473,6 +2473,19 @@ export default function ReferralFeesDashboard(): JSX.Element {
   const [userId, setUserId] = useState<string>("unknown");
   const [allOrdersByStatus, setAllOrdersByStatus] = useState<any[]>([]);
   const [fbaOrders, setFbaOrders] = useState<any[]>([]);
+  const reconciledFeeDetails = useMemo(() => buildReferralFeeDetails({
+    feeSummaryRows, ordersByStatus: allOrdersByStatus, fbaOrders,
+  }), [feeSummaryRows, allOrdersByStatus, fbaOrders]);
+  const card6 = useMemo<Card6Summary>(() => {
+    const fbaFees = reconciledFeeDetails.total.charged ?? Number.NaN;
+    const fbaFeesApplicable = reconciledFeeDetails.total.applicable ?? Number.NaN;
+    return {
+      ...sourceCard6, fbaFees, fbaFeesApplicable,
+      totalFees: sourceCard6.refFeesApplied + fbaFees + sourceCard6.platformFees + sourceCard6.otherFees,
+      totalFeesApplicable: sourceCard6.refFeesApplicable + fbaFeesApplicable +
+        sourceCard6.platformFeesApplicable + sourceCard6.otherFeesApplicable,
+    };
+  }, [sourceCard6, reconciledFeeDetails]);
   const [error, setError] = useState<string | null>(null);
 
   const [drawerAi, setDrawerAi] = useState<DrawerAiState>({
@@ -3373,12 +3386,10 @@ export default function ReferralFeesDashboard(): JSX.Element {
       const ref_charged = getChargedReferralFees(r);
       const overcharged = toNumberSafe(r.overcharged ?? r.difference);
 
-      const fba_charged = Math.abs(
-        useMonthlyValues
-          ? toNumberSafe((monthlyMatch as any)?.fba_fees)
-          : FBA_KEYS.reduce((sum, k) => sum + toNumberSafe((r as any)[k]), 0)
-      );
-      const fba_applicable = expectedFee(r.fbaanswer);
+      const fbaValues = isTotal ? reconciledFeeDetails.total
+        : reconciledFeeDetails.correctedFbaBySku.get(skuLookupKey);
+      const fba_charged = fbaValues ? fbaValues.charged ?? Number.NaN : 0;
+      const fba_applicable = fbaValues ? fbaValues.applicable ?? Number.NaN : 0;
 
       // ✅ Other fees from row
       const other_charged = Math.abs(
@@ -3441,7 +3452,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
     const includedUnits = reconciledRows.reduce((sum, row) =>
       row._isTotal ? sum : sum + Math.round(toNumberSafe(row.units)), 0);
     return reconciledRows.map((row) => row._isTotal ? { ...row, units: includedUnits } : row);
-  }, [skuwiseRows, skuMonthlyRows, skuMonthlySummary, reconciledUnitsBySku]);
+  }, [skuwiseRows, skuMonthlyRows, skuMonthlySummary, reconciledUnitsBySku, reconciledFeeDetails]);
 
   const fbaFeeInsight = useMemo<FbaFeeInsight>(() => {
     const comparableRows = fbaOrders

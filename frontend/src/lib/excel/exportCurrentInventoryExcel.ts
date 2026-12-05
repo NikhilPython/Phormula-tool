@@ -1867,27 +1867,9 @@ const aggregateReferralProductRows = (
   return dataRows;
 };
 
-export function exportReferralFeesExcel({
-  filename,
-  countryName,
-  periodLabel,
-  currencyCode = "",
-  titleCountry,
-  platformLabel = "Phormula",
-  companyName = "",
-  brandName = "",
-  feeSummaryRows,
-  productRows,
-  ordersByStatus,
-  fbaOrders = [],
-  cardSummary,
-}: ReferralFeesExcelParams) {
-  if (!feeSummaryRows.length && !productRows.length && !ordersByStatus.length) {
-    return;
-  }
-
-  const workbook = XLSX.utils.book_new();
-  const reportCountry = titleCountry || String(countryName || "").toUpperCase();
+export function buildReferralFeeDetails({
+  feeSummaryRows, ordersByStatus, fbaOrders = [],
+}: Pick<ReferralFeesExcelParams, "feeSummaryRows" | "ordersByStatus" | "fbaOrders">) {
   const orderKey = (row: Record<string, any>) => JSON.stringify([
     String(row.order_id ?? "").trim(), String(row.sku ?? "").trim(),
   ]);
@@ -2110,6 +2092,34 @@ export function exportReferralFeesExcel({
   const correctedFbaBySku = new Map(Array.from(detailBySku, ([sku, rows]) =>
     [sku, summarizeReferralFbaRows(rows)]));
 
+  return { orderRowsBySheet, exportedOrderRows, detailBySku, correctedFbaBySku, orderSheetConfigs,
+    total: summarizeReferralFbaRows(exportedOrderRows) };
+}
+
+export function exportReferralFeesExcel({
+  filename,
+  countryName,
+  periodLabel,
+  currencyCode = "",
+  titleCountry,
+  platformLabel = "Phormula",
+  companyName = "",
+  brandName = "",
+  feeSummaryRows,
+  productRows,
+  ordersByStatus,
+  fbaOrders = [],
+  cardSummary,
+}: ReferralFeesExcelParams) {
+  if (!feeSummaryRows.length && !productRows.length && !ordersByStatus.length) {
+    return;
+  }
+
+  const workbook = XLSX.utils.book_new();
+  const reportCountry = titleCountry || String(countryName || "").toUpperCase();
+  const { orderRowsBySheet, exportedOrderRows, detailBySku, correctedFbaBySku, orderSheetConfigs } =
+    buildReferralFeeDetails({ feeSummaryRows, ordersByStatus, fbaOrders });
+
   /* ---------------- Sheet 1: Summary ---------------- */
   const summaryColumnCount = 10;
   const summaryHeaderTop = [
@@ -2154,8 +2164,7 @@ export function exportReferralFeesExcel({
     .filter((row) => !isReferralTotalLabel(row.label))
     .reduce((total, row) => total + getSummaryCharged(row), 0);
   // Product-wise reports net period fees; status rows describe shipment fees.
-  // Show their net adjustment explicitly instead of replacing a net grand total
-  // with the sum of gross shipment charges.
+  // Keep the net grand total rather than replacing it with gross shipment fees.
   const productReferralTotal = productRows.length
     ? aggregateReferralProductRows(productRows, cardSummary).slice(-1)[0] : undefined;
   const summaryTotalSource = feeSummaryRows.find((row) => isReferralTotalLabel(row.label));
@@ -2168,7 +2177,6 @@ export function exportReferralFeesExcel({
     ? referralNumber(productReferralTotal[6])
     : firstReferralNumber(cardSummary.refFeesApplied, summaryTotalSource?.refFeesCharged,
         correctedSummaryChargedTotal);
-  const adjustmentLabel = "Net fee adjustments";
   const getSummaryDifference = (row: ReferralFeeSummaryExportRow) => {
     const label = String(row.label ?? "").trim().toLowerCase();
     const applicable = referralNumber(row.refFeesApplicable);
@@ -2178,25 +2186,12 @@ export function exportReferralFeesExcel({
 
     if (label === "charge - undercharged") return -absoluteDifference;
     if (label === "charge - overcharged") return absoluteDifference;
-    if (label === adjustmentLabel.toLowerCase()) return Math.round((charged - applicable) * 100) / 100;
     return 0;
   };
   const visibleSummaryRows = feeSummaryRows.filter((row) => {
     const label = String(row.label ?? "").toLowerCase().replace(/[^a-z]/g, "");
     return !["chargenoreferallfee", "chargenoreferralfee", "chargenoreferralfees", "netfeeadjustments"].includes(label);
   });
-  const shipmentSummaryRows = visibleSummaryRows.filter((row) => !isReferralTotalLabel(row.label));
-  const applicableAdjustment = Math.round((summaryReferralApplicable - shipmentSummaryRows
-    .reduce((sum, row) => sum + referralNumber(row.refFeesApplicable), 0)) * 100) / 100;
-  const chargedAdjustment = Math.round((summaryReferralCharged - shipmentSummaryRows
-    .reduce((sum, row) => sum + getSummaryCharged(row), 0)) * 100) / 100;
-  if (applicableAdjustment !== 0 || chargedAdjustment !== 0) {
-    const totalIndex = visibleSummaryRows.findIndex((row) => isReferralTotalLabel(row.label));
-    visibleSummaryRows.splice(totalIndex < 0 ? visibleSummaryRows.length : totalIndex, 0, {
-      label: adjustmentLabel, units: 0, sales: 0,
-      refFeesApplicable: applicableAdjustment, refFeesCharged: chargedAdjustment,
-    });
-  }
   const fbaStatusLabels: Record<string, string> = {
     Accurate: "Ok", Undercharged: "Undercharged", Overcharged: "Overcharged",
     "Needs data": "Unavailable",
@@ -2255,6 +2250,7 @@ export function exportReferralFeesExcel({
     columnCount: summaryColumnCount,
   });
   const summaryHeaderRow = summaryTopRows.length;
+  summaryTopRows[summaryHeaderRow - 1][0] = "Status rows show shipment fees; Grand Total includes net period credits.";
   const summaryWorksheet = XLSX.utils.aoa_to_sheet([
     ...summaryTopRows,
     summaryHeaderTop,
