@@ -7074,7 +7074,7 @@ export default function DashboardPage() {
                     gross_sales: { current: current.grossSales, previous: previous.grossSales, current_per_unit: current.grossSalesPerUnit, previous_per_unit: previous.grossSalesPerUnit, change_percentage: deltas.grossSales },
                     net_sales: { current: current.netSales, previous: previous.netSales, current_per_unit: current.netSalesPerUnit, previous_per_unit: previous.netSalesPerUnit, change_percentage: deltas.netSales },
                     cost_of_ads: { current: current.advertising, previous: previous.advertising, current_per_unit: current.advertisingPerUnit, previous_per_unit: previous.advertisingPerUnit, change_percentage: deltas.advertising },
-                    tacos: { current: current.tacos, previous: previous.tacos, change_percentage: deltas.tacos },
+                    tacos: { current: current.tacos, previous: previous.tacos },
                     cm2_profit: { current: current.cm2Profit, previous: previous.cm2Profit, current_percentage: current.cm2Margin, previous_percentage: previous.cm2Margin, change_percentage: deltas.cm2Profit },
                     promotions: { current: current.promotions, previous: previous.promotions, current_percentage: current.promotionsPct, previous_percentage: previous.promotionsPct, change_percentage: deltas.promotions },
                 };
@@ -7112,7 +7112,7 @@ export default function DashboardPage() {
             return [key, {
                 current: metric.value,
                 previous: prev.value,
-                change_percentage: safeDeltaPct(metric.value, prev.value),
+                change_percentage: key === "tacos" ? undefined : safeDeltaPct(metric.value, prev.value),
                 current_per_unit: current.units.value ? metric.value / current.units.value : 0,
                 previous_per_unit: previous.units.value ? prev.value / previous.units.value : 0,
                 current_percentage: "percentage" in metric ? metric.percentage : undefined,
@@ -10064,7 +10064,12 @@ export default function DashboardPage() {
     }, [activeTab, scrollDashboardPageToTop]);
 
     const isStickyGlobal = platform === "global";
-    const [backendCardDeltas, setBackendCardDeltas] = useState<Record<string, number | null>>({});
+    type BackendTacosMetric = "sticky_tacos" | "marketplace_tacos";
+    const [backendCardDeltaResult, setBackendCardDeltaResult] = useState<{
+        deltas: Record<string, number | null>;
+        tacosInputs: Record<BackendTacosMetric, { current: number; previous: number }>;
+    } | null>(null);
+    const backendCardDeltas = backendCardDeltaResult?.deltas ?? {};
     const last30DeltaPct = (current: unknown, previous: unknown) => {
         const currentValue = toNumber(current);
         const previousValue = toNumber(previous);
@@ -10246,9 +10251,19 @@ export default function DashboardPage() {
         ? toNumber(biSelectedRangeTotals?.previous.cm2Profit ?? biAlignedTotals?.total_previous_profit_cm2)
         : convertToDisplayCurrency(prev.cm2Profit ?? 0, amazonDataCurrency);
 
+    const useGlobalLast30Totals = isStickyGlobal && comparisonPeriod === "last30";
+    const stickyTacosCurrent = useGlobalLast30Totals
+        ? mtdTacosCurrent
+        : tacosFromDisplayedCardsForSummary;
+    const stickyTacosPrevious = isStickyGlobal && comparisonPeriod !== "last30"
+        ? stickyPreviousTotals.tacos
+        : mtdTacosPrevious;
+    const marketplaceTacosCurrent = toNumber(marketplaceCardMetrics.tacos?.current);
+    const marketplaceTacosPrevious = toNumber(marketplaceCardMetrics.tacos?.previous);
+
     useEffect(() => {
         if (shouldShowDummyUi) {
-            setBackendCardDeltas({});
+            setBackendCardDeltaResult(null);
             return;
         }
 
@@ -10257,13 +10272,6 @@ export default function DashboardPage() {
         if (!token) return;
 
         const controller = new AbortController();
-        const actionTacosCurrent =
-            comparisonPeriod !== "last30" && dashboardActionSourceMetrics?.tacos != null
-                ? toNumber(dashboardActionSourceMetrics.tacos)
-                : mtdTacosCurrent;
-        const stickyTacosPrevious = isStickyGlobal && comparisonPeriod !== "last30"
-            ? stickyPreviousTotals.tacos
-            : mtdTacosPrevious;
 
         const metrics = {
             mtd_cost_of_ads: {
@@ -10281,8 +10289,12 @@ export default function DashboardPage() {
                 previous: mtdTacosPrevious,
             },
             sticky_tacos: {
-                current: actionTacosCurrent,
+                current: stickyTacosCurrent,
                 previous: stickyTacosPrevious,
+            },
+            marketplace_tacos: {
+                current: marketplaceTacosCurrent,
+                previous: marketplaceTacosPrevious,
             },
             sticky_target: {
                 current: stickyTargetHome,
@@ -10347,26 +10359,33 @@ export default function DashboardPage() {
                 if (!response.ok || !payload?.deltas) {
                     throw new Error(payload?.error || `Card delta request failed: ${response.status}`);
                 }
-                setBackendCardDeltas(payload.deltas);
+                if (controller.signal.aborted) return;
+                setBackendCardDeltaResult({
+                    deltas: payload.deltas,
+                    tacosInputs: {
+                        sticky_tacos: metrics.sticky_tacos,
+                        marketplace_tacos: metrics.marketplace_tacos,
+                    },
+                });
             })
-            .catch((error: unknown) => {
-                if (error instanceof DOMException && error.name === "AbortError") return;
-                setBackendCardDeltas({});
+            .catch(() => {
+                if (controller.signal.aborted) return;
+                setBackendCardDeltaResult(null);
             });
 
         return () => controller.abort();
     }, [
         shouldShowDummyUi,
-        comparisonPeriod,
-        dashboardActionSourceMetrics?.tacos,
         mtdCostOfAdsCurrentDisplay,
         mtdCostOfAdsPreviousDisplay,
         mtdCm2ProfitCurrentForDelta,
         mtdCm2ProfitPreviousForDelta,
         mtdTacosCurrent,
         mtdTacosPrevious,
-        isStickyGlobal,
-        stickyPreviousTotals.tacos,
+        stickyTacosCurrent,
+        stickyTacosPrevious,
+        marketplaceTacosCurrent,
+        marketplaceTacosPrevious,
         stickyTargetHome,
         stickyPreviousTargetHome,
         targets_mtdHome,
@@ -10384,6 +10403,14 @@ export default function DashboardPage() {
         shopifyPrevDeriv?.netSales,
     ]);
 
+    const getBackendTacosDelta = (key: BackendTacosMetric, current: number, previous: number) => {
+        const inputs = backendCardDeltaResult?.tacosInputs[key];
+        return inputs?.current === current && inputs.previous === previous
+            ? backendCardDeltas[key] ?? null
+            : null;
+    };
+    const stickyTacosDelta = getBackendTacosDelta("sticky_tacos", stickyTacosCurrent, stickyTacosPrevious);
+
     const mtdTacosDelta = shouldShowDummyUi
         ? dummyStatData.tacos.deltaPct
         : biSelectedRangeTotals
@@ -10398,8 +10425,6 @@ export default function DashboardPage() {
         : backendCardDeltas.mtd_tacos ?? null;
 
     const stickyKpiPreviousLabel = comparisonPeriod === "last30" ? "Previous 30 days" : prevLabel;
-    const useGlobalLast30Totals =
-        isStickyGlobal && comparisonPeriod === "last30";
     const stickyKpiItems = [
         {
             label: "Units",
@@ -10592,32 +10617,11 @@ export default function DashboardPage() {
 
         {
             label: "TACoS",
-            // MTD uses the monthly total; Global Last 30 Days uses its period row.
-            current: shouldShowDummyUi
-                ? dummyStatData.tacos.current
-                : useGlobalLast30Totals
-                    ? mtdTacosCurrent
-                : tacosFromDisplayedCardsForSummary,
-
-            previous: shouldShowDummyUi
-                ? dummyStatData.tacos.previous
-                : useGlobalLast30Totals
-                    ? mtdTacosPrevious
-                : isStickyGlobal && comparisonPeriod !== "last30"
-                    ? stickyPreviousTotals.tacos
-                    : mtdTacosPrevious,
-
-            // If current TACoS came from Action Items, use the backend batch
-            // result for that displayed current/previous pair.
+            current: shouldShowDummyUi ? dummyStatData.tacos.current : stickyTacosCurrent,
+            previous: shouldShowDummyUi ? dummyStatData.tacos.previous : stickyTacosPrevious,
             deltaPct: shouldShowDummyUi
                 ? dummyStatData.tacos.deltaPct
-                : useGlobalLast30Totals
-                    ? mtdTacosDelta
-                : comparisonPeriod === "last30"
-                    ? mtdTacosDelta
-                    : dashboardActionSourceMetrics?.tacos != null
-                    ? backendCardDeltas.sticky_tacos ?? null
-                    : null,
+                : stickyTacosDelta,
 
             inverseDelta: true,
             loading: !shouldShowDummyUi && (
@@ -13448,12 +13452,17 @@ export default function DashboardPage() {
         const formatter = key === "units" ? fmtInt : key === "tacos" ? fmtPct2 :
             (value: number) => formatDisplayAmount(value, label);
         const absolute = key === "promotions";
+        const current = displayValue(metric.current);
+        const previous = displayValue(metric.previous);
+        const deltaPct = metric.change_percentage == null
+            ? (key === "tacos" ? getBackendTacosDelta("marketplace_tacos", current, previous) : null)
+            : toNumber(metric.change_percentage);
 
         return {
             label,
-            current: displayValue(metric.current),
-            previous: displayValue(metric.previous),
-            deltaPct: metric.change_percentage == null ? null : toNumber(metric.change_percentage),
+            current,
+            previous,
+            deltaPct,
             loading: !shouldShowDummyUi && (loading || biLoading || last30Loading),
             formatter: showPercentage
                 ? (value: number) => formatCurrentAmountWithPct(value, toNumber(metric.current_percentage), label, absolute)
@@ -15689,6 +15698,7 @@ export default function DashboardPage() {
                                             unitContributorData={businessAnalysisUnitContributorData}
                                             currency={displayCurrency}
                                             comparisonPeriod={comparisonPeriod}
+                                            tacosDeltaPct={shouldShowDummyUi ? null : stickyTacosDelta}
 
                                             // Loader is handled once at Action Tab level
                                             loading={false}

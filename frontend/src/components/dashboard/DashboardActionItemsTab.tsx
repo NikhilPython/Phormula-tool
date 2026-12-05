@@ -1427,18 +1427,21 @@ function MetricFlipCard({
   snapshots,
   currency,
   unitContributorData,
+    tacosDeltaPct,
 }: {
   definition: MetricDefinition;
   snapshots: MonthSnapshot[];
   currency: string;
   unitContributorData: MonthlyMetricRow[];
+  tacosDeltaPct: number | null;
 }) {
   const format = makeFormatter(currency);
   const current = snapshots[snapshots.length - 1];
   const previous = snapshots[snapshots.length - 2];
   const currentValue = current.values[definition.key] ?? 0;
   const previousValue = previous?.values[definition.key];
-  const delta = percentageChange(currentValue, previousValue);
+  const isTacos = definition.key === "tacos";
+  const delta = isTacos ? tacosDeltaPct : percentageChange(currentValue, previousValue);
   const rawStatus = definition.key === "agedInventory180Plus" && delta !== null
     ? delta > 0
       ? "up"
@@ -1463,7 +1466,6 @@ function MetricFlipCard({
   const isNetSales = definition.key === "netSales";
   const isAsp = definition.key === "asp";
   const isCm2Profit = definition.key === "cm2Profit";
-  const isTacos = definition.key === "tacos";
   const isOtherExpense = definition.key === "platformFee";
   const isPromotionalRebate = definition.key === "promotionalRebates";
   const hasProductMovementAnalysis = isUnitsSold || isNetSales || isAsp;
@@ -1861,12 +1863,14 @@ export function BusinessAnalysisView({
   currency,
   loading,
   comparisonPeriod = "mtd",
+  tacosDeltaPct,
 }: {
   monthlyData: MonthlyMetricRow[];
   unitContributorData?: MonthlyMetricRow[];
   currency?: string;
   loading: boolean;
   comparisonPeriod?: "mtd" | "last30";
+  tacosDeltaPct: number | null;
 }) {
   const snapshots = useMemo(() => buildMonthlySnapshots(monthlyData), [monthlyData]);
 
@@ -1906,7 +1910,16 @@ export function BusinessAnalysisView({
     </div>
 
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      {metricDefinitions.map((definition) => <MetricFlipCard key={definition.key} definition={definition} snapshots={snapshots} currency={resolvedCurrency} unitContributorData={unitContributorData} />)}
+      {metricDefinitions.map((definition) => (
+        <MetricFlipCard
+          key={definition.key}
+          definition={definition}
+          snapshots={snapshots}
+          currency={resolvedCurrency}
+          unitContributorData={unitContributorData}
+          tacosDeltaPct={tacosDeltaPct}
+        />
+      ))}
     </div>
   </div>;
 }
