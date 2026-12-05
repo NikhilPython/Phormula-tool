@@ -3460,21 +3460,79 @@ export default function ReferralFeesDashboard(): JSX.Element {
 
         return { units, charged, applicable, variance, variancePerUnit };
       });
-    const totalUnits = comparableRows.reduce((sum, row) => sum + row.units, 0);
     const overchargedRows = comparableRows.filter((row) => row.variancePerUnit > 0.01);
     const underchargedRows = comparableRows.filter((row) => row.variancePerUnit < -0.01);
-    const accurateRows = comparableRows.filter((row) => Math.abs(row.variancePerUnit) <= 0.01);
     const overchargedAmount = overchargedRows.reduce(
       (sum, row) => sum + row.variance,
       0
     );
     const applicableFees = comparableRows.reduce((sum, row) => sum + row.applicable, 0);
     const netVariance = comparableRows.reduce((sum, row) => sum + row.variance, 0);
-    const unitsToReview = [...overchargedRows, ...underchargedRows].reduce(
-      (sum, row) => sum + row.units,
-      0
+
+    // Match the Excel export: reconcile each status group's quantities to the
+    // summary, allocate fees to individual units, then classify each unit.
+    const orderKey = (row: any) => JSON.stringify([
+      String(row?.order_id ?? "").trim(), String(row?.sku ?? "").trim(),
+    ]);
+    const fbaByOrder = new Map(
+      fbaOrders
+        .filter((row) => row?.order_id && row?.sku && row?.transaction_type !== "Refund")
+        .map((row) => [orderKey(row), row])
     );
-    const accurateUnits = accurateRows.reduce((sum, row) => sum + row.units, 0);
+    const allocateAmountByUnits = (value: number, units: number) => {
+      const count = Math.max(Math.round(units), 0);
+      if (!count) return [];
+      const totalCents = Math.round(value * 100);
+      const sign = totalCents < 0 ? -1 : 1;
+      const absoluteCents = Math.abs(totalCents);
+      const baseCents = Math.floor(absoluteCents / count);
+      const remainder = absoluteCents % count;
+      return Array.from({ length: count }, (_, index) =>
+        (sign * (baseCents + (index < remainder ? 1 : 0))) / 100
+      );
+    };
+
+    let totalUnits = 0;
+    let unitsToReview = 0;
+    let accurateUnits = 0;
+    for (const status of ["Accurate", "Undercharged", "Overcharged"] as const) {
+      const matchingRows = allOrdersByStatus.filter(
+        (row) => row?.Category === status && Object.keys(row).length > 1
+      );
+      const summaryRow = feeSummaryRows.find(
+        (row) => row.label === `Charge - ${status}`
+      );
+      const scaledUnits = scaleIntegerBreakdown(
+        matchingRows.map((row) => getDisplayUnits(row)),
+        summaryRow?.units ?? matchingRows.reduce((sum, row) => sum + getDisplayUnits(row), 0)
+      );
+
+      matchingRows.forEach((row, rowIndex) => {
+        const units = Math.max(Math.round(scaledUnits[rowIndex] ?? getDisplayUnits(row)), 0);
+        totalUnits += units;
+        if (!units) return;
+
+        const source = fbaByOrder.get(orderKey(row)) ?? row;
+        if (!hasNumericValue(source?.fbaanswer) || !hasNumericValue(source?.fba_fees)) return;
+        const applicableByUnit = allocateAmountByUnits(
+          Math.abs(toNumberSafe(source.fbaanswer)), units
+        );
+        const chargedByUnit = allocateAmountByUnits(
+          Math.abs(toNumberSafe(source.fba_fees)), units
+        );
+
+        for (let unitIndex = 0; unitIndex < units; unitIndex++) {
+          const difference = Math.round(
+            ((chargedByUnit[unitIndex] ?? 0) - (applicableByUnit[unitIndex] ?? 0)) * 100
+          ) / 100;
+          if (Math.abs(Math.round(difference * 100)) <= 1) {
+            accurateUnits += 1;
+          } else if (difference > 0.01) {
+            unitsToReview += 1;
+          }
+        }
+      });
+    }
     const overchargeRate = applicableFees > 0
       ? (overchargedAmount / applicableFees) * 100
       : overchargedAmount > 0 ? 100 : 0;
@@ -3496,7 +3554,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
         : Number.NaN,
       net_variance: comparableRows.length ? Number(netVariance.toFixed(2)) : Number.NaN,
     };
-  }, [fbaOrders]);
+  }, [allOrdersByStatus, fbaOrders, feeSummaryRows]);
 
 
   const skuColumns: ColumnDef<Row>[] = [
@@ -4108,14 +4166,14 @@ export default function ReferralFeesDashboard(): JSX.Element {
       description: `This focused view explains the referral-fee variance that triggered the Action Item for ${selectedPeriodLabel || "the selected period"}.`,
       metrics: [
         { label: "Potential overcharge", value: fmtCurrency(referralFeeInsight.overcharged_amount) },
-        { label: "Units to review", value: fmtInteger(referralFeeInsight.overcharged_units) },
+        { label: "Orders to review", value: fmtInteger(referralFeeInsight.overcharged_units) },
         { label: "Overcharge rate", value: `${referralFeeInsight.overcharge_rate_pct.toFixed(2)}%` },
-        { label: "Affected units", value: `${referralFeeInsight.affected_units_pct.toFixed(2)}%` },
+        { label: "Affected orders", value: `${referralFeeInsight.affected_units_pct.toFixed(2)}%` },
         { label: "Accurately charged", value: `${referralFeeInsight.accurate_units_pct.toFixed(2)}%` },
         { label: "Net fee variance", value: fmtCurrency(referralFeeInsight.net_variance) },
       ],
       whyItMatters:
-        "The action is raised when charged referral fees are above the calculated applicable fees. Reviewing the affected units helps separate genuine overcharges from expected fee differences.",
+        "The action is raised when charged referral fees are above the calculated applicable fees. Reviewing the affected orders helps separate genuine overcharges from expected fee differences.",
       recommendedAction:
         "Open the detailed analysis, review the affected products and orders, and confirm the fee basis before raising a reimbursement or support case.",
       triggerRule:
@@ -4440,14 +4498,14 @@ export default function ReferralFeesDashboard(): JSX.Element {
                     />
 
                     <SummaryMetricCard
-                      title="Units to review"
+                      title="Orders to review"
                       value={(
                         <div>
                           <div className="text-base font-semibold leading-none text-charcoal-500 sm:text-md">
                             {fmtInteger(reconciliationInsight.overchargedUnits)}
                           </div>
                           <div className="mt-2 text-xs font-medium text-charcoal-500 sm:text-sm">
-                            {reconciliationInsight.affectedUnitsRate.toFixed(2)}% of reconciled units
+                            {reconciliationInsight.affectedUnitsRate.toFixed(2)}% of reconciled orders
                           </div>
                         </div>
                       )}
@@ -4457,7 +4515,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
                     />
 
                     <SummaryMetricCard
-                      title="Accurately charged units"
+                      title="Accurately charged orders"
                       value={(
                         <div>
                           <div className="text-base font-semibold leading-none text-charcoal-500 sm:text-md">
@@ -4494,14 +4552,14 @@ export default function ReferralFeesDashboard(): JSX.Element {
                       valueClassName="mt-2"
                     />
                     <SummaryMetricCard
-                      title="Units to review"
+                      title="Orders to review"
                       value={(
                         <div>
                           <div className="text-base font-semibold leading-none text-charcoal-500 sm:text-md">
                             {Number.isFinite(fbaReconciliationInsight.unitsToReview) ? fmtInteger(fbaReconciliationInsight.unitsToReview) : "—"}
                           </div>
                           <div className="mt-2 text-xs font-medium text-charcoal-500 sm:text-sm">
-                            {Number.isFinite(fbaReconciliationInsight.affectedUnitsRate) ? `${fbaReconciliationInsight.affectedUnitsRate.toFixed(2)}% of estimated units` : "Applicable estimates unavailable"}
+                            {Number.isFinite(fbaReconciliationInsight.affectedUnitsRate) ? `${fbaReconciliationInsight.affectedUnitsRate.toFixed(2)}% of estimated orders` : "Applicable estimates unavailable"}
                           </div>
                         </div>
                       )}
@@ -4510,7 +4568,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
                       valueClassName="mt-2"
                     />
                     <SummaryMetricCard
-                      title="Accurately charged units"
+                      title="Accurately charged orders"
                       value={(
                         <div>
                           <div className="text-base font-semibold leading-none text-charcoal-500 sm:text-md">
