@@ -1,5 +1,6 @@
 import * as XLSX from "xlsx-js-style";
 import { saveAs } from "file-saver";
+import { expectedFbaFee, reconcileFbaAmounts } from "../fbaReconciliation";
 
 type Row = Record<string, any>;
 const money = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -9,26 +10,31 @@ const optionalNumber = (v: any): number | null =>
 /** API charged amounts are positive expenses. Never substitute them for estimates. */
 export function buildFbaReport(rows: Row[]) {
   const detail = rows.filter(r => r.order_id && r.sku && r.record_type !== "summary"
-    && r.fba_estimate_status !== "not_fulfillment_sale").map(r => {
+    && (r.fba_estimate_status !== "not_fulfillment_sale" || Number(r.fba_fees) !== 0)).map(r => {
     const refund = r.transaction_type === "Refund" || r.fba_estimate_status === "refund_credit_not_comparable";
-    const expected = optionalNumber(r.fbaanswer);
-    const charged = optionalNumber(r.fba_fees);
-    const difference = expected === null || charged === null ? null : money(charged - expected);
+    const baseExpected = expectedFbaFee(r);
+    const rawCharged = optionalNumber(r.fba_fees);
     const units = Number(r.fba_quantity ?? r.quantity ?? r.total_quantity ?? 0);
-    const roundingMatch = difference !== null &&
-      Math.abs(Math.round(difference * 100)) <= Math.max(Math.round(Math.abs(units)), 1);
+    const reconciled = reconcileFbaAmounts(baseExpected, rawCharged, units);
+    const expected = refund ? baseExpected : reconciled.applicable;
+    const charged = refund ? rawCharged : reconciled.charged;
+    const difference = refund ? null : reconciled.difference;
     return {
       order: String(r.order_id), sku: String(r.sku), product: String(r.product_name || r.sku),
-      units, expected, charged, difference,
+      units, expected, charged, difference, baseExpected,
       refund,
-      status: refund ? "Refund / credit" : difference === null ? "Needs data" : roundingMatch ? "Accurately Charged" : difference > 0 ? "Overcharged" : "Undercharged",
-      basis: ({
+      status: refund ? "Refund / credit" : difference === null ? "Needs data" : difference === 0 ? "Accurately Charged" : difference > 0 ? "Overcharged" : "Undercharged",
+      basis: (({
         amazon_measurements_2026_09_01_assumed_for_september: "Amazon explanation — September assumption",
         amazon_fee_preview_measurements_historical_estimate: "Amazon Fee Preview estimate",
         amazon_package_attributes_historical_estimate: "Amazon package attribute estimate",
         estimated_standard_fulfillment: "Catalog package estimate",
         refund_credit_not_comparable: "Transaction refund / credit",
-      } as Record<string, string>)[r.fba_estimate_status] || String(r.fba_estimate_status || "Package estimate"),
+        non_sale_fba_charge_not_comparable: "Non-sale FBA charge; no comparable shipment fee",
+        mcf_2026_standard_minimum_rate_estimate: "MCF Standard minimum rate; delivery speed not supplied",
+        mcf_2026_standard_rate_estimate: "MCF Standard shipment rate estimate",
+      } as Record<string, string>)[r.fba_estimate_status] || String(r.fba_estimate_status || "Package estimate"))
+        + (!refund && expected !== baseExpected ? " — lower charge accepted as FBA discount" : ""),
     };
   });
   const summarize = (items: typeof detail) => ({
@@ -57,7 +63,7 @@ export function exportFbaFeesExcel(options: {rows: Row[]; period: string; countr
       [`Amazon ${options.country.toUpperCase()} | FBA Fees | ${options.period}`],
       [options.company || "", "Phormula", options.currency],
       ["Expected uses shipped units. Net units = shipped units − returns. Charged FBA includes refund credits."],
-      ["Estimates exclude storage, inventory surcharges and program discounts. Verify variances before claiming."],
+      ["Lower net FBA charges are accepted as discounts. Estimates exclude storage and inventory surcharges."],
       ["Refunds are shown separately and are not fee variances. Refresh and download after updating product data."],
       headers, ...data,
     ]);

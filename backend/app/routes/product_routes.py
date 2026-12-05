@@ -24,6 +24,7 @@ from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
 from datetime import date, datetime, timezone
 from app.utils.fba_fee_calculator import (
     estimate_fba_fee, estimate_uk_fba_fee, estimate_delivery_chargeback,
+    estimate_us_mcf_fee, normalize_fba_ledger_row,
     number as fba_number, resolve_fba_measurements,
 )
 from app.utils.uk_referral_fee_calculator import calculate_uk_referral_fee
@@ -74,15 +75,19 @@ MONTHS = [
     "january", "february", "march", "april", "may", "june",
     "july", "august", "september", "october", "november", "december"
 ]
-EXPENSE_RECONCILIATION_CACHE_VERSION = "expense_reconciliation_v36_fba_delivery_and_uk_rates"
-UK_REFERRAL_CACHE_VERSION = "expense_reconciliation_v36_uk_fba_delivery_and_rates"
+EXPENSE_RECONCILIATION_CACHE_VERSION = "expense_reconciliation_v39_us_mcf_inventory_classification"
+UK_REFERRAL_CACHE_VERSION = "expense_reconciliation_v39_uk_inventory_classification"
 US_MINIMUM_REFERRAL_FEE_PER_UNIT = Decimal("0.30")
 _expense_reconciliation_locks = {}
 _expense_reconciliation_locks_guard = threading.Lock()
 
 
 def _reconciliation_cache_version(country):
-    if str(country or "").strip().lower() in {"uk", "global"}:
+    country = str(country or "").strip().lower()
+    if country == "global":
+        # Global combines both countries; either calculation changing must rebuild it.
+        return f"{EXPENSE_RECONCILIATION_CACHE_VERSION}__{UK_REFERRAL_CACHE_VERSION}"
+    if country == "uk":
         return UK_REFERRAL_CACHE_VERSION
     return EXPENSE_RECONCILIATION_CACHE_VERSION
 
@@ -211,7 +216,13 @@ def _recalculate_fba_source_fees(frame, user_id, country):
                 catalog[sku], {field: getattr(preview, field) for field in preview_fields},
             )
     amounts, reasons = [], []
-    for row in frame.to_dict("records"):
+    source_rows = [normalize_fba_ledger_row(row) for row in frame.to_dict("records")]
+    mcf_order_units = {}
+    for row in source_rows:
+        if str(row.get("description") or "").strip().lower() == "fbashipmentinjectionfulfillmentfee":
+            key = str(row.get("order_id") or "").strip()
+            mcf_order_units[key] = mcf_order_units.get(key, Decimal(0)) + (fba_number(row.get("quantity")) or Decimal(0))
+    for row in source_rows:
         quantity = fba_number(row.get("quantity"))
         sales = fba_number(row.get("product_sales"))
         price = sales / quantity if sales is not None and quantity and quantity > 0 else None
@@ -229,7 +240,14 @@ def _recalculate_fba_source_fees(frame, user_id, country):
                         not in {"", "none", "null", "nan", "0", "0.0"}), None)
         product = catalog.get(str(row.get("sku", "")).strip())
         channel = str(channel or (product or {}).get("fulfillment_channel") or "").strip().upper()
-        if marketplace == "A1F83G8C2ARO7P":
+        is_mcf = marketplace == "ATVPDKIKX0DER" and str(row.get("description") or "").strip().lower() == "fbashipmentinjectionfulfillmentfee"
+        if is_mcf:
+            amount, reason = estimate_us_mcf_fee(
+                product, quantity=quantity, shipped_on=shipped_on,
+                order_units=mcf_order_units.get(str(row.get("order_id") or "").strip()),
+                shipping_speed=row.get("shipping_speed_category"),
+            )
+        elif marketplace == "A1F83G8C2ARO7P":
             # UK low-price eligibility uses the VAT-inclusive item price after
             # item promotions, with free-delivery rebates offset separately.
             # Referral's fee base uses these same signed tax/promotion inputs.
@@ -248,14 +266,18 @@ def _recalculate_fba_source_fees(frame, user_id, country):
         # The importer includes ShippingChargeback in fba_fees. Compare the
         # same components, adding delivery once per row rather than per unit.
         sale = str(row.get("type") or "order").strip().lower() in {"order", "shipment", "shipped", "sale"}
-        if amount is not None and sale and channel in {"AMAZON", "AMAZON_EU", "AMAZON_NA", "AFN", "FBA"}:
-            delivery, delivery_basis = estimate_delivery_chargeback(row)
+        if reason == "not_fulfillment_sale" and (fba_number(row.get("fba_fees")) or Decimal(0)) != 0:
+            amount, reason = None, "non_sale_fba_charge_not_comparable"
+        if amount is not None and sale and not is_mcf and channel in {"AMAZON", "AMAZON_EU", "AMAZON_NA", "AFN", "FBA"}:
+            delivery, delivery_basis = estimate_delivery_chargeback(row, marketplace_id=marketplace)
             amount = float(Decimal(str(amount)) + Decimal(str(delivery)))
             if delivery:
                 reason += "; " + delivery_basis
         amounts.append(amount)
         reasons.append(reason)
     frame["fbaanswer"] = pd.Series(amounts, index=frame.index, dtype="float64")
+    for column in ("fba_fees", "other"):
+        frame[column] = [row.get(column, 0) for row in source_rows]
     frame["fba_unavailable_count"] = frame["fbaanswer"].isna().astype(int)
     frame["fba_estimate_status"] = reasons
     frame["fba_quantity"] = pd.to_numeric(frame.get("quantity", pd.Series(0, index=frame.index)), errors="coerce").fillna(0)
@@ -1197,15 +1219,15 @@ def _materialize_expense_reconciliation_table(
         sort=False,
     )
 
-    # Preserve the per-order unavailable flag for diagnostics, but count a
-    # missing expected fee as zero in SKU, status, and grand-total sums.
+    # Keep unavailable source estimates null in detail. Aggregate sums can
+    # retain known amounts, but an unknown rate must never become a zero fee.
     if status_source_df is not None and not status_source_df.empty:
         # Match the raw-status filtering above, including for other marketplaces.
         fba_source = raw_status.copy()
         fba_source["_expected"] = pd.to_numeric(
             fba_source["fbaanswer"], errors="coerce"
-        ).fillna(0)
-        fba_source.loc[fba_source["fba_unavailable_count"].gt(0), "_expected"] = 0.0
+        )
+        fba_source.loc[fba_source["fba_unavailable_count"].gt(0), "_expected"] = float("nan")
         by_product = fba_source.groupby(
             ["sku", "product_name"], dropna=False
         )["_expected"].sum()
@@ -4939,6 +4961,10 @@ def get_table_data(file_name):
 
 
 
+        # Repair legacy inventory entries before computing the category totals.
+        normalized_ledger = [normalize_fba_ledger_row(row) for row in df.to_dict("records")]
+        for column in ("fba_fees", "other"):
+            df[column] = [row.get(column, 0) for row in normalized_ledger]
         other_values = df["other"] if "other" in df.columns else pd.Series(0, index=df.index)
         df["other"] = pd.to_numeric(other_values, errors="coerce").fillna(0)
         other_total = float(df["other"].sum())

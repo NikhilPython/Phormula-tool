@@ -28,6 +28,7 @@ import SkuAgeingDonutChart, {
 import Button from "@/components/ui/button/Button";
 import { exportReferralFeesExcel } from "@/lib/excel/exportCurrentInventoryExcel";
 import { exportFbaFeesExcel } from "@/lib/excel/exportFbaFeesExcel";
+import { expectedFbaFee, reconcileFbaAmounts } from "@/lib/fbaReconciliation";
 import { useAppSelector } from "@/lib/store";
 import SummaryMetricCard from "@/components/dropdowns/SummaryMetricCard";
 import { motion, AnimatePresence } from "framer-motion";
@@ -3444,7 +3445,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
 
   const fbaFeeInsight = useMemo<FbaFeeInsight>(() => {
     const comparableRows = fbaOrders
-      .filter((row) => hasNumericValue(row?.fba_fees) && hasNumericValue(row?.fbaanswer))
+      .filter((row) => hasNumericValue(row?.fba_fees) && expectedFbaFee(row) !== null)
       .map((row) => {
         const units = Math.max(
           0,
@@ -3452,10 +3453,12 @@ export default function ReferralFeesDashboard(): JSX.Element {
             ? toNumberSafe(row.fba_quantity)
             : 0
         );
-        const charged = Math.abs(toNumberSafe(row.fba_fees));
-        const applicable = Math.abs(toNumberSafe(row.fbaanswer));
-
-        const variance = charged - applicable;
+        const reconciled = reconcileFbaAmounts(
+          Math.abs(expectedFbaFee(row)!), Math.abs(toNumberSafe(row.fba_fees)), units
+        );
+        const charged = reconciled.charged!;
+        const applicable = reconciled.applicable!;
+        const variance = reconciled.difference ?? 0;
         const variancePerUnit = units > 0 ? variance / units : variance;
 
         return { units, charged, applicable, variance, variancePerUnit };
@@ -3513,19 +3516,20 @@ export default function ReferralFeesDashboard(): JSX.Element {
         if (!units) return;
 
         const source = fbaByOrder.get(orderKey(row)) ?? row;
-        if (!hasNumericValue(source?.fbaanswer) || !hasNumericValue(source?.fba_fees)) return;
+        const sourceExpected = expectedFbaFee({ ...row, ...source });
+        if (sourceExpected === null || !hasNumericValue(source?.fba_fees)) return;
         const applicableByUnit = allocateAmountByUnits(
-          Math.abs(toNumberSafe(source.fbaanswer)), units
+          Math.abs(sourceExpected), units
         );
         const chargedByUnit = allocateAmountByUnits(
           Math.abs(toNumberSafe(source.fba_fees)), units
         );
 
         for (let unitIndex = 0; unitIndex < units; unitIndex++) {
-          const difference = Math.round(
-            ((chargedByUnit[unitIndex] ?? 0) - (applicableByUnit[unitIndex] ?? 0)) * 100
-          ) / 100;
-          if (Math.abs(Math.round(difference * 100)) <= 1) {
+          const difference = reconcileFbaAmounts(
+            applicableByUnit[unitIndex] ?? 0, chargedByUnit[unitIndex] ?? 0
+          ).difference ?? 0;
+          if (difference === 0) {
             accurateUnits += 1;
           } else if (difference > 0.01) {
             unitsToReview += 1;

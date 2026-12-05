@@ -2159,7 +2159,7 @@ def _flatten_transaction_to_row_core(
     )
     if (
         ttype_norm == "transfer" or is_liquidation
-        or (is_uk_marketplace and ttype_norm == "fbainventoryreimbursement")
+        or ttype_norm == "fbainventoryreimbursement"
     ):
         other = total_amount
         total_calc = other
@@ -2716,11 +2716,11 @@ def _flatten_transaction_to_rows(tx: Dict[str, Any]) -> List[Dict[str, Any]]:
         or str(marketplace.get("marketplaceName") or "").lower() == "amazon.co.uk"
     )
     row_type = str(tx.get("transactionType") or "").strip().casefold()
-    is_uk_inventory = is_uk and (
+    is_inventory_adjustment = (
         row_type == "fbainventoryreimbursement"
-        or (row_type == "servicefee" and "fbadisposal" in str(tx.get("description") or "").casefold())
+        or (is_uk and row_type == "servicefee" and "fbadisposal" in str(tx.get("description") or "").casefold())
     )
-    if is_uk_inventory:
+    if is_inventory_adjustment:
         try:
             item_amounts = [Decimal(str(item["totalAmount"]["currencyAmount"])) for item in items]
             transaction_amount = Decimal(str(tx["totalAmount"]["currencyAmount"]))
@@ -2741,7 +2741,7 @@ def _flatten_transaction_to_rows(tx: Dict[str, Any]) -> List[Dict[str, Any]]:
 
     for item_index, item in enumerate(items):
         item_transaction = (
-            {**tx, "totalAmount": item["totalAmount"]} if is_uk_inventory else tx
+            {**tx, "totalAmount": item["totalAmount"]} if is_inventory_adjustment else tx
         )
         row = _flatten_transaction_to_row_core(
             item_transaction,

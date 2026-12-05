@@ -220,20 +220,108 @@ def estimate_uk_fba_fee(product, *, quantity, unit_price, shipped_on,
     return float((base * surcharge).quantize(D("0.01"), rounding=ROUND_HALF_UP) * units), "uk_2026_package_rate_card_historical_estimate"
 
 
-def estimate_delivery_chargeback(row):
+def estimate_delivery_chargeback(row, *, marketplace_id=US_MARKETPLACE):
     """Delivery expense included by our FBA ledger importer, once per source row.
 
-    Prefer a separate chargeback component when supplied. Legacy reports merge
-    item and delivery promotions, so their net-delivery amount is an estimate;
-    it must not be derived from the charged FBA fee or forced to match it.
+    Prefer a separate chargeback component when supplied. US item promotions
+    do not reduce delivery charges: deduct only an explicit shipping rebate.
+    Legacy UK reports retain their existing net-delivery estimate.
     Shipping taxes are separate ledger components, not fulfilment charges.
     """
     for key in ("shipping_chargeback", "shipping_chargebacks"):
         if key in row and number(row.get(key)) is not None:
             return float(abs(number(row[key]))), "delivery_chargeback_component"
     shipping = number(row.get("shipping_credits")) or D(0)
+    shipping_rebate = number(row.get("shipping_promotional_rebates"))
+    if shipping_rebate is not None:
+        return float(max(shipping - abs(shipping_rebate), D(0))), "confirmed_net_delivery_chargeback"
+    if marketplace_id == US_MARKETPLACE:
+        return float(max(shipping, D(0))), "shipping_credit_delivery_chargeback"
     promotions = number(row.get("promotional_rebates")) or D(0)
     return float(max(shipping + min(promotions, D(0)), D(0))), "estimated_net_delivery_chargeback"
+
+
+def normalize_fba_ledger_row(row):
+    """Inventory recovery/clawbacks are signed other amounts, not shipment fees.
+
+    Repairs legacy imports without changing their recorded total or guessing
+    the direction of a reimbursement. New imports retain Amazon's signed total.
+    """
+    row = dict(row)
+    kind = str(row.get("type", row.get("transaction_type", "")) or "").replace(" ", "").lower()
+    if kind == "fbainventoryreimbursement":
+        row["other"] = float((number(row.get("other")) or D(0)) + (number(row.get("fba_fees")) or D(0)))
+        row["fba_fees"] = 0.0
+    return row
+
+
+def estimate_us_mcf_fee(product, *, quantity, shipped_on, order_units, shipping_speed=None):
+    """2026 US MCF standard-size public rates, independent of item sale price.
+
+    Sources: https://supplychain.amazon.com/docs/2026-rate-card (non-peak)
+    https://supplychain.amazon.com/docs/rate-card (2026 peak, page 2).
+    Fuel surcharge is 3.5% from May 2, 2026. With no recorded speed, return
+    the Standard minimum for discount acceptance only, not an overcharge claim.
+    Current package measurements remain historical estimates.
+    """
+    units, total_units = number(quantity), number(order_units)
+    if units is None or total_units is None or units <= 0 or total_units < units or any(
+        value != value.to_integral_value() for value in (units, total_units)
+    ):
+        return None, "invalid_mcf_quantity"
+    if isinstance(shipped_on, datetime):
+        shipped_on = shipped_on.date()
+    if not isinstance(shipped_on, date) or not date(2026, 1, 15) <= shipped_on <= date(2027, 1, 14):
+        return None, "unsupported_mcf_rate_date"
+    speed = str(shipping_speed or "").strip().lower()
+    if speed not in {"", "standard"}:
+        return None, "unsupported_mcf_shipping_speed"
+    if not product or product.get("marketplace_id") != US_MARKETPLACE:
+        return None, "missing_product_for_marketplace"
+    if str(product.get("product_type") or "").upper() not in NON_APPAREL_TYPES:
+        return None, "unsupported_product_type"
+    regulations = json_object(product.get("attributes")).get("supplier_declared_dg_hz_regulation") or []
+    if isinstance(regulations, dict):
+        regulations = [regulations]
+    if any(str(r.get("value", "")).lower() not in {"", "not_applicable", "none"}
+           for r in regulations if isinstance(r, dict)):
+        return None, "dangerous_goods_require_separate_rates"
+    product = resolve_fba_measurements(product)
+    dimensions = json_object(product.get("package_dimensions"))
+    sides = [_inches(dimensions.get(axis)) for axis in ("length", "width", "height")]
+    weight = _pounds(product.get("package_weight_value"), product.get("package_weight_unit"))
+    if any(side is None for side in sides) or weight is None:
+        return None, "missing_package_dimensions_or_weight"
+    longest, median, shortest = sorted(sides, reverse=True)
+    small = weight <= 1 and longest <= 15 and median <= 12 and shortest <= D("0.75")
+    shipping_weight = weight if small else max(weight, longest * median * shortest / D(139))
+    if not small and not (longest <= 18 and median <= 14 and shortest <= 8 and shipping_weight <= 20):
+        return None, "unsupported_mcf_size_or_weight"
+    peak = shipped_on >= date(2026, 10, 15)
+    small_rates = [
+        (4, ("7.53", "5.17", "4.29", "3.83") if peak else ("7.34", "4.98", "4.10", "3.64")),
+        (8, ("7.71", "5.29", "4.39", "3.92") if peak else ("7.51", "5.09", "4.19", "3.72")),
+        (12, ("8.38", "5.89", "4.93", "4.44") if peak else ("8.17", "5.68", "4.72", "4.23")),
+        (16, ("8.88", "6.12", "5.10", "4.60") if peak else ("8.66", "5.90", "4.88", "4.38")),
+    ]
+    large_rates = [
+        (4, ("7.80", "5.36", "4.64", "4.24") if peak else ("7.56", "5.12", "4.40", "4.00")),
+        (8, ("7.98", "5.49", "4.75", "4.34") if peak else ("7.72", "5.23", "4.49", "4.08")),
+        (12, ("8.89", "6.28", "5.18", "4.78") if peak else ("8.61", "6.00", "4.90", "4.50")),
+        (16, ("9.22", "6.55", "5.44", "4.99") if peak else ("8.93", "6.26", "5.15", "4.70")),
+        (32, ("10.97", "7.52", "6.23", "5.58") if peak else ("10.64", "7.19", "5.90", "5.25")),
+        (48, ("12.16", "8.54", "7.20", "6.36") if peak else ("11.75", "8.13", "6.79", "5.95")),
+    ]
+    band = min(int(total_units), 4) - 1
+    base = next((D(rates[band]) for limit, rates in (small_rates if small else large_rates)
+                 if shipping_weight * 16 <= limit), None)
+    if base is None:
+        base = D((("12.29", "8.67", "7.33", "6.49") if peak else
+                  ("11.75", "8.13", "6.79", "5.95"))[band])
+        base += D(("0.70", "0.65", "0.63", "0.63")[band]) * (shipping_weight - 3).to_integral_value(rounding=ROUND_CEILING)
+    surcharge = D("1.035") if shipped_on >= date(2026, 5, 2) else D(1)
+    fee = (base * surcharge).quantize(D("0.01"), rounding=ROUND_HALF_UP) * units
+    return float(fee), "mcf_2026_standard_rate_estimate" if speed else "mcf_2026_standard_minimum_rate_estimate"
 
 
 def estimate_fba_fee(product, *, quantity, unit_price, shipped_on, marketplace_id,
