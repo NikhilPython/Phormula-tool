@@ -4301,7 +4301,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
                   }}
                 />
 
-                <div className="relative z-10 px-5 py-6 sm:px-7 sm:py-7 lg:px-9 lg:py-8">
+                <div className="relative z-10 px-5 pt-6 pb-3 sm:px-7 sm:pt-7 sm:pb-4 lg:px-9 lg:pt-8 lg:pb-4">
 
                   {/* =====================================================
     TOP AREA
@@ -4474,7 +4474,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
                     />
                   </div>
                 </div>
-                <div className="relative z-10 mt-2 border-t border-[#CFE8DF] px-5 py-6 sm:px-7 sm:py-7 lg:px-9 lg:py-8">
+                <div className="relative z-10 px-5 pt-3 pb-6 sm:px-7 sm:pt-4 sm:pb-7 lg:px-9 lg:pt-4 lg:pb-8">
                   <h3 className="text-lg font-semibold text-charcoal-500">FBA Fees</h3>
                   <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-3">
                     <SummaryMetricCard
