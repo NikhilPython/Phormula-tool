@@ -3438,6 +3438,59 @@ export default function ReferralFeesDashboard(): JSX.Element {
     return reconciledRows.map((row) => row._isTotal ? { ...row, units: includedUnits } : row);
   }, [skuwiseRows, skuMonthlyRows, skuMonthlySummary, reconciledUnitsBySku]);
 
+  const fbaFeeInsight = useMemo<ReferralFeeInsight>(() => {
+    const comparableRows = (skuTableAll as any[]).filter(
+      (row) => !row._isTotal && Number.isFinite(Number(row.fba_applicable))
+    );
+    const totalUnits = comparableRows.reduce(
+      (sum, row) => sum + Math.max(0, toNumberSafe(row.units)),
+      0
+    );
+    const overchargedRows = comparableRows.filter(
+      (row) => toNumberSafe(row.fba_charged) - toNumberSafe(row.fba_applicable) > 0.01
+    );
+    const overchargedAmount = overchargedRows.reduce(
+      (sum, row) => sum + Math.max(0, toNumberSafe(row.fba_charged) - toNumberSafe(row.fba_applicable)),
+      0
+    );
+    const applicableFees = comparableRows.reduce(
+      (sum, row) => sum + toNumberSafe(row.fba_applicable),
+      0
+    );
+    const netVariance = comparableRows.reduce(
+      (sum, row) => sum + toNumberSafe(row.fba_charged) - toNumberSafe(row.fba_applicable),
+      0
+    );
+    const overchargedUnits = overchargedRows.reduce(
+      (sum, row) => sum + Math.max(0, toNumberSafe(row.units)),
+      0
+    );
+    const accurateUnits = comparableRows
+      .filter((row) => Math.abs(toNumberSafe(row.fba_charged) - toNumberSafe(row.fba_applicable)) <= 0.01)
+      .reduce((sum, row) => sum + Math.max(0, toNumberSafe(row.units)), 0);
+    const overchargeRate = applicableFees > 0
+      ? (overchargedAmount / applicableFees) * 100
+      : overchargedAmount > 0 ? 100 : 0;
+
+    return {
+      status: overchargedAmount <= 0.01
+        ? "clear"
+        : overchargeRate <= 2
+          ? "low"
+          : overchargeRate <= 5 ? "review" : "action",
+      overcharged_amount: comparableRows.length ? Number(overchargedAmount.toFixed(2)) : Number.NaN,
+      overcharged_units: comparableRows.length ? Math.round(overchargedUnits) : Number.NaN,
+      overcharge_rate_pct: comparableRows.length ? Number(overchargeRate.toFixed(2)) : Number.NaN,
+      affected_units_pct: comparableRows.length && totalUnits > 0
+        ? Number(((overchargedUnits / totalUnits) * 100).toFixed(2))
+        : Number.NaN,
+      accurate_units_pct: comparableRows.length && totalUnits > 0
+        ? Number(((accurateUnits / totalUnits) * 100).toFixed(2))
+        : Number.NaN,
+      net_variance: comparableRows.length ? Number(netVariance.toFixed(2)) : Number.NaN,
+    };
+  }, [skuTableAll]);
+
 
   const skuColumns: ColumnDef<Row>[] = [
     { key: "sku", header: "SKU" },
@@ -3821,7 +3874,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
     if (referralFeeInsight.status === "clear") {
       return {
         label: "No action needed",
-        title: "Your referral fees are reconciled",
+        title: "Your Referral Fees are reconciled",
         message:
           "We found no referral fee overcharges for this period. Fees charged align with our calculated applicable fees, so there is nothing you need to action right now.",
         accent: "#5EA68E",
@@ -3838,7 +3891,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
     if (referralFeeInsight.status === "low") {
       return {
         label: "No immediate action needed",
-        title: "Your referral fees are broadly on track",
+        title: "Your Referral Fees are broadly on track",
         message: `We found ${fmtCurrency(overchargedAmount)} in potential overcharges, equal to ${overchargeRate.toFixed(2)}% of applicable referral fees. The value is within a low-variance range, so no immediate action is required.`,
         accent: "#5EA68E",
         surface: "#EEF8F4",
@@ -3881,6 +3934,94 @@ export default function ReferralFeesDashboard(): JSX.Element {
       netVariance,
     };
   }, [fmtCurrency, referralFeeInsight]);
+
+  const fbaReconciliationInsight = useMemo(() => {
+    const overchargedAmount = fbaFeeInsight.overcharged_amount;
+    const overchargedUnits = fbaFeeInsight.overcharged_units;
+    const overchargeRate = fbaFeeInsight.overcharge_rate_pct;
+    const affectedUnitsRate = fbaFeeInsight.affected_units_pct;
+    const accurateUnitsRate = fbaFeeInsight.accurate_units_pct;
+    const netVariance = fbaFeeInsight.net_variance;
+    const hasEstimate = Number.isFinite(overchargedAmount);
+
+    if (!hasEstimate) {
+      return {
+        label: "Estimate unavailable",
+        title: "FBA fee estimates are unavailable",
+        message: "There are no product rows with an applicable FBA fee estimate for this period.",
+        accent: "#64748B",
+        surface: "#F1F5F9",
+        overchargedAmount,
+        overchargedUnits,
+        overchargeRate,
+        affectedUnitsRate,
+        accurateUnitsRate,
+        netVariance,
+      };
+    }
+
+    if (fbaFeeInsight.status === "clear") {
+      return {
+        label: "No action needed",
+        title: "Your FBA fees are reconciled",
+        message: "We found no FBA fee overcharges for this period. Fees charged align with the applicable estimates for products with available measurements.",
+        accent: "#5EA68E",
+        surface: "#EEF8F4",
+        overchargedAmount,
+        overchargedUnits,
+        overchargeRate,
+        affectedUnitsRate,
+        accurateUnitsRate,
+        netVariance,
+      };
+    }
+
+    if (fbaFeeInsight.status === "low") {
+      return {
+        label: "No immediate action needed",
+        title: "Your FBA fees are broadly on track",
+        message: `We found ${fmtCurrency(overchargedAmount)} in potential overcharges, equal to ${overchargeRate.toFixed(2)}% of applicable FBA fees. The value is within a low-variance range, so no immediate action is required.`,
+        accent: "#5EA68E",
+        surface: "#EEF8F4",
+        overchargedAmount,
+        overchargedUnits,
+        overchargeRate,
+        affectedUnitsRate,
+        accurateUnitsRate,
+        netVariance,
+      };
+    }
+
+    if (fbaFeeInsight.status === "review") {
+      return {
+        label: "Review recommended",
+        title: "Some FBA fees may need review",
+        message: `Potential FBA fee overcharges total ${fmtCurrency(overchargedAmount)} across ${fmtInteger(overchargedUnits)} units. Review the affected products and orders to confirm the fee basis.`,
+        accent: "#C58A16",
+        surface: "#FFF8E1",
+        overchargedAmount,
+        overchargedUnits,
+        overchargeRate,
+        affectedUnitsRate,
+        accurateUnitsRate,
+        netVariance,
+      };
+    }
+
+    return {
+      label: "Action recommended",
+      title: "FBA fee overcharges need attention",
+      message: `Fees charged are materially above the applicable FBA estimates. We found ${fmtCurrency(overchargedAmount)} in potential overcharges across ${fmtInteger(overchargedUnits)} units. Open the detailed analysis to identify affected products and orders.`,
+      accent: "#B75A5A",
+      surface: "#FEF2F2",
+      overchargedAmount,
+      overchargedUnits,
+      overchargeRate,
+      affectedUnitsRate,
+      accurateUnitsRate,
+      netVariance,
+    };
+  }, [fmtCurrency, fbaFeeInsight]);
 
   const selectedPeriodLabel = useMemo(() => {
     if (range === "yearly") return year;
@@ -4260,6 +4401,81 @@ export default function ReferralFeesDashboard(): JSX.Element {
                           </div>
                           <div className="mt-2 text-xs font-medium text-charcoal-500 sm:text-sm">
                             Net fee variance: {fmtCurrency(reconciliationInsight.netVariance)}
+                          </div>
+                        </div>
+                      )}
+                      className="border border-[#75BBDA] border-t-4 border-t-[#75BBDA] bg-white/90 px-5 py-5 backdrop-blur"
+                      titleClassName="text-xs text-charcoal-500 sm:text-sm"
+                      valueClassName="mt-2"
+                    />
+                  </div>
+                </div>
+                <div className="relative z-10 mt-2 px-5 py-6 sm:px-7 sm:py-7 lg:px-9 lg:py-8">
+                  <div className="relative">
+                    <div className="min-w-0 w-full">
+                      <div className="min-w-0 w-full">
+                        <div
+                          className="inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold"
+                          style={{ color: fbaReconciliationInsight.accent, backgroundColor: fbaReconciliationInsight.surface }}
+                        >
+                          <span className="h-2 w-2 rounded-full" style={{ backgroundColor: fbaReconciliationInsight.accent }} />
+                          {fbaReconciliationInsight.label}
+                        </div>
+                        <h2
+                          className="mt-2 text-[24px] font-bold leading-tight tracking-[-0.025em] sm:text-[28px] lg:pr-[250px] lg:text-[31px]"
+                          style={{ color: fbaReconciliationInsight.accent }}
+                        >
+                          {fbaReconciliationInsight.title}
+                        </h2>
+                        <p className="mt-3 w-full whitespace-normal text-sm leading-6 text-charcoal-500 sm:leading-7">
+                          {fbaReconciliationInsight.message}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-7 grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <SummaryMetricCard
+                      title="Potential overcharge"
+                      value={(
+                        <div>
+                          <div className="text-base font-semibold leading-none text-charcoal-500 sm:text-md">
+                            {Number.isFinite(fbaReconciliationInsight.overchargedAmount) ? fmtCurrency(fbaReconciliationInsight.overchargedAmount) : "—"}
+                          </div>
+                          <div className="mt-2 text-xs font-medium text-charcoal-500 sm:text-sm">
+                            {Number.isFinite(fbaReconciliationInsight.overchargeRate) ? `${fbaReconciliationInsight.overchargeRate.toFixed(2)}% of applicable FBA fees` : "Applicable estimates unavailable"}
+                          </div>
+                        </div>
+                      )}
+                      className="border border-[#B75A5A] border-t-4 border-t-[#B75A5A] bg-white/90 px-5 py-5 backdrop-blur"
+                      titleClassName="text-xs text-charcoal-500 sm:text-sm"
+                      valueClassName="mt-2"
+                    />
+                    <SummaryMetricCard
+                      title="Units to review"
+                      value={(
+                        <div>
+                          <div className="text-base font-semibold leading-none text-charcoal-500 sm:text-md">
+                            {Number.isFinite(fbaReconciliationInsight.overchargedUnits) ? fmtInteger(fbaReconciliationInsight.overchargedUnits) : "—"}
+                          </div>
+                          <div className="mt-2 text-xs font-medium text-charcoal-500 sm:text-sm">
+                            {Number.isFinite(fbaReconciliationInsight.affectedUnitsRate) ? `${fbaReconciliationInsight.affectedUnitsRate.toFixed(2)}% of estimated units` : "Applicable estimates unavailable"}
+                          </div>
+                        </div>
+                      )}
+                      className="border border-[#FDD36F] border-t-4 border-t-[#FDD36F] bg-white/90 px-5 py-5 backdrop-blur"
+                      titleClassName="text-xs text-charcoal-500 sm:text-sm"
+                      valueClassName="mt-2"
+                    />
+                    <SummaryMetricCard
+                      title="Accurately charged units"
+                      value={(
+                        <div>
+                          <div className="text-base font-semibold leading-none text-charcoal-500 sm:text-md">
+                            {Number.isFinite(fbaReconciliationInsight.accurateUnitsRate) ? `${fbaReconciliationInsight.accurateUnitsRate.toFixed(2)}%` : "—"}
+                          </div>
+                          <div className="mt-2 text-xs font-medium text-charcoal-500 sm:text-sm">
+                            Net fee variance: {Number.isFinite(fbaReconciliationInsight.netVariance) ? fmtCurrency(fbaReconciliationInsight.netVariance) : "—"}
                           </div>
                         </div>
                       )}
