@@ -28,7 +28,7 @@ import SkuAgeingDonutChart, {
 import Button from "@/components/ui/button/Button";
 import { exportReferralFeesExcel } from "@/lib/excel/exportCurrentInventoryExcel";
 import { exportFbaFeesExcel } from "@/lib/excel/exportFbaFeesExcel";
-import { expectedFbaFee, reconcileFbaAmounts } from "@/lib/fbaReconciliation";
+import { reconcileFbaAmounts } from "@/lib/fbaReconciliation";
 import { useAppSelector } from "@/lib/store";
 import SummaryMetricCard from "@/components/dropdowns/SummaryMetricCard";
 import { motion, AnimatePresence } from "framer-motion";
@@ -3445,7 +3445,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
 
   const fbaFeeInsight = useMemo<FbaFeeInsight>(() => {
     const comparableRows = fbaOrders
-      .filter((row) => hasNumericValue(row?.fba_fees) && expectedFbaFee(row) !== null)
+      .filter((row) => hasNumericValue(row?.fba_fees) && hasNumericValue(row?.fbaanswer))
       .map((row) => {
         const units = Math.max(
           0,
@@ -3454,7 +3454,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
             : 0
         );
         const reconciled = reconcileFbaAmounts(
-          Math.abs(expectedFbaFee(row)!), Math.abs(toNumberSafe(row.fba_fees)), units
+          Math.abs(toNumberSafe(row.fbaanswer)), Math.abs(toNumberSafe(row.fba_fees)), units
         );
         const charged = reconciled.charged!;
         const applicable = reconciled.applicable!;
@@ -3516,10 +3516,9 @@ export default function ReferralFeesDashboard(): JSX.Element {
         if (!units) return;
 
         const source = fbaByOrder.get(orderKey(row)) ?? row;
-        const sourceExpected = expectedFbaFee({ ...row, ...source });
-        if (sourceExpected === null || !hasNumericValue(source?.fba_fees)) return;
+        if (!hasNumericValue(source?.fbaanswer) || !hasNumericValue(source?.fba_fees)) return;
         const applicableByUnit = allocateAmountByUnits(
-          Math.abs(sourceExpected), units
+          Math.abs(toNumberSafe(source.fbaanswer)), units
         );
         const chargedByUnit = allocateAmountByUnits(
           Math.abs(toNumberSafe(source.fba_fees)), units

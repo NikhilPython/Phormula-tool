@@ -1,23 +1,3 @@
-/** Read an estimate without treating missing pricing or non-sale fees as zero. */
-export function expectedFbaFee(row: Record<string, any>): number | null {
-  const raw = row.fbaanswer;
-  if (raw == null || String(raw).trim() === "" || !Number.isFinite(Number(raw))) return null;
-  const status = String(row.fba_estimate_status ?? "");
-  if (Number(row.fba_unavailable_count) > 0 ||
-      /missing_|invalid_|unsupported_|unrecognized_|dangerous_goods|non_sale_fba_charge_not_comparable/.test(status)) return null;
-  const amount = Number(raw);
-  const charged = Number(row.fba_fees);
-  // Standard is a minimum when the MCF delivery speed was not supplied.
-  // A charge above it needs its service level, rather than an overcharge claim.
-  if (status.includes("mcf_2026_standard_minimum_rate_estimate") &&
-      Number.isFinite(charged) && Math.round((charged - amount) * 100) >
-        Math.max(Math.round(Math.abs(Number(row.fba_quantity ?? row.quantity ?? 1))), 1)) return null;
-  if (amount === 0 && Number.isFinite(charged) && charged !== 0 &&
-      (status === "not_fulfillment_sale" ||
-       (!status && row.product_sales != null && Number(row.product_sales) === 0))) return null;
-  return amount;
-}
-
 /** Apply report rounding and accept lower FBA charges as discounts.
  * Source ledger amounts and independent rate-card estimates remain unchanged.
  */

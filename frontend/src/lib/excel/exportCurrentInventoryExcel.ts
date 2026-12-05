@@ -1,7 +1,7 @@
 import * as XLSX from "xlsx-js-style";
 import ExcelJS from "exceljs";
 import { saveAs } from "file-saver";
-import { expectedFbaFee, reconcileFbaAmounts } from "../fbaReconciliation";
+import { reconcileFbaAmounts } from "../fbaReconciliation";
 
 /* =========================
    Currency helpers
@@ -1897,14 +1897,14 @@ export function exportReferralFeesExcel({
   );
   const getFbaValues = (row: Record<string, any>) => {
     const source = fbaByOrder.get(orderKey(row)) ?? row;
-    const applicable = expectedFbaFee({ ...row, ...source }) ?? Number.NaN;
+    const applicable = expectedFulfillmentNumber(source.fbaanswer);
     const charged = toNumberLoose(source.fba_fees);
     const difference = Number.isFinite(applicable) && charged !== null
       ? Math.round((charged - applicable) * 100) / 100 : null;
     return { applicable, charged, difference };
   };
   const getFbaStatus = (difference: number | null) => difference === null
-    ? "Needs data" : Math.round(difference * 100) <= 1
+    ? "Unavailable" : Math.round(difference * 100) <= 1
       ? "Ok" : "Overcharged";
   const hasFbaVariance = (row: Record<string, any>) => {
     const { applicable, charged, difference } = getFbaValues(row);
@@ -2153,6 +2153,22 @@ export function exportReferralFeesExcel({
   const correctedSummaryChargedTotal = feeSummaryRows
     .filter((row) => !isReferralTotalLabel(row.label))
     .reduce((total, row) => total + getSummaryCharged(row), 0);
+  // Product-wise reports net period fees; status rows describe shipment fees.
+  // Show their net adjustment explicitly instead of replacing a net grand total
+  // with the sum of gross shipment charges.
+  const productReferralTotal = productRows.length
+    ? aggregateReferralProductRows(productRows, cardSummary).slice(-1)[0] : undefined;
+  const summaryTotalSource = feeSummaryRows.find((row) => isReferralTotalLabel(row.label));
+  const summaryReferralApplicable = productReferralTotal
+    ? referralNumber(productReferralTotal[5])
+    : firstReferralNumber(cardSummary.refFeesApplicable, summaryTotalSource?.refFeesApplicable,
+        feeSummaryRows.filter((row) => !isReferralTotalLabel(row.label))
+          .reduce((sum, row) => sum + referralNumber(row.refFeesApplicable), 0));
+  const summaryReferralCharged = productReferralTotal
+    ? referralNumber(productReferralTotal[6])
+    : firstReferralNumber(cardSummary.refFeesApplied, summaryTotalSource?.refFeesCharged,
+        correctedSummaryChargedTotal);
+  const adjustmentLabel = "Net fee adjustments";
   const getSummaryDifference = (row: ReferralFeeSummaryExportRow) => {
     const label = String(row.label ?? "").trim().toLowerCase();
     const applicable = referralNumber(row.refFeesApplicable);
@@ -2162,18 +2178,28 @@ export function exportReferralFeesExcel({
 
     if (label === "charge - undercharged") return -absoluteDifference;
     if (label === "charge - overcharged") return absoluteDifference;
+    if (label === adjustmentLabel.toLowerCase()) return Math.round((charged - applicable) * 100) / 100;
     return 0;
   };
-  const correctedSummaryDifferenceTotal = feeSummaryRows
-    .filter((row) => !isReferralTotalLabel(row.label))
-    .reduce((total, row) => total + getSummaryDifference(row), 0);
   const visibleSummaryRows = feeSummaryRows.filter((row) => {
     const label = String(row.label ?? "").toLowerCase().replace(/[^a-z]/g, "");
-    return !["chargenoreferallfee", "chargenoreferralfee", "chargenoreferralfees"].includes(label);
+    return !["chargenoreferallfee", "chargenoreferralfee", "chargenoreferralfees", "netfeeadjustments"].includes(label);
   });
+  const shipmentSummaryRows = visibleSummaryRows.filter((row) => !isReferralTotalLabel(row.label));
+  const applicableAdjustment = Math.round((summaryReferralApplicable - shipmentSummaryRows
+    .reduce((sum, row) => sum + referralNumber(row.refFeesApplicable), 0)) * 100) / 100;
+  const chargedAdjustment = Math.round((summaryReferralCharged - shipmentSummaryRows
+    .reduce((sum, row) => sum + getSummaryCharged(row), 0)) * 100) / 100;
+  if (applicableAdjustment !== 0 || chargedAdjustment !== 0) {
+    const totalIndex = visibleSummaryRows.findIndex((row) => isReferralTotalLabel(row.label));
+    visibleSummaryRows.splice(totalIndex < 0 ? visibleSummaryRows.length : totalIndex, 0, {
+      label: adjustmentLabel, units: 0, sales: 0,
+      refFeesApplicable: applicableAdjustment, refFeesCharged: chargedAdjustment,
+    });
+  }
   const fbaStatusLabels: Record<string, string> = {
     Accurate: "Ok", Undercharged: "Undercharged", Overcharged: "Overcharged",
-    "Needs data": "Needs data",
+    "Needs data": "Unavailable",
   };
   const summaryFbaStatus = (label: string) => {
     const status = label.replace(/^Charge\s*-\s*/i, "").trim();
@@ -2192,16 +2218,12 @@ export function exportReferralFeesExcel({
     isReferralTotalLabel(row.label) ? sum : sum + Math.round(referralNumber(row.units)), 0);
   const summaryRows = visibleSummaryRows.map((row) => {
     const isTotal = isReferralTotalLabel(row.label);
-    const applicable = referralNumber(
-      isTotal
-        ? cardSummary.refFeesApplicable ?? row.refFeesApplicable
-        : row.refFeesApplicable
-    );
+    const applicable = referralNumber(isTotal ? summaryReferralApplicable : row.refFeesApplicable);
     const charged = referralNumber(
-      isTotal ? correctedSummaryChargedTotal : getSummaryCharged(row)
+      isTotal ? summaryReferralCharged : getSummaryCharged(row)
     );
     const difference = isTotal
-      ? Math.round(correctedSummaryDifferenceTotal * 100) / 100
+      ? Math.round((summaryReferralCharged - summaryReferralApplicable) * 100) / 100
       : getSummaryDifference(row);
     const status = summaryFbaStatus(String(row.label ?? ""));
     const fba = summarizeReferralFbaRows(isTotal ? exportedOrderRows

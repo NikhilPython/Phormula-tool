@@ -1,6 +1,6 @@
 import * as XLSX from "xlsx-js-style";
 import { saveAs } from "file-saver";
-import { expectedFbaFee, reconcileFbaAmounts } from "../fbaReconciliation";
+import { reconcileFbaAmounts } from "../fbaReconciliation";
 
 type Row = Record<string, any>;
 const money = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -10,9 +10,9 @@ const optionalNumber = (v: any): number | null =>
 /** API charged amounts are positive expenses. Never substitute them for estimates. */
 export function buildFbaReport(rows: Row[]) {
   const detail = rows.filter(r => r.order_id && r.sku && r.record_type !== "summary"
-    && (r.fba_estimate_status !== "not_fulfillment_sale" || Number(r.fba_fees) !== 0)).map(r => {
+    && r.fba_estimate_status !== "not_fulfillment_sale").map(r => {
     const refund = r.transaction_type === "Refund" || r.fba_estimate_status === "refund_credit_not_comparable";
-    const baseExpected = expectedFbaFee(r);
+    const baseExpected = optionalNumber(r.fbaanswer);
     const rawCharged = optionalNumber(r.fba_fees);
     const units = Number(r.fba_quantity ?? r.quantity ?? r.total_quantity ?? 0);
     const reconciled = reconcileFbaAmounts(baseExpected, rawCharged, units);
@@ -30,9 +30,6 @@ export function buildFbaReport(rows: Row[]) {
         amazon_package_attributes_historical_estimate: "Amazon package attribute estimate",
         estimated_standard_fulfillment: "Catalog package estimate",
         refund_credit_not_comparable: "Transaction refund / credit",
-        non_sale_fba_charge_not_comparable: "Non-sale FBA charge; no comparable shipment fee",
-        mcf_2026_standard_minimum_rate_estimate: "MCF Standard minimum rate; delivery speed not supplied",
-        mcf_2026_standard_rate_estimate: "MCF Standard shipment rate estimate",
       } as Record<string, string>)[r.fba_estimate_status] || String(r.fba_estimate_status || "Package estimate"))
         + (!refund && expected !== baseExpected ? " — lower charge accepted as FBA discount" : ""),
     };
