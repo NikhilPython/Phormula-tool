@@ -3955,7 +3955,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
 
     if (referralFeeInsight.status === "low") {
       return {
-        label: "No immediate action needed",
+        label: "No Immediate Action Needed",
         title: "Your Referral Fees are broadly on track",
         message: `We found ${fmtCurrency(overchargedAmount)} in potential overcharges, equal to ${overchargeRate.toFixed(2)}% of applicable referral fees. The value is within a low-variance range, so no immediate action is required.`,
         accent: "#5EA68E",
@@ -3972,7 +3972,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
     if (referralFeeInsight.status === "review") {
       return {
         label: "Review recommended",
-        title: "A referral fee variance is worth reviewing",
+        title: "A Referral Fee Variance is worth reviewing",
         message: `Potential overcharges total ${fmtCurrency(overchargedAmount)}, or ${overchargeRate.toFixed(2)}% of applicable referral fees. Review the affected products and orders to confirm whether follow-up is needed.`,
         accent: "#C58A16",
         surface: "#FFF8E1",
@@ -3986,8 +3986,8 @@ export default function ReferralFeesDashboard(): JSX.Element {
     }
 
     return {
-      label: "Action recommended",
-      title: "Referral fee overcharges need attention",
+      label: "Action Recommended",
+      title: "Referral Fee overcharges need attention",
       message: `Fees charged are materially above our calculated applicable fees. We found ${fmtCurrency(overchargedAmount)} in potential overcharges across ${fmtInteger(overchargedUnits)} units. Open the detailed analysis to identify the affected products and orders.`,
       accent: "#B75A5A",
       surface: "#FEF2F2",
@@ -4043,7 +4043,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
 
     if (fbaFeeInsight.status === "low") {
       return {
-        label: "No immediate action needed",
+        label: "No Immediate Action Needed",
         title: "Your FBA fees are broadly on track",
         message: `We found ${fmtCurrency(overchargedAmount)} in potential overcharges, equal to ${overchargeRate.toFixed(2)}% of applicable FBA fees. The value is within a low-variance range, so no immediate action is required.`,
         accent: "#5EA68E",
@@ -4059,7 +4059,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
 
     if (fbaFeeInsight.status === "review") {
       return {
-        label: "Review recommended",
+        label: "Review Recommended",
         title: "Some FBA fees may need review",
         message: `FBA fees differ from applicable estimates across ${fmtInteger(unitsToReview)} units, with ${fmtCurrency(overchargedAmount)} in potential overcharges. Review the affected products and orders to confirm the fee basis.`,
         accent: "#C58A16",
@@ -4074,8 +4074,8 @@ export default function ReferralFeesDashboard(): JSX.Element {
     }
 
     return {
-      label: "Action recommended",
-      title: "FBA fee overcharges need attention",
+      label: "Action Recommended",
+      title: "FBA Fee overcharges need attention",
       message: `FBA fees differ materially from applicable estimates across ${fmtInteger(unitsToReview)} units, with ${fmtCurrency(overchargedAmount)} in potential overcharges. Open the detailed analysis to identify affected products and orders.`,
       accent: "#B75A5A",
       surface: "#FEF2F2",
@@ -4127,14 +4127,14 @@ export default function ReferralFeesDashboard(): JSX.Element {
       ? `FBA Fees: ${fmtCurrency(fbaReconciliationInsight.overchargedAmount)} in potential overcharges (${fbaReconciliationInsight.overchargeRate.toFixed(2)}% of applicable fees).`
       : "FBA Fees: applicable fee estimates are unavailable for this period.";
     const style = overallStatus === "action"
-      ? { label: "Action recommended", accent: "#B75A5A", surface: "#FEF2F2" }
+      ? { label: "Action Recommended", accent: "#B75A5A", surface: "#FEF2F2" }
       : overallStatus === "review"
-        ? { label: "Review recommended", accent: "#C58A16", surface: "#FFF8E1" }
+        ? { label: "Review Recommended", accent: "#C58A16", surface: "#FFF8E1" }
         : overallStatus === "unavailable"
-          ? { label: "Some estimates unavailable", accent: "#64748B", surface: "#F1F5F9" }
+          ? { label: "Some Estimates Unavailable", accent: "#64748B", surface: "#F1F5F9" }
           : overallStatus === "low"
-            ? { label: "No immediate action needed", accent: "#5EA68E", surface: "#EEF8F4" }
-            : { label: "No action needed", accent: "#5EA68E", surface: "#EEF8F4" };
+            ? { label: "No Immediate Action Needed", accent: "#5EA68E", surface: "#EEF8F4" }
+            : { label: "No Action Needed", accent: "#5EA68E", surface: "#EEF8F4" };
 
     return {
       ...style,
