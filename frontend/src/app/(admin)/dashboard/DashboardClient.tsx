@@ -10277,7 +10277,7 @@ export default function DashboardPage() {
                 round_inputs: true,
             },
             mtd_tacos: {
-                current: actionTacosCurrent,
+                current: mtdTacosCurrent,
                 previous: mtdTacosPrevious,
             },
             sticky_tacos: {
@@ -10395,9 +10395,7 @@ export default function DashboardPage() {
                     biAlignedTotals?.total_previous_tacos
                 )
                 : toNumber(biAlignedTotals?.tacos_change_percentage)
-        : dashboardActionSourceMetrics?.tacos != null
-            ? backendCardDeltas.mtd_tacos ?? null
-            : null;
+        : backendCardDeltas.mtd_tacos ?? null;
 
     const stickyKpiPreviousLabel = comparisonPeriod === "last30" ? "Previous 30 days" : prevLabel;
     const useGlobalLast30Totals =
