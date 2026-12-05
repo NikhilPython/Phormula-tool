@@ -1879,25 +1879,27 @@ export function exportReferralFeesExcel({
   };
 
   /* ---------------- Sheet 1: Summary ---------------- */
-  const summaryColumnCount = 9;
+  const summaryColumnCount = 10;
   const summaryHeaderTop = [
     "Referral Fee Status",
-    "Orders",
     "Net Sales",
     "Referral Fees",
     "",
     "",
+    "",
     "FBA Fees",
+    "",
     "",
     "",
   ];
   const summaryHeaderSub = [
     "",
     "",
-    "",
+    "Orders",
     "Applicable",
     "Charged",
     "Difference",
+    "Orders",
     "Applicable",
     "Charged",
     "Difference",
@@ -1905,10 +1907,11 @@ export function exportReferralFeesExcel({
   const summaryHeaderSigns = [
     "",
     "(+)",
-    "(+)",
+    "",
     "(-)",
     "(-)",
     "(+/-)",
+    "",
     "(-)",
     "(-)",
     "(+/-)",
@@ -1964,13 +1967,14 @@ export function exportReferralFeesExcel({
         ? values.reduce((sum, value) => sum + (value.charged ?? 0), 0) : null;
     return [
       row.label ?? "",
+      referralNumber(isTotal ? cardSummary.sales ?? row.sales : row.sales),
       Math.round(
         referralNumber(isTotal ? includedSummaryUnits : row.units)
       ),
-      referralNumber(isTotal ? cardSummary.sales ?? row.sales : row.sales),
       applicable,
       charged,
       difference,
+      0,
       expectedFulfillmentCell(fbaApplicable),
       fbaCharged ?? "Unavailable",
       Number.isFinite(fbaApplicable) && fbaCharged !== null
@@ -1988,8 +1992,6 @@ export function exportReferralFeesExcel({
     brandName,
     columnCount: summaryColumnCount,
   });
-  summaryTopRows[summaryTopRows.length - 1][0] =
-    "Status groups use referral shipment checks. FBA totals include posted refund credits.";
   const summaryHeaderRow = summaryTopRows.length;
   const summaryWorksheet = XLSX.utils.aoa_to_sheet([
     ...summaryTopRows,
@@ -2003,26 +2005,35 @@ export function exportReferralFeesExcel({
       s: { r: summaryHeaderRow - 1, c: 0 },
       e: { r: summaryHeaderRow - 1, c: summaryColumnCount - 1 },
     },
-    ...Array.from({ length: 3 }, (_, column) => ({
+    ...Array.from({ length: 2 }, (_, column) => ({
       s: { r: summaryHeaderRow, c: column },
       e: { r: summaryHeaderRow + 1, c: column },
     })),
     {
-      s: { r: summaryHeaderRow, c: 3 },
+      s: { r: summaryHeaderRow, c: 2 },
       e: { r: summaryHeaderRow, c: 5 },
     },
     {
       s: { r: summaryHeaderRow, c: 6 },
-      e: { r: summaryHeaderRow, c: 8 },
+      e: { r: summaryHeaderRow, c: 9 },
+    },
+    {
+      s: { r: summaryHeaderRow + 1, c: 6 },
+      e: { r: summaryHeaderRow + 2, c: 6 },
+    },
+    {
+      s: { r: summaryHeaderRow + 1, c: 2 },
+      e: { r: summaryHeaderRow + 2, c: 2 },
     },
   ];
   summaryWorksheet["!cols"] = [
     { wch: 28 },
-    { wch: 12 },
     { wch: 16 },
+    { wch: 12 },
     { wch: 24 },
     { wch: 21 },
     { wch: 16 },
+    { wch: 12 },
     { wch: 24 },
     { wch: 21 },
     { wch: 16 },
@@ -2038,8 +2049,8 @@ export function exportReferralFeesExcel({
     dataRowCount: summaryRows.length,
     columnCount: summaryColumnCount,
     leftAlignedColumns: new Set([0]),
-    numericColumns: new Set([1, 2, 3, 4, 5, 6, 7, 8]),
-    integerColumns: new Set([1]),
+    numericColumns: new Set([1, 2, 3, 4, 5, 6, 7, 8, 9]),
+    integerColumns: new Set([2, 6]),
     totalDataRows: summaryRows
       .map((_, index) => (isReferralTotalLabel(visibleSummaryRows[index]?.label) ? index : -1))
       .filter((index) => index >= 0),
@@ -2513,26 +2524,28 @@ export function exportReferralFeesExcel({
     );
   }
 
-  // Count the actual exported unit rows across both detail sheets, independently
-  // of referral status, so this table always reconciles to the FBA Status column.
-  const fbaUnitRows: (string | number)[][] = ["Ok", "Undercharged", "Overcharged"]
-    .map((status) => [status, exportedFbaUnits.get(status) ?? 0]);
-  if (exportedFbaUnits.get("Unavailable")) {
-    fbaUnitRows.push(["Unavailable", exportedFbaUnits.get("Unavailable")!]);
-  }
-  fbaUnitRows.push(["Total exported", Array.from(exportedFbaUnits.values()).reduce((sum, units) => sum + units, 0)]);
-  const fbaUnitsHeaderRow = summaryHeaderRow + 3 + summaryRows.length + 3;
-  XLSX.utils.sheet_add_aoa(summaryWorksheet, [["FBA Status", "Units"], ...fbaUnitRows], {
-    origin: { r: fbaUnitsHeaderRow, c: 0 },
+  // Put the exported FBA unit counts into the Summary table under FBA Fees.
+  // The status labels correspond to the rows in the existing reconciliation summary.
+  const totalExportedFbaUnits = Array.from(exportedFbaUnits.values())
+    .reduce((sum, units) => sum + units, 0);
+  const fbaOrdersBySummaryStatus: Record<string, number> = {
+    accurate: exportedFbaUnits.get("Ok") ?? 0,
+    undercharged: exportedFbaUnits.get("Undercharged") ?? 0,
+    overcharged: exportedFbaUnits.get("Overcharged") ?? 0,
+  };
+  const fbaOrderSummaryRows = visibleSummaryRows.map((row) => {
+    if (isReferralTotalLabel(row.label)) return [totalExportedFbaUnits];
+    const status = normalizeReferralOrderStatus(
+      String(row.label ?? "").replace(/^Charge\s*-\s*/i, "")
+    ).toLowerCase();
+    return [fbaOrdersBySummaryStatus[status] ?? 0];
   });
-  const summaryFreeze = summaryWorksheet["!freeze"];
-  applyReferralTableStyles({
-    ws: summaryWorksheet, headerStartRow: fbaUnitsHeaderRow, headerRowCount: 1,
-    dataRowCount: fbaUnitRows.length, columnCount: 2,
-    leftAlignedColumns: new Set([0]), numericColumns: new Set([1]),
-    integerColumns: new Set([1]), totalDataRows: [fbaUnitRows.length - 1],
+  fbaOrderSummaryRows.forEach(([orders], index) => {
+    const cell = ensureReferralCell(summaryWorksheet, summaryHeaderRow + 3 + index, 6);
+    cell.v = orders;
+    cell.t = "n";
+    cell.z = "#,##0;-#,##0;-";
   });
-  summaryWorksheet["!freeze"] = summaryFreeze;
 
   XLSX.writeFile(workbook, filename);
 }
