@@ -1,8 +1,6 @@
 import React, { useState } from "react";
 import {
     View,
-    Text,
-    TextInput,
     TouchableOpacity,
     StyleSheet,
     KeyboardAvoidingView,
@@ -10,6 +8,7 @@ import {
     Alert,
     ScrollView,
 } from "react-native";
+import { Text, TextInput } from "../../components/typography";
 import { Link } from "expo-router";
 
 export default function SignUpScreen() {

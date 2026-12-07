@@ -4,7 +4,7 @@ import React, {
   useEffect,
   useState,
 } from "react";
-import * as SecureStore from "expo-secure-store";
+import * as authStorage from "./authStorage";
 import { API_BASE_URL } from "../../constants/config";
 
 type User = {
@@ -40,8 +40,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const restoreSession = async () => {
       try {
-        const savedToken = await SecureStore.getItemAsync(TOKEN_KEY);
-        const savedUser = await SecureStore.getItemAsync(USER_KEY);
+        const savedToken = await authStorage.getItemAsync(TOKEN_KEY);
+        const savedUser = await authStorage.getItemAsync(USER_KEY);
 
         if (savedToken) setToken(savedToken);
         if (savedUser) setUser(JSON.parse(savedUser));
@@ -70,16 +70,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       throw new Error(data.message || data.error || "Invalid login credentials.");
     }
 
-    await SecureStore.setItemAsync(TOKEN_KEY, data.token);
-    await SecureStore.setItemAsync(USER_KEY, JSON.stringify(data));
+    await authStorage.setItemAsync(TOKEN_KEY, data.token);
+    await authStorage.setItemAsync(USER_KEY, JSON.stringify(data));
 
     setToken(data.token);
     setUser(data);
   };
 
   const signOut = async () => {
-    await SecureStore.deleteItemAsync(TOKEN_KEY);
-    await SecureStore.deleteItemAsync(USER_KEY);
+    await authStorage.deleteItemAsync(TOKEN_KEY);
+    await authStorage.deleteItemAsync(USER_KEY);
     setToken(null);
     setUser(null);
   };
