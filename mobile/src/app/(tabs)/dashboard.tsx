@@ -10,6 +10,7 @@ import {
     Dimensions,
 } from "react-native";
 import { Text } from "../../components/typography";
+import DashboardHeader from "../../components/navigation/DashboardHeader";
 import Svg, {
     Path,
     Line,
@@ -39,7 +40,7 @@ import {
    FORMATTERS
    ========================================================= */
 const CURRENCY_SYMBOL: Record<CurrencyCode, string> = {
-    GBP: "£", USD: "$",
+    GBP: "£", USD: "$", CAD: "CA$",
 };
 
 const formatMoney = (
@@ -465,9 +466,14 @@ export default function DashboardScreen() {
                 }
             >
                 {/* ---------- Header ---------- */}
+                <DashboardHeader
+                    selectedCountry={view}
+                    onCountryChange={setView}
+                    activeItem="MTD Sales"
+                    activeSection="LIVE DASHBOARD"
+                />
                 <View style={styles.headerRow}>
-                    <View>
-                        <Text style={styles.brand}>PHORMULA</Text>
+                    <View style={{ flex: 1, paddingRight: 8 }}>
                         <Text style={styles.heading}>MTD Sales</Text>
                         <Text style={styles.subtitle}>
                             {`Sales Dashboard · Amazon ${view === "global" ? "Global" : view.toUpperCase()} · ${dashboardData.monthLabel}`}
@@ -476,33 +482,6 @@ export default function DashboardScreen() {
                     <TouchableOpacity style={styles.refreshButton} onPress={() => void handleRefresh()} disabled={loading || refreshing}>
                         {loading || refreshing ? <ActivityIndicator size="small" color={COLORS.white} /> : <Text style={styles.refreshButtonText}>↻ Refresh</Text>}
                     </TouchableOpacity>
-                </View>
-
-                {/* ---------- View selector ---------- */}
-                <View style={styles.viewSelector}>
-                    {(["global", "uk", "us"] as const).map((v) => {
-                        const active = view === v;
-                        return (
-                            <TouchableOpacity
-                                key={v}
-                                style={[
-                                    styles.viewChip,
-                                    active && styles.viewChipActive,
-                                ]}
-                                onPress={() => setView(v)}
-                                activeOpacity={0.85}
-                            >
-                                <Text
-                                    style={[
-                                        styles.viewChipText,
-                                        active && styles.viewChipTextActive,
-                                    ]}
-                                >
-                                    {v === "global" ? "Global" : v.toUpperCase()}
-                                </Text>
-                            </TouchableOpacity>
-                        );
-                    })}
                 </View>
 
                 {/* ---------- Stat cards ---------- */}
@@ -540,6 +519,7 @@ export default function DashboardScreen() {
                     previousMonthLabel={dashboardData.previousMonthLabel}
                 />
             </ScrollView>
+
         </View>
     );
 }
@@ -557,8 +537,7 @@ const styles = StyleSheet.create({
         alignItems: "flex-start",
         marginBottom: 16,
     },
-    brand: { color: COLORS.green, fontWeight: "800", letterSpacing: 2, fontSize: 18 },
-    heading: { fontSize: 26, fontWeight: "700", color: COLORS.darkText, marginTop: 14 },
+    heading: { fontSize: 24, fontWeight: "700", color: COLORS.darkText },
     subtitle: { color: COLORS.mutedText, marginTop: 4, fontSize: 13 },
     refreshButton: {
         minWidth: 82,
@@ -572,25 +551,6 @@ const styles = StyleSheet.create({
     refreshButtonText: { color: COLORS.white, fontSize: 12, fontWeight: "700" },
 
     /* view selector */
-    viewSelector: {
-        flexDirection: "row",
-        backgroundColor: COLORS.bgCard,
-        borderRadius: 12,
-        padding: 4,
-        borderWidth: 1,
-        borderColor: COLORS.lightGray,
-        marginBottom: 16,
-    },
-    viewChip: {
-        flex: 1,
-        paddingVertical: 10,
-        alignItems: "center",
-        borderRadius: 9,
-    },
-    viewChipActive: { backgroundColor: COLORS.green },
-    viewChipText: { color: COLORS.textMid, fontWeight: "600", fontSize: 13 },
-    viewChipTextActive: { color: COLORS.white },
-
     /* stat cards grid (2 columns) */
     cardsGrid: {
         flexDirection: "row",

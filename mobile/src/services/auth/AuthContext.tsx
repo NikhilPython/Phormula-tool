@@ -12,6 +12,9 @@ type User = {
   owner_user_id?: number | string;
   member_id?: number | string;
   email?: string;
+  name?: string;
+  brand_name?: string;
+  company_name?: string;
   member_name?: string;
   role?: string;
   modules?: string[];

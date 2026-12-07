@@ -4,6 +4,7 @@ import { ActivityIndicator, View, StyleSheet, TouchableOpacity } from "react-nat
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons, MaterialIcons } from "@expo/vector-icons";
 import { COLORS } from "../../constants/colors";
+import { SidebarDrawerProvider } from "../../components/navigation/SidebarDrawerContext";
 
 import {
   WalletIcon,
@@ -110,19 +111,21 @@ export default function TabsLayout() {
   }
 
   return (
-    <Tabs
-      tabBar={(props) => <CustomTabBar {...props} />}
-      screenOptions={{
-        headerShown: false,
-        tabBarShowLabel: false,
-      }}
-    >
-      <Tabs.Screen name="dashboard" options={{ title: "Dashboard" }} />
-      <Tabs.Screen name="pnl" options={{ title: "P&L" }} />
-      <Tabs.Screen name="inventory" options={{ title: "Inventory" }} />
-      <Tabs.Screen name="scan" options={{ title: "Scan" }} />
-      <Tabs.Screen name="account" options={{ title: "Account" }} />
-    </Tabs>
+    <SidebarDrawerProvider>
+      <Tabs
+        tabBar={(props) => <CustomTabBar {...props} />}
+        screenOptions={{
+          headerShown: false,
+          tabBarShowLabel: false,
+        }}
+      >
+        <Tabs.Screen name="dashboard" options={{ title: "Dashboard" }} />
+        <Tabs.Screen name="pnl" options={{ title: "P&L" }} />
+        <Tabs.Screen name="inventory" options={{ title: "Inventory" }} />
+        <Tabs.Screen name="scan" options={{ title: "Scan" }} />
+        <Tabs.Screen name="account" options={{ title: "Account" }} />
+      </Tabs>
+    </SidebarDrawerProvider>
   );
 }
 
