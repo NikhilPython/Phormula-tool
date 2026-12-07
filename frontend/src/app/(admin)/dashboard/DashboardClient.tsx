@@ -5836,10 +5836,11 @@ export default function DashboardPage() {
         getDashboardCacheFromBackend, applyDashboardCachePayload, selectedStartDay, selectedEndDay,
         dashboardCacheScope, hasSelectedDayRange, showLiveBI]);
 
-    // Older saved snapshots may not include inventory responses. Load that section
-    // from its own APIs without waiting for Ads or replacing the sales snapshot.
+    // The overview carousel includes Inventory Insights even when the detailed
+    // Inventory tab is not selected. Load its data independently so that slide
+    // does not render as unavailable just because the user has not opened that tab.
     useEffect(() => {
-        if (shouldShowDummyUi || isMonthYearNA || activeTab !== "inventory" ||
+        if (shouldShowDummyUi || isMonthYearNA ||
             (inventoryInsightsDataKey === inventoryInsightsRequestKey && inventoryInsightsData) ||
             inventoryUnavailableNotice || inventoryInsightsError) return;
         if (!hasSelectedDayRange && (cacheState?.scope !== dashboardCacheScope || cacheState.status !== "ready")) return;
@@ -5875,7 +5876,7 @@ export default function DashboardPage() {
             controller.abort();
             setInventoryInsightsLoading(false);
         };
-    }, [shouldShowDummyUi, isMonthYearNA, activeTab, inventoryInsightsDataKey, inventoryInsightsRequestKey,
+    }, [shouldShowDummyUi, isMonthYearNA, inventoryInsightsDataKey, inventoryInsightsRequestKey,
         inventoryInsightsData, inventoryUnavailableNotice, inventoryInsightsError, hasSelectedDayRange,
         cacheState, dashboardCacheScope, refreshStorageKey, fetchInventoryInsights]);
 
@@ -7192,7 +7193,13 @@ export default function DashboardPage() {
                 r.net_sales_delta_percentage ??
                 actionRow?.["Net Sales Growth (%)"]?.value ??
                 actionRow?.net_sales_growth_pct ??
-                (pnlMarketplace ? safeDeltaPct(r.net_sales, previousNetSales) : null);
+                safeDeltaPct(r.net_sales, previousNetSales);
+            const netSalesDelta =
+                r.net_sales_delta ??
+                actionRow?.net_sales_delta ??
+                (previousNetSales == null
+                    ? undefined
+                    : Number(r.net_sales ?? 0) - Number(previousNetSales));
             const rawTax = Number(r.net_taxes ?? r.tax ?? 0);
             const tax = pnlCountryName === "uk" ? Math.abs(rawTax) : rawTax;
             const credits = Number(r.credits ?? r.net_credits ?? 0);
@@ -7239,7 +7246,7 @@ export default function DashboardPage() {
                 net_sales_tax_and_credits: Number(r.tax_and_credits ?? 0),
                 net_sales: Number(r.net_sales ?? 0),
                 previous_net_sales: previousNetSales,
-                net_sales_delta: r.net_sales_delta ?? actionRow?.net_sales_delta,
+                net_sales_delta: netSalesDelta,
                 net_sales_delta_percentage: backendNetSalesDeltaPct ?? null,
 
                 promotional_rebates: Number(r.promotional_rebates ?? 0),
@@ -14419,13 +14426,10 @@ export default function DashboardPage() {
             .map(toOverviewSku);
 
         const topNetSalesGrowthSkus = [...rankedSkus]
-            .filter(
-                (row) =>
-                    typeof row.netSalesGrowth === "number" &&
-                    Number.isFinite(row.netSalesGrowth) &&
-                    row.netSalesGrowth > 0 &&
-                    row.netSalesIncrease > 0
-            )
+            // Rank by the dollar increase. Percentage growth can be missing
+            // for new SKUs (previous sales are zero) or when the API omits it;
+            // requiring both fields incorrectly hides those positive gains.
+            .filter((row) => Number.isFinite(row.netSalesIncrease) && row.netSalesIncrease > 0)
             .sort((a, b) => b.netSalesIncrease - a.netSalesIncrease)
             .slice(0, 5)
             .map((row) => ({

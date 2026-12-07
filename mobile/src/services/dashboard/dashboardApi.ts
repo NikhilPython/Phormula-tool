@@ -1,6 +1,6 @@
 import { API_BASE_URL } from "../../constants/config";
 
-export type MtdView = "global" | "uk" | "us";
+export type MtdView = "global" | "uk" | "us" | "ca";
 
 export type MtdDashboardApiResponse = {
   transactions: Record<string, any>;
@@ -59,21 +59,35 @@ async function getJson(url: URL, token: string, signal?: AbortSignal) {
 }
 
 function dashboardScope(view: MtdView) {
-  const region = view === "us" ? "US" : view === "uk" ? "UK" : "Global";
+  const region = view === "us" ? "US" : view === "uk" ? "UK" : view === "ca" ? "CA" : "Global";
   const period = datePartsFor(
-    view === "us" ? "America/Los_Angeles" : view === "uk" ? "Europe/London" : "Asia/Kolkata",
+    view === "us" ? "America/Los_Angeles" : view === "uk" ? "Europe/London" : view === "ca" ? "America/Toronto" : "Asia/Kolkata",
   );
   return {
     region,
     period,
     params: {
       country: view,
-      platform: view === "us" ? "amazon-us" : view === "uk" ? "amazon-uk" : "global",
+      platform: view === "us" ? "amazon-us" : view === "uk" ? "amazon-uk" : view === "ca" ? "amazon-ca" : "global",
       region,
       month: String(period.month),
       year: String(period.year),
     },
   };
+}
+
+/** Mirrors the web sidebar: Global is always available; Amazon countries require a connection. */
+export async function fetchAvailableMtdViews(token: string, signal?: AbortSignal): Promise<MtdView[]> {
+  const result = await getJson(new URL(`${API_BASE_URL}/amazon_api/connections`), token, signal);
+  const marketplaceIds = new Set(
+    (Array.isArray(result?.connections) ? result.connections : [])
+      .map((connection: Record<string, any>) => String(connection?.marketplace_id ?? "")),
+  );
+  const views: MtdView[] = ["global"];
+  if (marketplaceIds.has("A1F83G8C2ARO7P")) views.push("uk");
+  if (marketplaceIds.has("ATVPDKIKX0DER")) views.push("us");
+  if (marketplaceIds.has("A2EUQ1WTGCTBG2")) views.push("ca");
+  return views;
 }
 
 async function fetchSavedSnapshot(
@@ -151,9 +165,9 @@ export async function refreshSavedMtdDashboard(
   token: string,
   signal?: AbortSignal,
 ): Promise<SavedDashboardResult> {
-  if (view === "global") {
-    // DashboardClient builds Global snapshots in the browser. Mobile still
-    // refreshes the published Global snapshot through the same /save contract.
+  if (view === "global" || view === "ca") {
+    // DashboardClient builds Global and CA snapshots in the browser. Mobile
+    // reloads their published snapshots through the same /save contract.
     return fetchSavedSnapshot(view, token, signal);
   }
 

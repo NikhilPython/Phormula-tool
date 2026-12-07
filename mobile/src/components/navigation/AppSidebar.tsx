@@ -1,0 +1,307 @@
+import React, { useEffect, useState } from "react";
+import {
+  ActivityIndicator,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { Text } from "../typography";
+import { COLORS } from "../../constants/colors";
+import { useAuth } from "../../services/auth/AuthContext";
+import { useSidebarDrawer } from "./SidebarDrawerContext";
+import {
+  fetchAvailableMtdViews,
+  type MtdView,
+} from "../../services/dashboard/dashboardApi";
+
+type AppSidebarProps = {
+  selectedCountry: MtdView;
+  onCountryChange: (country: MtdView) => void;
+  activeItem?: string;
+  activeSection?: string;
+};
+
+const COUNTRY_LABEL: Record<MtdView, string> = {
+  global: "Global Snapshot",
+  uk: "Amazon UK",
+  us: "Amazon US",
+  ca: "Amazon CA",
+};
+
+const SIDEBAR_SECTIONS = [
+  { title: "LIVE DASHBOARD", items: ["Business Scenario", "AI Insights", "MTD Sales", "P&L Breakdown", "Inventory Insights", "Customer Reviews"] },
+  { title: "FINANCIAL METRICS", items: ["AI Insights", "Finance Dashboard", "P&L Breakdown", "Cash Flow", "SKU Journey", "Inventory Insights"] },
+  { title: "INVENTORY PLANNING", items: ["Inventory Forecast", "Dispatch Planning", "Purchase Order (PO) Planning", "P&L Forecast", "What-if Simulator"] },
+  { title: "CURRENT INVENTORY", items: ["Inventory Insights", "SKU Information", "Recon Table", "Lost vs Compensation", "Expense Reconciliation"] },
+];
+
+const SECTION_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
+  "LIVE DASHBOARD": "speedometer-outline",
+  "FINANCIAL METRICS": "stats-chart-outline",
+  "INVENTORY PLANNING": "cube-outline",
+  "CURRENT INVENTORY": "archive-outline",
+};
+
+function toTitleCase(value: string) {
+  return value.split(" ").map((part) => part === "P&L"
+    ? part
+    : `${part.charAt(0)}${part.slice(1).toLowerCase()}`
+  ).join(" ");
+}
+
+export default function AppSidebar({
+  selectedCountry,
+  onCountryChange,
+  activeItem = "MTD Sales",
+  activeSection = "LIVE DASHBOARD",
+}: AppSidebarProps) {
+  const { token } = useAuth();
+  const { isOpen, open, close } = useSidebarDrawer();
+  const [isCountryDropdownOpen, setIsCountryDropdownOpen] = useState(false);
+  const [availableCountries, setAvailableCountries] = useState<MtdView[]>(["global", "uk", "us"]);
+  const [countriesLoading, setCountriesLoading] = useState(true);
+  const [hoveredItem, setHoveredItem] = useState<string | null>(null);
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({
+    "LIVE DASHBOARD": true,
+    "FINANCIAL METRICS": true,
+    "INVENTORY PLANNING": true,
+    "CURRENT INVENTORY": true,
+  });
+
+  useEffect(() => {
+    if (!token) {
+      setCountriesLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    void fetchAvailableMtdViews(token, controller.signal)
+      .then((countries) => {
+        if (!controller.signal.aborted) setAvailableCountries(countries);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setAvailableCountries(["global", "uk", "us"]);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setCountriesLoading(false);
+      });
+    return () => controller.abort();
+  }, [token]);
+
+  return (
+    <>
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel="Open country sidebar"
+        style={styles.menuButton}
+        onPress={open}
+      >
+        <Ionicons name="menu-outline" size={25} color={COLORS.darkText} />
+      </TouchableOpacity>
+
+      <Modal
+        visible={isOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={close}
+        statusBarTranslucent
+      >
+        <View style={styles.overlay}>
+          <Pressable
+            style={styles.backdrop}
+            onPress={close}
+            accessibilityLabel="Close country sidebar"
+          />
+          <View style={styles.panel}>
+            <View style={styles.header}>
+              <View>
+                <Text style={styles.brand}>PHORMULA</Text>
+                <Text style={styles.title}>Switch country</Text>
+              </View>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Close sidebar"
+                style={styles.closeButton}
+                onPress={close}
+              >
+                <Ionicons name="close" size={23} color={COLORS.darkText} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.platformHeading}>
+              <Ionicons name="globe-outline" size={17} color={COLORS.green} />
+              <Text style={styles.platformLabel}>PLATFORM</Text>
+            </View>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Select platform"
+              accessibilityState={{ expanded: isCountryDropdownOpen }}
+              style={styles.countryDropdownButton}
+              onPress={() => setIsCountryDropdownOpen((open) => !open)}
+            >
+              <View style={styles.countryDropdownLabelGroup}>
+                <Ionicons name="location-outline" size={18} color={COLORS.green} />
+                <Text style={styles.countryDropdownLabel}>{COUNTRY_LABEL[selectedCountry]}</Text>
+              </View>
+              <Ionicons
+                name={isCountryDropdownOpen ? "chevron-up" : "chevron-down"}
+                size={17}
+                color={COLORS.green}
+              />
+            </TouchableOpacity>
+            {isCountryDropdownOpen ? (
+              <View style={styles.countryDropdownMenu}>
+                {countriesLoading ? (
+                  <View style={styles.loadingRow}>
+                    <ActivityIndicator color={COLORS.green} />
+                    <Text style={styles.loadingText}>Loading countries…</Text>
+                  </View>
+                ) : availableCountries.map((country) => {
+                  const selected = country === selectedCountry;
+                  return (
+                    <TouchableOpacity
+                      key={country}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      style={[styles.countryOption, selected && styles.countryOptionSelected]}
+                      onPress={() => {
+                        setIsCountryDropdownOpen(false);
+                        close();
+                        if (country !== selectedCountry) onCountryChange(country);
+                      }}
+                    >
+                      <Text style={[styles.countryOptionText, selected && styles.countryOptionTextSelected]}>
+                        {COUNTRY_LABEL[country]}
+                      </Text>
+                      {selected ? <Ionicons name="checkmark" size={17} color={COLORS.green} /> : null}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            ) : null}
+
+            <ScrollView style={styles.menuScroll} showsVerticalScrollIndicator={false}>
+              {SIDEBAR_SECTIONS.map((section) => (
+                <View key={section.title} style={styles.section}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: !!openSections[section.title] }}
+                    style={({ pressed }) => [styles.sectionHeading, pressed && styles.sectionHeadingPressed]}
+                    onPress={() => setOpenSections((current) => ({
+                      ...current,
+                      [section.title]: !current[section.title],
+                    }))}
+                  >
+                    <Ionicons name={SECTION_ICONS[section.title]} size={20} color={COLORS.green} />
+                    <Text style={styles.sectionTitle}>{toTitleCase(section.title)}</Text>
+                    <Ionicons
+                      name={openSections[section.title] ? "chevron-down" : "chevron-forward"}
+                      size={15}
+                      color={COLORS.green}
+                    />
+                  </Pressable>
+                  {openSections[section.title] ? section.items.map((item) => {
+                    const isCurrent = section.title === activeSection && item === activeItem;
+                    const itemKey = `${section.title}-${item}`;
+                    const isHovered = hoveredItem === itemKey;
+                    return (
+                      <Pressable
+                        key={itemKey}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: isCurrent }}
+                        onPress={() => undefined}
+                        onHoverIn={() => setHoveredItem(itemKey)}
+                        onHoverOut={() => setHoveredItem(null)}
+                        style={({ pressed }) => [
+                          styles.subItem,
+                          isCurrent && styles.subItemSelected,
+                          (pressed || isHovered) && styles.subItemPressed,
+                        ]}
+                      >
+                        {({ pressed }) => (
+                          <Text style={[
+                            styles.subItemText,
+                            isCurrent && styles.subItemTextSelected,
+                            (pressed || isHovered) && styles.subItemTextPressed,
+                          ]}>
+                            {item}
+                          </Text>
+                        )}
+                      </Pressable>
+                    );
+                  }) : null}
+                </View>
+              ))}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  menuButton: {
+    width: 38,
+    height: 36,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: COLORS.lightGray,
+    backgroundColor: COLORS.bgCard,
+  },
+  overlay: { flex: 1, flexDirection: "row", backgroundColor: "rgba(24, 33, 29, 0.34)" },
+  backdrop: { flex: 1 },
+  panel: {
+    width: 310,
+    maxWidth: "86%",
+    backgroundColor: COLORS.bgCard,
+    paddingTop: 58,
+    paddingHorizontal: 18,
+    borderTopLeftRadius: 18,
+    borderBottomLeftRadius: 18,
+    elevation: 18,
+    shadowColor: COLORS.black,
+    shadowOffset: { width: -4, height: 0 },
+    shadowOpacity: 0.16,
+    shadowRadius: 18,
+  },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingBottom: 22,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderLine,
+  },
+  brand: { color: COLORS.green, fontSize: 13, fontWeight: "800", letterSpacing: 2 },
+  title: { color: COLORS.darkText, fontSize: 20, fontWeight: "700", marginTop: 9 },
+  closeButton: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: COLORS.bgApp },
+  platformHeading: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 23, marginBottom: 12, marginLeft: 3 },
+  platformLabel: { color: COLORS.green, fontSize: 11, fontWeight: "800", letterSpacing: 1.1 },
+  countryDropdownButton: { minHeight: 43, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 11, borderRadius: 7, borderWidth: 1, borderColor: "rgba(65, 64, 66, 0.2)", backgroundColor: COLORS.white },
+  countryDropdownLabelGroup: { flexDirection: "row", alignItems: "center", gap: 9 },
+  countryDropdownLabel: { color: COLORS.charcoal, fontSize: 13, fontWeight: "600" },
+  countryDropdownMenu: { marginTop: 4, borderRadius: 7, borderWidth: 1, borderColor: COLORS.lightGray, backgroundColor: COLORS.white, overflow: "hidden" },
+  loadingRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 14, paddingHorizontal: 10 },
+  loadingText: { color: COLORS.mutedText, fontSize: 13 },
+  countryOption: { minHeight: 40, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12 },
+  countryOptionSelected: { backgroundColor: "#EAF4EF" },
+  countryOptionText: { color: COLORS.charcoal, fontSize: 13 },
+  countryOptionTextSelected: { color: COLORS.green, fontWeight: "700" },
+  menuScroll: { flex: 1, marginTop: 18, borderTopWidth: 1, borderTopColor: COLORS.borderLine, paddingTop: 3 },
+  section: { paddingTop: 9, paddingBottom: 3 },
+  sectionHeading: { minHeight: 39, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 8, borderRadius: 7 },
+  sectionHeadingPressed: { backgroundColor: "rgba(94, 166, 142, 0.13)" },
+  sectionTitle: { flex: 1, color: COLORS.green, fontSize: 12, fontWeight: "700", letterSpacing: 0.25 },
+  subItem: { minHeight: 34, justifyContent: "center", paddingLeft: 39, paddingRight: 8, borderRadius: 6 },
+  subItemSelected: { backgroundColor: "#EAF4EF" },
+  subItemPressed: { backgroundColor: "rgba(94, 166, 142, 0.13)" },
+  subItemText: { color: COLORS.mutedText, fontSize: 12 },
+  subItemTextSelected: { color: COLORS.green, fontWeight: "700" },
+  subItemTextPressed: { color: COLORS.green },
+});

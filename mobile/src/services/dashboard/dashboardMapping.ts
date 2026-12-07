@@ -1,6 +1,6 @@
 import type { MtdDashboardApiResponse, MtdView } from "./dashboardApi";
 
-export type CurrencyCode = "GBP" | "USD";
+export type CurrencyCode = "GBP" | "USD" | "CAD";
 
 export type DailyPoint = {
   date: string;
@@ -180,7 +180,7 @@ export function mapMtdDashboard(
       reimbursementPrevious,
     },
     series: { current_mtd: currentPoints, previous: previousPoints },
-    currency: view === "us" || view === "global" ? "USD" : "GBP",
+    currency: view === "us" || view === "global" ? "USD" : view === "ca" ? "CAD" : "GBP",
     monthLabel: `${response.monthName} '${String(response.year).slice(-2)}`,
     previousMonthLabel: new Intl.DateTimeFormat("en-US", { month: "short" }).format(previousDate) + `'${String(previousDate.getFullYear()).slice(-2)}`,
     asOf: response.asOf,
@@ -211,7 +211,7 @@ export function emptyMtdDashboard(view: MtdView, monthLabel: string): MtdDashboa
       reimbursementPrevious: 0,
     },
     series: { current_mtd: [], previous: [] },
-    currency: view === "us" || view === "global" ? "USD" : "GBP",
+    currency: view === "us" || view === "global" ? "USD" : view === "ca" ? "CAD" : "GBP",
     monthLabel,
     previousMonthLabel: "Previous MTD",
     asOf: "",
