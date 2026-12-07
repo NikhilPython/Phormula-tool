@@ -1380,9 +1380,9 @@ const REFERRAL_TABLE_BORDER = {
 const referralNumber = (value: any) => toNumberLoose(value) ?? 0;
 
 const expectedFulfillmentNumber = (value: any) => toNumberLoose(value) ?? Number.NaN;
-const expectedFulfillmentCell = (...values: any[]): number | string => {
+const expectedFulfillmentCell = (...values: any[]): number => {
   const number = expectedFulfillmentNumber(values.find((value) => value !== undefined));
-  return Number.isFinite(number) ? number : "Unavailable";
+  return Number.isFinite(number) ? number : 0;
 };
 
 const isReferralTotalLabel = (value: any) => {
@@ -1525,6 +1525,7 @@ const applyReferralTableStyles = ({
   leftAlignedColumns,
   numericColumns,
   integerColumns = new Set<number>(),
+  zeroAmountColumns = new Set<number>(),
   totalDataRows = [],
   sectionDataRows = [],
 }: {
@@ -1536,6 +1537,7 @@ const applyReferralTableStyles = ({
   leftAlignedColumns: Set<number>;
   numericColumns: Set<number>;
   integerColumns?: Set<number>;
+  zeroAmountColumns?: Set<number>;
   totalDataRows?: number[];
   sectionDataRows?: number[];
 }) => {
@@ -1577,7 +1579,7 @@ const applyReferralTableStyles = ({
           cell.t = "n";
           cell.z = integerColumns.has(column)
             ? "#,##0;-#,##0;-"
-            : "#,##0.00;-#,##0.00;-";
+            : zeroAmountColumns.has(column) ? "#,##0.00;-#,##0.00;0" : "#,##0.00;-#,##0.00;-";
         }
       }
 
@@ -1659,9 +1661,11 @@ const sumReferralFbaAmounts = (values: Array<number | null>): number | null =>
 
 const summarizeReferralFbaRows = (rows: any[][]) => ({
   units: rows.length,
-  applicable: sumReferralFbaAmounts(rows.map((row) => toNumberLoose(row[15]))),
-  charged: sumReferralFbaAmounts(rows.map((row) => toNumberLoose(row[16]))),
-  difference: sumReferralFbaAmounts(rows.map((row) => toNumberLoose(row[17]))),
+  // Missing amounts display as zero and totals sum the available amounts.
+  // Unit detail keeps its unavailable markers for Needs data classification.
+  applicable: sumReferralFbaAmounts(rows.map((row) => toNumberLoose(row[15]) ?? 0))!,
+  charged: sumReferralFbaAmounts(rows.map((row) => toNumberLoose(row[16]) ?? 0))!,
+  difference: sumReferralFbaAmounts(rows.map((row) => toNumberLoose(row[17]) ?? 0))!,
 });
 
 const aggregateReferralProductRows = (
@@ -2143,15 +2147,35 @@ export function buildReferralFeeDetails({
       accurateRows.forEach((row) => { row[11] = row[12]; row[13] = 0; });
     }
     const fbaRows = rows.filter((row) => typeof row[15] === "number" && row[15] > 0);
+    const missingFbaRows = rows.filter((row) => typeof row[15] !== "number" && typeof row[16] === "number");
+    const chargeRows = [...fbaRows, ...missingFbaRows];
+    if (chargeRows.length) {
+      // Include unpriced shipments in the net charge allocation. Moving their
+      // charges onto priced units would compare a full period with partial rates.
+      allocateNetAmount(chargeRows, 16, referralNumber(target.fba_fees));
+    }
     if (fbaRows.length) {
-      const netCharged = referralNumber(target.fba_fees);
+      const netCharged = sumReferralFbaAmounts(fbaRows.map((row) => row[16]))!;
       const applicable = baseFbaApplicableBySku.get(sku) ??
         sumReferralFbaAmounts(fbaRows.map((row) => row[15]))!;
       const netApplicable = Math.min(applicable, netCharged);
-      // Use identical weights when the accepted discounted estimate equals
-      // charged, avoiding artificial penny variances from two allocations.
-      allocateNetAmount(fbaRows, 15, netApplicable, netApplicable === netCharged ? 16 : 15);
-      allocateNetAmount(fbaRows, 16, netCharged);
+      const netDifference = (Math.round(netCharged * 100) - Math.round(netApplicable * 100)) / 100;
+      const originalVarianceRows = fbaRows.filter((row) => typeof row[17] === "number" && row[17] > 0);
+      const varianceRows = originalVarianceRows.length ? originalVarianceRows : fbaRows;
+      // Allocate the comparable difference once, preserving existing affected
+      // units where possible. Separately scaling expected and charged fees
+      // creates artificial over/undercharges that cancel only at the total.
+      allocateNetAmount(varianceRows, 17, netDifference, originalVarianceRows.length ? 17 : 16);
+      const affected = new Set(varianceRows);
+      fbaRows.forEach((row) => { if (!affected.has(row)) row[17] = 0; });
+      if (netDifference > 0 && varianceRows.some((row) => row[17] > row[16])) {
+        // A net credit can reduce a unit's charge below its allocated variance.
+        // Charged-cent weights keep the allocation within each unit's charge.
+        allocateNetAmount(fbaRows, 17, netDifference, 16);
+      }
+      fbaRows.forEach((row) => {
+        row[15] = (Math.round(row[16] * 100) - Math.round(row[17] * 100)) / 100;
+      });
     }
     rows.forEach((row) => {
       if (typeof row[15] === "number" && typeof row[16] === "number") {
@@ -2334,9 +2358,9 @@ export function exportReferralFeesExcel({
       charged,
       difference,
       fba.units,
-      fba.applicable ?? "Unavailable",
-      fba.charged ?? "Unavailable",
-      fba.difference ?? "Unavailable",
+      fba.applicable,
+      fba.charged,
+      fba.difference,
     ];
   });
   const summaryTopRows = buildReferralTopRows({
@@ -2412,6 +2436,7 @@ export function exportReferralFeesExcel({
     leftAlignedColumns: new Set([0]),
     numericColumns: new Set([1, 2, 3, 4, 5, 6, 7, 8, 9]),
     integerColumns: new Set([2, 6]),
+    zeroAmountColumns: new Set([7, 8, 9]),
     totalDataRows: summaryRows
       .map((_, index) => (isReferralTotalLabel(visibleSummaryRows[index]?.label) ? index : -1))
       .filter((index) => index >= 0),
@@ -2540,6 +2565,7 @@ export function exportReferralFeesExcel({
     leftAlignedColumns: new Set([1, 2]),
     numericColumns: new Set([0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
     integerColumns: new Set([0, 3]),
+    zeroAmountColumns: new Set([7, 8, 11, 12]),
     totalDataRows: productDataRows.length ? [productDataRows.length - 1] : [],
   });
   XLSX.utils.book_append_sheet(
@@ -2636,7 +2662,9 @@ export function exportReferralFeesExcel({
       orderHeaderTop,
       orderHeaderSub,
       orderHeaderSigns,
-      ...orderRows,
+      ...orderRows.map((row) => row.map((value, column) =>
+        [15, 16, 17].includes(column) ? toNumberLoose(value) ?? 0
+          : column === 18 && value === "Unavailable" ? "Needs data" : value)),
     ]);
     ordersWorksheet["!merges"] = [
       ...(hasNetFees ? [{
@@ -2707,6 +2735,7 @@ export function exportReferralFeesExcel({
       leftAlignedColumns: new Set([1, 2, 3]),
       numericColumns: new Set([0, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17]),
       integerColumns: new Set([0, 4]),
+      zeroAmountColumns: new Set([15, 16, 17]),
     });
     for (
       let row = orderHeaderRow + 3;

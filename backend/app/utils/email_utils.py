@@ -2690,7 +2690,7 @@ def send_live_bi_email(
         print(f"[INFO] Live BI email sent to {to_email}")
         return True
     except smtplib.SMTPAuthenticationError:
-        print("[ERROR] Live BI email authentication failed. Check MAIL_USERNAME and the mail provider's app password or SMTP credentials.")
+        print("[ERROR] Live BI email authentication failed. Check MAIL_DEFAULT_SENDER and the mail provider's app password or SMTP credentials.")
         return False
     except smtplib.SMTPServerDisconnected:
         print("[ERROR] Live BI mail server disconnected; delivery was not confirmed. Check SMTP access, credentials, and the configured TLS/SSL port.")
@@ -3019,7 +3019,7 @@ def send_email_with_attachment(
 ):
     msg = EmailMessage()
     msg["Subject"] = subject
-    msg["From"] = f'{os.getenv("MAIL_DEFAULT_SENDER_NAME", "Phormula Care")} <{os.getenv("MAIL_USERNAME")}>'
+    msg["From"] = f'{os.getenv("MAIL_DEFAULT_SENDER_NAME", "Phormula Care")} <{os.getenv("MAIL_DEFAULT_SENDER")}>'
     msg["To"] = to_email
 
     # Plain fallback
@@ -3268,7 +3268,7 @@ def send_email_with_attachment(
     # SMTP send
     smtp_host = os.getenv("MAIL_SERVER")
     smtp_port = int(os.getenv("MAIL_PORT", "587"))
-    smtp_user = os.getenv("MAIL_USERNAME")
+    smtp_user = os.getenv("MAIL_DEFAULT_SENDER")
     smtp_pass = os.getenv("MAIL_PASSWORD")
     use_tls = os.getenv("MAIL_USE_TLS", "true").lower() == "true"
 

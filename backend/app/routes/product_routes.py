@@ -75,7 +75,7 @@ MONTHS = [
     "july", "august", "september", "october", "november", "december"
 ]
 EXPENSE_RECONCILIATION_CACHE_VERSION = "expense_reconciliation_v38_pnl_net_fba_fees"
-UK_REFERRAL_CACHE_VERSION = "expense_reconciliation_v36_uk_fba_delivery_and_rates"
+UK_REFERRAL_CACHE_VERSION = "expense_reconciliation_v38_uk_january_peak_and_unavailable_fba"
 US_MINIMUM_REFERRAL_FEE_PER_UNIT = Decimal("0.30")
 _expense_reconciliation_locks = {}
 _expense_reconciliation_locks_guard = threading.Lock()
@@ -921,6 +921,18 @@ def _materialize_expense_reconciliation_table(
                 monthly_df["_expense_fba_fees_charged"] = _monthly_numeric(
                     "fba_fees", "fba_fees_charged",
                 )
+                if (
+                    str(country).strip().lower() == "uk"
+                    and range_ == "monthly"
+                    and "fba_fees" in monthly_df.columns
+                ):
+                    # UK monthly P&L keeps signed ledger fees: expenses are
+                    # negative and refund credits positive. Rollups already
+                    # use expense signs. Negate the monthly ledger column only;
+                    # abs() would incorrectly turn net credits into expenses.
+                    ledger_fees = pd.to_numeric(monthly_df["fba_fees"], errors="coerce")
+                    has_ledger_fee = ledger_fees.notna() & ledger_fees.ne(0)
+                    monthly_df.loc[has_ledger_fee, "_expense_fba_fees_charged"] = -ledger_fees[has_ledger_fee]
 
                 monthly_totals = monthly_df.groupby("_sku_key", as_index=True)[
                     [
@@ -1215,15 +1227,21 @@ def _materialize_expense_reconciliation_table(
         sort=False,
     )
 
-    # Preserve the per-order unavailable flag for diagnostics, but count a
-    # missing expected fee as zero in SKU, status, and grand-total sums.
+    # Preserve unknown UK estimates on detail rows. Database rollups can retain
+    # the known subtotal, but it must not turn partial rate coverage into a
+    # comparison against the full period's charges.
     if status_source_df is not None and not status_source_df.empty:
         # Match the raw-status filtering above, including for other marketplaces.
         fba_source = raw_status.copy()
         fba_source["_expected"] = pd.to_numeric(
             fba_source["fbaanswer"], errors="coerce"
         ).fillna(0)
-        fba_source.loc[fba_source["fba_unavailable_count"].gt(0), "_expected"] = 0.0
+        # UK unknown rates/measurements must not become valid zero-fee rows.
+        # Keep their charges in net P&L, but outside the fee comparison.
+        missing_expected = fba_source["fba_unavailable_count"].gt(0)
+        fba_source.loc[missing_expected, "_expected"] = (
+            float("nan") if str(country).strip().lower() == "uk" else 0.0
+        )
         by_product = fba_source.groupby(
             ["sku", "product_name"], dropna=False
         )["_expected"].sum()

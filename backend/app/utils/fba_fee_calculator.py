@@ -142,6 +142,8 @@ def estimate_uk_fba_fee(product, *, quantity, unit_price, shipped_on,
     https://m.media-amazon.com/images/G/02/sell/images/261014-FBA-Rate-Card-EN.pdf
     Current package measurements remain historical estimates; do not reuse a
     single current preview amount for transactions in different price bands.
+    January 1-14 uses the preceding festive-peak card (UK columns, pages 5-7):
+    https://m.media-amazon.com/images/G/02/sell/images/251015-FBA-Rate-Card-EN_updated.pdf
     """
     if str(transaction_type or "").strip().lower() not in {"order", "shipment", "shipped", "sale"}:
         return 0.0, "not_fulfillment_sale"
@@ -159,7 +161,7 @@ def estimate_uk_fba_fee(product, *, quantity, unit_price, shipped_on,
         return None, "missing_product_for_marketplace"
     if isinstance(shipped_on, datetime):
         shipped_on = shipped_on.date()
-    if not isinstance(shipped_on, date) or not date(2026, 1, 15) <= shipped_on <= date(2027, 1, 14):
+    if not isinstance(shipped_on, date) or not date(2026, 1, 1) <= shipped_on <= date(2027, 1, 14):
         return None, "unsupported_rate_date"
     if str(product.get("product_type") or "").upper() not in NON_APPAREL_TYPES:
         return None, "unsupported_product_type"
@@ -181,7 +183,8 @@ def estimate_uk_fba_fee(product, *, quantity, unit_price, shipped_on,
     longest, median, shortest = sorted((side * D("2.54") for side in inches), reverse=True)
     grams = pounds * D("453.59237")
     low = price <= 10
-    peak = shipped_on >= date(2026, 10, 15)
+    previous_peak = shipped_on < date(2026, 1, 15)
+    peak = previous_peak or shipped_on >= date(2026, 10, 15)
     base = None
     dim_grams = longest * median * shortest / D(5)
     if longest <= 33 and median <= 23 and shortest <= D("2.5") and grams <= 460:
@@ -191,9 +194,9 @@ def estimate_uk_fba_fee(product, *, quantity, unit_price, shipped_on,
         base = next((D(row[1 if low else 2]) for row in rates if grams <= row[0]), None)
     elif longest <= 33 and median <= 23 and shortest <= 6 and grams <= 960:
         if shortest <= 4:
-            base = D("2.42") if low else D("2.79" if peak else "2.72")
+            base = D("2.42") if low else D("2.77" if previous_peak else "2.79" if peak else "2.72")
         else:
-            base = D("2.65") if low else D("3.01" if peak else "2.94")
+            base = D("2.65") if low else D("3.00" if previous_peak else "3.01" if peak else "2.94")
     elif (longest <= 35 and median <= 25 and shortest <= 12 and grams <= 3900
           and ((low and grams <= 400) or dim_grams <= 2100)):
         if low and grams <= 400:
@@ -203,6 +206,10 @@ def estimate_uk_fba_fee(product, *, quantity, unit_price, shipped_on,
             parcel_rates = [(150, "2.91", "3.02"), (400, "3.00", "3.11"),
                             (900, "3.04", "3.15"), (1400, "3.05", "3.16"),
                             (1900, "3.25", "3.37"), (3900, "3.27", "3.39")]
+            if previous_peak:
+                parcel_rates = [(150, "2.91", "3.00"), (400, "3.00", "3.09"),
+                                (900, "3.04", "3.13"), (1400, "3.05", "3.14"),
+                                (1900, "3.25", "3.34"), (3900, "5.10", "5.25")]
             base = next((D(row[2 if peak else 1]) for row in parcel_rates if shipping_grams <= row[0]), None)
     elif longest <= 45 and median <= 34 and shortest <= 26 and grams <= 11900:
         dim_grams = longest * median * shortest / D(5)
@@ -213,11 +220,19 @@ def estimate_uk_fba_fee(product, *, quantity, unit_price, shipped_on,
                             (1900, "3.48", "3.61"), (2900, "3.49", "3.62"),
                             (3900, "3.54", "3.67"), (5900, "3.56", "3.69"),
                             (8900, "3.57", "3.70"), (11900, "3.58", "3.71")]
+            if previous_peak:
+                parcel_rates = [(150, "2.94", "3.03"), (400, "3.01", "3.10"),
+                                (900, "3.06", "3.15"), (1400, "3.26", "3.36"),
+                                (1900, "3.48", "3.58"), (2900, "4.73", "4.87"),
+                                (3900, "5.16", "5.32"), (5900, "5.19", "5.34"),
+                                (8900, "5.57", "5.74"), (11900, "5.77", "5.95")]
             base = next((D(row[2 if peak else 1]) for row in parcel_rates if shipping_grams <= row[0]), None)
     if base is None:
         return None, "unsupported_uk_size_or_weight"
     surcharge = D("1.02") if shipped_on >= date(2026, 11, 2) else D("1.015") if shipped_on >= date(2026, 4, 17) else D(1)
-    return float((base * surcharge).quantize(D("0.01"), rounding=ROUND_HALF_UP) * units), "uk_2026_package_rate_card_historical_estimate"
+    basis = ("uk_2025_peak_package_rate_card_historical_estimate" if previous_peak
+             else "uk_2026_package_rate_card_historical_estimate")
+    return float((base * surcharge).quantize(D("0.01"), rounding=ROUND_HALF_UP) * units), basis
 
 
 def estimate_delivery_chargeback(row, *, marketplace_id=US_MARKETPLACE):

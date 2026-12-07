@@ -48,7 +48,7 @@ class Config:
     MAIL_PASSWORD       = _env("MAIL_PASSWORD")
     MAIL_DEFAULT_SENDER = (
         _env("MAIL_DEFAULT_SENDER_NAME", "Phormula Care"),
-        MAIL_USERNAME
+        _env("MAIL_DEFAULT_SENDER")
     )
     MAIL_MAX_EMAILS     = _env_int("MAIL_MAX_EMAILS", 100) or 100
     MAIL_SUPPRESS_SEND  = _env_bool("MAIL_SUPPRESS_SEND", False)
@@ -103,9 +103,9 @@ class Config:
 
     @staticmethod
     def validate_mail():
-        u = Config.MAIL_USERNAME or ""
+        u = Config.MAIL_DEFAULT_SENDER or ""
         p = Config.MAIL_PASSWORD or ""
-        logging.info(f"MAIL_USERNAME: {repr(u)}")
+        logging.info(f"MAIL_DEFAULT_SENDER: {repr(u)}")
         logging.info(f"MAIL_PASSWORD length: {len(p)}")
         logging.info(f"MAIL_PORT: {Config.MAIL_PORT}")
         logging.info(f"TLS/SSL: {Config.MAIL_USE_TLS}/{Config.MAIL_USE_SSL}")
