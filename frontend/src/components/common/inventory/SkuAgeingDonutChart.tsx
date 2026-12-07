@@ -23,6 +23,7 @@ type SkuAgeingDonutChartProps = {
     title?: string;
     subtitle?: string;
     footer?: React.ReactNode;
+    compact?: boolean;
     sku?: string;
     data: DonutChartItem[];
     totalUnits?: number;
@@ -34,6 +35,7 @@ const SkuAgeingDonutChart: React.FC<SkuAgeingDonutChartProps> = ({
     title = "FBA Ageing Donut Chart",
     subtitle = "",
     footer,
+    compact = false,
     data,
     totalUnits,
     amountLabel = "Amount",
@@ -97,7 +99,10 @@ const SkuAgeingDonutChart: React.FC<SkuAgeingDonutChartProps> = ({
                 <div className="flex min-w-0 justify-center xl:w-[42%] xl:shrink-0">
                     <ChartContainer
                         config={chartConfig}
-                        className="mx-auto aspect-square h-[190px] max-h-[190px] w-full max-w-[190px] sm:h-[210px] sm:max-h-[210px] sm:max-w-[210px] xl:h-[220px] xl:max-h-[220px] xl:max-w-[220px] 2xl:h-[260px] 2xl:max-h-[260px] 2xl:max-w-[260px]"
+                        className={`mx-auto aspect-square w-full ${compact
+                            ? "h-[190px] max-h-[190px] max-w-[190px] sm:h-[200px] sm:max-h-[200px] sm:max-w-[200px] xl:h-[200px] xl:max-h-[200px] xl:max-w-[200px] 2xl:h-[220px] 2xl:max-h-[220px] 2xl:max-w-[220px]"
+                            : "h-[190px] max-h-[190px] max-w-[190px] sm:h-[210px] sm:max-h-[210px] sm:max-w-[210px] xl:h-[220px] xl:max-h-[220px] xl:max-w-[220px] 2xl:h-[260px] 2xl:max-h-[260px] 2xl:max-w-[260px]"
+                            }`}
                     >
                         <PieChart>
                             <ChartTooltip

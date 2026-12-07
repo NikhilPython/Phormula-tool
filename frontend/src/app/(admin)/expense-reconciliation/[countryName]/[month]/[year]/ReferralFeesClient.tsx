@@ -4768,12 +4768,13 @@ export default function ReferralFeesDashboard(): JSX.Element {
                         >
                           <SkuAgeingDonutChart
                             title={`${slide.label} Reconciliation`}
+                            compact
                             data={slide.data}
                             totalUnits={slide.totalUnits}
                             amountLabel="Fee Variance"
                             amountFormatter={fmtCurrency}
                             footer={index === distributionSlideIndex ? (
-                              <div className="mt-auto flex items-center justify-center gap-4 pt-6">
+                              <div className="mt-auto flex items-center justify-center gap-4 pt-3">
                                 <button
                                   type="button"
                                   onClick={() => goToDistributionSlide(distributionSlideIndex - 1)}
