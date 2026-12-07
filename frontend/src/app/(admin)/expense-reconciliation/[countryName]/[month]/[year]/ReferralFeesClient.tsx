@@ -29,7 +29,7 @@ import SkuAgeingDonutChart, {
 import Button from "@/components/ui/button/Button";
 import { buildReferralFeeDetails, exportReferralFeesExcel } from "@/lib/excel/exportCurrentInventoryExcel";
 import { exportFbaFeesExcel } from "@/lib/excel/exportFbaFeesExcel";
-import { reconcileFbaAmounts } from "@/lib/fbaReconciliation";
+import { summarizeFbaUnitRows } from "@/lib/fbaReconciliation";
 import { useAppSelector } from "@/lib/store";
 import SummaryMetricCard from "@/components/dropdowns/SummaryMetricCard";
 import { motion, AnimatePresence } from "framer-motion";
@@ -2205,7 +2205,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
     otherFees: 0,
     otherFeesApplicable: 0,
   });
-  const [feePercentages, setFeePercentages] = useState<FeePercentages>(
+  const [sourceFeePercentages, setFeePercentages] = useState<FeePercentages>(
     EMPTY_FEE_PERCENTAGES
   );
   const [sourceReferralFeeInsight, setReferralFeeInsight] =
@@ -2502,6 +2502,18 @@ export default function ReferralFeesDashboard(): JSX.Element {
         sourceCard6.platformFeesApplicable + sourceCard6.otherFeesApplicable,
     };
   }, [sourceCard6, reconciledFeeDetails]);
+  const feePercentages = useMemo<FeePercentages>(() => ({
+    ...sourceFeePercentages,
+    fba_fees: {
+      charged_net_sales_pct: Number.isFinite(card6.fbaFees)
+        ? pctOfSales(card6.fbaFees, card6.sales) : Number.NaN,
+      applicable_net_sales_pct: Number.isFinite(card6.fbaFeesApplicable)
+        ? pctOfSales(card6.fbaFeesApplicable, card6.sales) : Number.NaN,
+      charged_vs_applicable_pct: !Number.isFinite(card6.fbaFees) || !Number.isFinite(card6.fbaFeesApplicable)
+        ? Number.NaN : card6.fbaFeesApplicable === 0 ? 0
+          : reconciledFeeDetails.total.difference / Math.abs(card6.fbaFeesApplicable) * 100,
+    },
+  }), [sourceFeePercentages, card6, reconciledFeeDetails]);
   const [error, setError] = useState<string | null>(null);
 
   const [drawerAi, setDrawerAi] = useState<DrawerAiState>({
@@ -3485,149 +3497,10 @@ export default function ReferralFeesDashboard(): JSX.Element {
     return reconciledRows.map((row) => row._isTotal ? { ...row, units: includedUnits } : row);
   }, [skuwiseRows, skuMonthlyRows, skuMonthlySummary, reconciledUnitsBySku, reconciledFeeDetails]);
 
-  const fbaFeeInsight = useMemo<FbaFeeInsight>(() => {
-    const comparableRows = fbaOrders
-      .filter((row) => hasNumericValue(row?.fba_fees) && hasNumericValue(row?.fbaanswer))
-      .map((row) => {
-        const units = Math.max(
-          0,
-          hasNumericValue(row?.fba_quantity)
-            ? toNumberSafe(row.fba_quantity)
-            : 0
-        );
-        const reconciled = reconcileFbaAmounts(
-          Math.abs(toNumberSafe(row.fbaanswer)), Math.abs(toNumberSafe(row.fba_fees)), units
-        );
-        const charged = reconciled.charged!;
-        const applicable = reconciled.applicable!;
-        const variance = reconciled.difference ?? 0;
-        const variancePerUnit = units > 0 ? variance / units : variance;
-
-        return { units, charged, applicable, variance, variancePerUnit };
-      });
-    const overchargedRows = comparableRows.filter((row) => row.variancePerUnit > 0.01);
-    const underchargedRows = comparableRows.filter((row) => row.variancePerUnit < -0.01);
-    const overchargedAmount = overchargedRows.reduce(
-      (sum, row) => sum + row.variance,
-      0
-    );
-    const applicableFees = comparableRows.reduce((sum, row) => sum + row.applicable, 0);
-    const netVariance = comparableRows.reduce((sum, row) => sum + row.variance, 0);
-
-    // Match the Excel export: reconcile each status group's quantities to the
-    // summary, allocate fees to individual units, then classify each unit.
-    const orderKey = (row: any) => JSON.stringify([
-      String(row?.order_id ?? "").trim(), String(row?.sku ?? "").trim(),
-    ]);
-    const fbaByOrder = new Map(
-      fbaOrders
-        .filter((row) => row?.order_id && row?.sku && row?.transaction_type !== "Refund")
-        .map((row) => [orderKey(row), row])
-    );
-    const allocateAmountByUnits = (value: number, units: number) => {
-      const count = Math.max(Math.round(units), 0);
-      if (!count) return [];
-      const totalCents = Math.round(value * 100);
-      const sign = totalCents < 0 ? -1 : 1;
-      const absoluteCents = Math.abs(totalCents);
-      const baseCents = Math.floor(absoluteCents / count);
-      const remainder = absoluteCents % count;
-      return Array.from({ length: count }, (_, index) =>
-        (sign * (baseCents + (index < remainder ? 1 : 0))) / 100
-      );
-    };
-
-    let totalUnits = 0;
-    let unitsToReview = 0;
-    let accurateUnits = 0;
-    let underchargedUnits = 0;
-    let needsDataUnits = 0;
-    let accurateUnitVariance = 0;
-    let overchargedUnitVariance = 0;
-    let underchargedUnitVariance = 0;
-    for (const status of ["Accurate", "Undercharged", "Overcharged"] as const) {
-      const matchingRows = allOrdersByStatus.filter(
-        (row) => row?.Category === status && Object.keys(row).length > 1
-      );
-      const summaryRow = feeSummaryRows.find(
-        (row) => row.label === `Charge - ${status}`
-      );
-      const scaledUnits = scaleIntegerBreakdown(
-        matchingRows.map((row) => getDisplayUnits(row)),
-        summaryRow?.units ?? matchingRows.reduce((sum, row) => sum + getDisplayUnits(row), 0)
-      );
-
-      matchingRows.forEach((row, rowIndex) => {
-        const units = Math.max(Math.round(scaledUnits[rowIndex] ?? getDisplayUnits(row)), 0);
-        totalUnits += units;
-        if (!units) return;
-
-        const source = fbaByOrder.get(orderKey(row)) ?? row;
-        if (!hasNumericValue(source?.fbaanswer) || !hasNumericValue(source?.fba_fees)) {
-          needsDataUnits += units;
-          return;
-        }
-        const applicableByUnit = allocateAmountByUnits(
-          Math.abs(toNumberSafe(source.fbaanswer)), units
-        );
-        const chargedByUnit = allocateAmountByUnits(
-          Math.abs(toNumberSafe(source.fba_fees)), units
-        );
-
-        for (let unitIndex = 0; unitIndex < units; unitIndex++) {
-          const difference = reconcileFbaAmounts(
-            applicableByUnit[unitIndex] ?? 0, chargedByUnit[unitIndex] ?? 0
-          ).difference;
-          if (difference === null) {
-            needsDataUnits += 1;
-            continue;
-          }
-          if (difference === 0) {
-            accurateUnits += 1;
-            accurateUnitVariance += difference;
-          } else if (difference > 0.01) {
-            unitsToReview += 1;
-            overchargedUnitVariance += difference;
-          } else if (difference < -0.01) {
-            underchargedUnits += 1;
-            underchargedUnitVariance += difference;
-          } else {
-            accurateUnits += 1;
-            accurateUnitVariance += difference;
-          }
-        }
-      });
-    }
-    const overchargeRate = applicableFees > 0
-      ? (overchargedAmount / applicableFees) * 100
-      : overchargedAmount > 0 ? 100 : 0;
-
-    return {
-      status: overchargedAmount <= 0.01
-        ? "clear"
-        : overchargeRate <= 2
-          ? "low"
-          : overchargeRate <= 5 ? "review" : "action",
-      overcharged_amount: comparableRows.length ? Number(overchargedAmount.toFixed(2)) : Number.NaN,
-      units_to_review: comparableRows.length ? Math.round(unitsToReview) : Number.NaN,
-      total_units: totalUnits,
-      accurate_units: accurateUnits,
-      undercharged_units: underchargedUnits,
-      needs_data_units: needsDataUnits,
-      accurate_unit_variance: Number(accurateUnitVariance.toFixed(2)),
-      overcharged_unit_variance: Number(overchargedUnitVariance.toFixed(2)),
-      undercharged_unit_variance: Number(underchargedUnitVariance.toFixed(2)),
-      overcharge_rate_pct: comparableRows.length ? Number(overchargeRate.toFixed(2)) : Number.NaN,
-      affected_units_pct: comparableRows.length && totalUnits > 0
-        ? Number(((unitsToReview / totalUnits) * 100).toFixed(2))
-        : Number.NaN,
-      accurate_units_pct: comparableRows.length && totalUnits > 0
-        ? Number(((accurateUnits / totalUnits) * 100).toFixed(2))
-        : Number.NaN,
-      net_variance: comparableRows.length ? Number(netVariance.toFixed(2)) : Number.NaN,
-    };
-  }, [allOrdersByStatus, fbaOrders, feeSummaryRows]);
-
+  const fbaFeeInsight = useMemo<FbaFeeInsight>(
+    () => summarizeFbaUnitRows(reconciledFeeDetails.exportedOrderRows),
+    [reconciledFeeDetails]
+  );
 
   const skuColumns: ColumnDef<Row>[] = [
     { key: "sku", header: "SKU" },
@@ -3948,7 +3821,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
   );
 
   const fmtMoneyNoSymbol = useCallback((n: any) => {
-    if (n == null || !Number.isFinite(Number(n))) return "Unavailable";
+    if (n == null || !Number.isFinite(Number(n))) return "0";
     return Math.round(toNumberSafe(n)).toLocaleString();
   }, []);
 
