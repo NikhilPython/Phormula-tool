@@ -22,6 +22,7 @@ import PeriodFiltersTable, { type Range } from "@/components/filters/PeriodFilte
 import GroupedCollapsibleTable from "@/components/ui/table/GroupedCollapsibleTable";
 import { IoMdLock, IoMdArrowBack } from "react-icons/io";
 import { RiExpandDiagonalFill, RiCollapseDiagonalFill } from "react-icons/ri";
+import { FiChevronLeft, FiChevronRight } from "react-icons/fi";
 import SkuAgeingDonutChart, {
   type DonutChartItem,
 } from "@/components/common/inventory/SkuAgeingDonutChart";
@@ -198,6 +199,13 @@ type ReferralFeeInsight = {
 
 type FbaFeeInsight = Omit<ReferralFeeInsight, "overcharged_units"> & {
   units_to_review: number;
+  total_units: number;
+  accurate_units: number;
+  undercharged_units: number;
+  needs_data_units: number;
+  accurate_unit_variance: number;
+  overcharged_unit_variance: number;
+  undercharged_unit_variance: number;
 };
 
 const EMPTY_FEE_PERCENTAGES: FeePercentages = {
@@ -3509,6 +3517,11 @@ export default function ReferralFeesDashboard(): JSX.Element {
     let totalUnits = 0;
     let unitsToReview = 0;
     let accurateUnits = 0;
+    let underchargedUnits = 0;
+    let needsDataUnits = 0;
+    let accurateUnitVariance = 0;
+    let overchargedUnitVariance = 0;
+    let underchargedUnitVariance = 0;
     for (const status of ["Accurate", "Undercharged", "Overcharged"] as const) {
       const matchingRows = allOrdersByStatus.filter(
         (row) => row?.Category === status && Object.keys(row).length > 1
@@ -3527,7 +3540,10 @@ export default function ReferralFeesDashboard(): JSX.Element {
         if (!units) return;
 
         const source = fbaByOrder.get(orderKey(row)) ?? row;
-        if (!hasNumericValue(source?.fbaanswer) || !hasNumericValue(source?.fba_fees)) return;
+        if (!hasNumericValue(source?.fbaanswer) || !hasNumericValue(source?.fba_fees)) {
+          needsDataUnits += units;
+          return;
+        }
         const applicableByUnit = allocateAmountByUnits(
           Math.abs(toNumberSafe(source.fbaanswer)), units
         );
@@ -3538,11 +3554,23 @@ export default function ReferralFeesDashboard(): JSX.Element {
         for (let unitIndex = 0; unitIndex < units; unitIndex++) {
           const difference = reconcileFbaAmounts(
             applicableByUnit[unitIndex] ?? 0, chargedByUnit[unitIndex] ?? 0
-          ).difference ?? 0;
+          ).difference;
+          if (difference === null) {
+            needsDataUnits += 1;
+            continue;
+          }
           if (difference === 0) {
             accurateUnits += 1;
+            accurateUnitVariance += difference;
           } else if (difference > 0.01) {
             unitsToReview += 1;
+            overchargedUnitVariance += difference;
+          } else if (difference < -0.01) {
+            underchargedUnits += 1;
+            underchargedUnitVariance += difference;
+          } else {
+            accurateUnits += 1;
+            accurateUnitVariance += difference;
           }
         }
       });
@@ -3559,6 +3587,13 @@ export default function ReferralFeesDashboard(): JSX.Element {
           : overchargeRate <= 5 ? "review" : "action",
       overcharged_amount: comparableRows.length ? Number(overchargedAmount.toFixed(2)) : Number.NaN,
       units_to_review: comparableRows.length ? Math.round(unitsToReview) : Number.NaN,
+      total_units: totalUnits,
+      accurate_units: accurateUnits,
+      undercharged_units: underchargedUnits,
+      needs_data_units: needsDataUnits,
+      accurate_unit_variance: Number(accurateUnitVariance.toFixed(2)),
+      overcharged_unit_variance: Number(overchargedUnitVariance.toFixed(2)),
+      undercharged_unit_variance: Number(underchargedUnitVariance.toFixed(2)),
       overcharge_rate_pct: comparableRows.length ? Number(overchargeRate.toFixed(2)) : Number.NaN,
       affected_units_pct: comparableRows.length && totalUnits > 0
         ? Number(((unitsToReview / totalUnits) * 100).toFixed(2))
@@ -3941,6 +3976,84 @@ export default function ReferralFeesDashboard(): JSX.Element {
       })),
     [reconciliationStatuses]
   );
+
+  const fbaReconciliationDonutData = useMemo<DonutChartItem[]>(() => {
+    const statuses: DonutChartItem[] = [
+      {
+        bucket: "Accurate",
+        units: fbaFeeInsight.accurate_units,
+        amount: fbaFeeInsight.accurate_unit_variance,
+        color: "#7B9A6D",
+      },
+      {
+        bucket: "Overcharged",
+        units: Number.isFinite(fbaFeeInsight.units_to_review)
+          ? fbaFeeInsight.units_to_review : 0,
+        amount: Number.isFinite(fbaFeeInsight.overcharged_unit_variance)
+          ? fbaFeeInsight.overcharged_unit_variance : 0,
+        color: "#B75A5A",
+      },
+      {
+        bucket: "Undercharged",
+        units: fbaFeeInsight.undercharged_units,
+        amount: fbaFeeInsight.undercharged_unit_variance,
+        color: "#ED9F50",
+      },
+    ];
+    if (fbaFeeInsight.needs_data_units > 0) {
+      statuses.push({
+        bucket: "Needs data",
+        units: fbaFeeInsight.needs_data_units,
+        amount: 0,
+        color: "#94A3B8",
+      });
+    }
+    return statuses;
+  }, [fbaFeeInsight]);
+
+  const distributionSlides = useMemo(() => [
+    {
+      label: "Referral Fees",
+      data: reconciliationDonutData,
+      totalUnits: reconciliationTotalUnits,
+    },
+    {
+      label: "FBA Fees",
+      data: fbaReconciliationDonutData,
+      totalUnits: fbaFeeInsight.total_units,
+    },
+  ], [
+    reconciliationDonutData,
+    reconciliationTotalUnits,
+    fbaReconciliationDonutData,
+    fbaFeeInsight.total_units,
+  ]);
+  const [distributionSlideIndex, setDistributionSlideIndex] = useState(0);
+  const distributionTouchStartX = useRef<number | null>(null);
+  const goToDistributionSlide = useCallback((slide: number) => {
+    setDistributionSlideIndex(
+      ((slide % distributionSlides.length) + distributionSlides.length) % distributionSlides.length
+    );
+  }, [distributionSlides.length]);
+  const handleDistributionKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      goToDistributionSlide(distributionSlideIndex - 1);
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      goToDistributionSlide(distributionSlideIndex + 1);
+    }
+  }, [distributionSlideIndex, goToDistributionSlide]);
+  const handleDistributionTouchStart = useCallback((event: React.TouchEvent<HTMLDivElement>) => {
+    distributionTouchStartX.current = event.touches[0].clientX;
+  }, []);
+  const handleDistributionTouchEnd = useCallback((event: React.TouchEvent<HTMLDivElement>) => {
+    if (distributionTouchStartX.current === null) return;
+    const delta = event.changedTouches[0].clientX - distributionTouchStartX.current;
+    distributionTouchStartX.current = null;
+    if (Math.abs(delta) < 50) return;
+    goToDistributionSlide(distributionSlideIndex + (delta < 0 ? 1 : -1));
+  }, [distributionSlideIndex, goToDistributionSlide]);
 
   const reconciliationInsight = useMemo(() => {
     const overchargedAmount = referralFeeInsight.overcharged_amount;
@@ -4630,14 +4743,72 @@ export default function ReferralFeesDashboard(): JSX.Element {
                 </div>
 
                 <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:items-stretch 2xl:grid-cols-2">
-                  <SkuAgeingDonutChart
-                    title="Reconciliation Distribution"
-                    subtitle="Referral fee status across all units"
-                    data={reconciliationDonutData}
-                    totalUnits={reconciliationTotalUnits}
-                    amountLabel="Fee Variance"
-                    amountFormatter={fmtCurrency}
-                  />
+                  <div
+                    tabIndex={0}
+                    role="group"
+                    aria-roledescription="carousel"
+                    aria-label="Reconciliation distribution by fee type"
+                    onKeyDown={handleDistributionKeyDown}
+                    onTouchStart={handleDistributionTouchStart}
+                    onTouchEnd={handleDistributionTouchEnd}
+                    className="w-full min-w-0 overflow-hidden outline-none"
+                  >
+                    <div
+                      className="flex w-full transition-transform duration-300 ease-in-out"
+                      style={{ transform: `translateX(-${distributionSlideIndex * 100}%)` }}
+                    >
+                      {distributionSlides.map((slide, index) => (
+                        <div
+                          key={slide.label}
+                          role="group"
+                          aria-roledescription="slide"
+                          aria-label={`${index + 1} of ${distributionSlides.length}: ${slide.label}`}
+                          aria-hidden={index !== distributionSlideIndex}
+                          className="w-full min-w-0 shrink-0"
+                        >
+                          <SkuAgeingDonutChart
+                            title={`${slide.label} Reconciliation`}
+                            data={slide.data}
+                            totalUnits={slide.totalUnits}
+                            amountLabel="Fee Variance"
+                            amountFormatter={fmtCurrency}
+                            footer={index === distributionSlideIndex ? (
+                              <div className="mt-auto flex items-center justify-center gap-4 pt-6">
+                                <button
+                                  type="button"
+                                  onClick={() => goToDistributionSlide(distributionSlideIndex - 1)}
+                                  aria-label="Previous fee distribution"
+                                  className="flex h-8 w-8 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-600 transition hover:border-[#5FA896] hover:text-[#5FA896]"
+                                >
+                                  <FiChevronLeft size={16} />
+                                </button>
+                                <div className="flex items-center gap-2">
+                                  {distributionSlides.map((dotSlide, dotIndex) => (
+                                    <button
+                                      key={dotSlide.label}
+                                      type="button"
+                                      onClick={() => goToDistributionSlide(dotIndex)}
+                                      aria-label={`Show ${dotSlide.label} distribution`}
+                                      aria-current={dotIndex === distributionSlideIndex}
+                                      className={`h-2 rounded-full transition-all duration-300 ${dotIndex === distributionSlideIndex ? "w-5 bg-[#5FA896]" : "w-2 bg-gray-300 hover:bg-gray-400"}`}
+                                    />
+                                  ))}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => goToDistributionSlide(distributionSlideIndex + 1)}
+                                  aria-label="Next fee distribution"
+                                  className="flex h-8 w-8 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-600 transition hover:border-[#5FA896] hover:text-[#5FA896]"
+                                >
+                                  <FiChevronRight size={16} />
+                                </button>
+                              </div>
+                            ) : undefined}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
 
                   <section className="h-full rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                     <PageBreadcrumb

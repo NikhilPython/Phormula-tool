@@ -22,6 +22,7 @@ export type DonutChartItem = {
 type SkuAgeingDonutChartProps = {
     title?: string;
     subtitle?: string;
+    footer?: React.ReactNode;
     sku?: string;
     data: DonutChartItem[];
     totalUnits?: number;
@@ -32,6 +33,7 @@ type SkuAgeingDonutChartProps = {
 const SkuAgeingDonutChart: React.FC<SkuAgeingDonutChartProps> = ({
     title = "FBA Ageing Donut Chart",
     subtitle = "",
+    footer,
     data,
     totalUnits,
     amountLabel = "Amount",
@@ -253,6 +255,8 @@ const SkuAgeingDonutChart: React.FC<SkuAgeingDonutChartProps> = ({
                     </table>
                 </div>
             </div>
+
+            {footer}
         </div>
     );
 };
