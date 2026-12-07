@@ -7,7 +7,7 @@ import React, {
 import * as authStorage from "./authStorage";
 import { API_BASE_URL } from "../../constants/config";
 
-type User = {
+export type User = {
   user_id?: number | string;
   owner_user_id?: number | string;
   member_id?: number | string;

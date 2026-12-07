@@ -10,6 +10,7 @@ import {
     Dimensions,
 } from "react-native";
 import { Text } from "../../components/typography";
+import { Ionicons } from "@expo/vector-icons";
 import DashboardHeader from "../../components/navigation/DashboardHeader";
 import Svg, {
     Path,
@@ -19,6 +20,7 @@ import Svg, {
     G,
 } from "react-native-svg";
 import { useAuth } from "../../services/auth/AuthContext";
+import { useUserProfile } from "../../services/auth/useUserProfile";
 import { COLORS } from "../../constants/colors";
 import {
     fetchSavedMtdDashboard,
@@ -67,6 +69,33 @@ const formatInt = (v: number | null | undefined) =>
 
 const formatPct = (v: number | null | undefined, decimals = 2) =>
     `${Number(v ?? 0).toFixed(decimals)}%`;
+
+const COUNTRY_TIME_ZONES: Record<MtdView, string> = {
+    uk: "Europe/London",
+    us: "America/Los_Angeles",
+    ca: "America/Toronto",
+    global: "Asia/Kolkata",
+};
+
+function formatLastUpdated(value: string | null, view: MtdView) {
+    if (!value) return "Last Updated at —";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "Last Updated at —";
+    const timeZone = COUNTRY_TIME_ZONES[view];
+    const dateLabel = new Intl.DateTimeFormat("en-GB", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        timeZone,
+    }).format(date);
+    const timeLabel = new Intl.DateTimeFormat("en-US", {
+        hour: "numeric",
+        minute: "2-digit",
+        timeZoneName: "short",
+        timeZone,
+    }).format(date);
+    return `Last Updated at ${dateLabel}, ${timeLabel}`;
+}
 
 /* =========================================================
    STAT CARD
@@ -399,12 +428,14 @@ function LegendDot({
    ========================================================= */
 export default function DashboardScreen() {
     const { token } = useAuth();
+    const profile = useUserProfile();
     const [view, setView] = useState<MtdView>("uk");
     const [refreshing, setRefreshing] = useState(false);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [data, setData] = useState<MtdDashboardData | null>(null);
     const [dataView, setDataView] = useState<MtdView | null>(null);
+    const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
 
     const loadDashboard = useCallback(async (signal?: AbortSignal) => {
         if (!token) {
@@ -415,11 +446,13 @@ export default function DashboardScreen() {
 
         setLoading(true);
         setError(null);
+        setLastUpdatedAt(null);
         try {
             const saved = await fetchSavedMtdDashboard(view, token, signal);
             if (signal?.aborted) return;
             setData(mapMtdDashboard(view, saved.response));
             setDataView(view);
+            setLastUpdatedAt(saved.updatedAt);
         } catch (loadError) {
             if (signal?.aborted) return;
             setError(loadError instanceof Error ? loadError.message : "Could not load MTD sales.");
@@ -436,6 +469,12 @@ export default function DashboardScreen() {
 
     const fallbackMonthLabel = `${new Intl.DateTimeFormat("en-US", { month: "long" }).format(new Date())} '${String(new Date().getFullYear()).slice(-2)}`;
     const dashboardData = data && dataView === view ? data : emptyMtdDashboard(view, fallbackMonthLabel);
+    const monthTitle = dashboardData.monthLabel.match(/^([A-Za-z]+)/)?.[1]?.slice(0, 3) ?? "MTD";
+    const yearTitle = dashboardData.monthLabel.match(/'(\d+)$/)?.[1] ?? "";
+    const countryTitle = view === "global" ? "Global" : view.toUpperCase();
+    const periodTitle = `${monthTitle}'${yearTitle}`;
+    const userName = profile?.member_name || profile?.name || profile?.email?.split("@")[0] || "there";
+    const brandName = profile?.brand_name || profile?.company_name || "Skin Elements";
 
     const handleRefresh = useCallback(async () => {
         setRefreshing(true);
@@ -445,6 +484,7 @@ export default function DashboardScreen() {
             const refreshed = await refreshSavedMtdDashboard(view, token);
             setData(mapMtdDashboard(view, refreshed.response));
             setDataView(view);
+            setLastUpdatedAt(refreshed.updatedAt);
         } catch (refreshError) {
             setError(refreshError instanceof Error ? refreshError.message : "Could not refresh MTD sales.");
         } finally {
@@ -469,19 +509,41 @@ export default function DashboardScreen() {
                 <DashboardHeader
                     selectedCountry={view}
                     onCountryChange={setView}
+                    userName={userName}
                     activeItem="MTD Sales"
                     activeSection="LIVE DASHBOARD"
                 />
-                <View style={styles.headerRow}>
-                    <View style={{ flex: 1, paddingRight: 8 }}>
-                        <Text style={styles.heading}>MTD Sales</Text>
-                        <Text style={styles.subtitle}>
-                            {`Sales Dashboard · Amazon ${view === "global" ? "Global" : view.toUpperCase()} · ${dashboardData.monthLabel}`}
+
+                {/* ---------- Dashboard title and refresh ---------- */}
+                <View style={styles.pageHeading}>
+                    <View style={styles.pageHeadingCopy}>
+                        <Text style={styles.brandGreeting} numberOfLines={1}>
+                            Let’s get started, <Text style={styles.brandName}>{brandName}!</Text>
+                        </Text>
+                        <Text style={styles.dashboardTitle} numberOfLines={2}>
+                            Sales Dashboard - Amazon <Text style={styles.dashboardTitleAccent}>{countryTitle}</Text>
+                            {" - "}<Text style={styles.dashboardTitleAccent}>{periodTitle}</Text>
                         </Text>
                     </View>
-                    <TouchableOpacity style={styles.refreshButton} onPress={() => void handleRefresh()} disabled={loading || refreshing}>
-                        {loading || refreshing ? <ActivityIndicator size="small" color={COLORS.white} /> : <Text style={styles.refreshButtonText}>↻ Refresh</Text>}
-                    </TouchableOpacity>
+                    <View style={styles.pageHeadingActions}>
+                        <TouchableOpacity
+                            accessibilityRole="button"
+                            accessibilityLabel="Refresh dashboard"
+                            onPress={() => void handleRefresh()}
+                            disabled={refreshing}
+                            style={[styles.refreshButton, refreshing && styles.refreshButtonDisabled]}
+                        >
+                            {refreshing ? (
+                                <ActivityIndicator size="small" color={COLORS.white} />
+                            ) : (
+                                <Ionicons name="sparkles" size={15} color={COLORS.white} />
+                            )}
+                            <Text style={styles.refreshButtonText}>{refreshing ? "Refreshing…" : "Refresh"}</Text>
+                        </TouchableOpacity>
+                        <Text style={styles.lastUpdated} numberOfLines={1}>
+                            {formatLastUpdated(lastUpdatedAt, view)}
+                        </Text>
+                    </View>
                 </View>
 
                 {/* ---------- Stat cards ---------- */}
@@ -531,25 +593,26 @@ const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: COLORS.bgApp, paddingHorizontal: 16, paddingTop: 52 },
 
     /* header */
-    headerRow: {
-        flexDirection: "row",
-        justifyContent: "space-between",
-        alignItems: "flex-start",
-        marginBottom: 16,
-    },
-    heading: { fontSize: 24, fontWeight: "700", color: COLORS.darkText },
-    subtitle: { color: COLORS.mutedText, marginTop: 4, fontSize: 13 },
+    pageHeading: { marginBottom: 16, gap: 8 },
+    pageHeadingCopy: { flex: 1, minWidth: 0 },
+    brandGreeting: { color: COLORS.charcoal, fontSize: 14 },
+    brandName: { color: COLORS.green, fontSize: 14, fontWeight: "700" },
+    dashboardTitle: { color: COLORS.darkText, fontSize: 19, fontWeight: "700", marginTop: 3 },
+    dashboardTitleAccent: { color: COLORS.green },
+    pageHeadingActions: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
     refreshButton: {
-        minWidth: 82,
-        height: 36,
+        minHeight: 34,
+        flexDirection: "row",
         alignItems: "center",
         justifyContent: "center",
-        paddingHorizontal: 12,
+        gap: 5,
+        paddingHorizontal: 10,
         borderRadius: 9,
         backgroundColor: COLORS.green,
     },
+    refreshButtonDisabled: { opacity: 0.65 },
     refreshButtonText: { color: COLORS.white, fontSize: 12, fontWeight: "700" },
-
+    lastUpdated: { flexShrink: 1, textAlign: "right", color: COLORS.mutedText, fontSize: 10 },
     /* view selector */
     /* stat cards grid (2 columns) */
     cardsGrid: {
