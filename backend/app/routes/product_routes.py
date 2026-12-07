@@ -74,7 +74,7 @@ MONTHS = [
     "january", "february", "march", "april", "may", "june",
     "july", "august", "september", "october", "november", "december"
 ]
-EXPENSE_RECONCILIATION_CACHE_VERSION = "expense_reconciliation_v37_us_shipping_without_item_promotions"
+EXPENSE_RECONCILIATION_CACHE_VERSION = "expense_reconciliation_v38_pnl_net_fba_fees"
 UK_REFERRAL_CACHE_VERSION = "expense_reconciliation_v36_uk_fba_delivery_and_rates"
 US_MINIMUM_REFERRAL_FEE_PER_UNIT = Decimal("0.30")
 _expense_reconciliation_locks = {}
@@ -888,6 +888,7 @@ def _materialize_expense_reconciliation_table(
             )
 
         pnl_referral_charged_by_sku = pd.Series(dtype="float64")
+        pnl_fba_charged_by_sku = pd.Series(dtype="float64")
         if sku_monthly_rows and not rows.empty:
             monthly_df = pd.DataFrame(sku_monthly_rows).copy()
             if "sku" in monthly_df.columns:
@@ -917,18 +918,23 @@ def _materialize_expense_reconciliation_table(
                     "selling_fees",
                     "referral_fees_charged",
                 ).abs()
+                monthly_df["_expense_fba_fees_charged"] = _monthly_numeric(
+                    "fba_fees", "fba_fees_charged",
+                )
 
                 monthly_totals = monthly_df.groupby("_sku_key", as_index=True)[
                     [
                         "_expense_units",
                         "_expense_net_sales",
                         "_expense_referral_fees_charged",
+                        "_expense_fba_fees_charged",
                     ]
                 ].sum()
                 # These are the same net selling fees shown in P&L, including
                 # refund credits. Order diagnostics below exclude refunds and
                 # must not replace these period totals with shipment-only fees.
                 pnl_referral_charged_by_sku = monthly_totals["_expense_referral_fees_charged"]
+                pnl_fba_charged_by_sku = monthly_totals["_expense_fba_fees_charged"]
                 row_sku_keys = rows["sku"].fillna("").astype(str).str.strip().str.lower()
                 mapped_units = row_sku_keys.map(monthly_totals["_expense_units"])
                 mapped_net_sales = row_sku_keys.map(monthly_totals["_expense_net_sales"])
@@ -1061,6 +1067,11 @@ def _materialize_expense_reconciliation_table(
                 ).round(2)
 
         if not rows.empty:
+            sku_keys = rows["sku"].fillna("").astype(str).str.strip().str.lower()
+            # Persist P&L net FBA charges separately from shipment diagnostics.
+            # Reimbursements are not fulfilment charges; posted return credits
+            # are already included in the P&L value and must be counted once.
+            rows["pnl_fba_fees_charged"] = sku_keys.map(pnl_fba_charged_by_sku)
             total = {
                 "sku": "",
                 "product_name": "Grand Total",
@@ -1079,6 +1090,9 @@ def _materialize_expense_reconciliation_table(
                 total[col] = float(pd.to_numeric(rows[col], errors="coerce").fillna(0).sum())
 
             total["platform_fees_applicable"] = float(platform_fee_total or 0)
+            total["pnl_fba_fees_charged"] = (
+                float(pnl_fba_charged_by_sku.sum()) if not pnl_fba_charged_by_sku.empty else None
+            )
             total["platform_fees_charged"] = float(platform_fee_total or 0)
             total["other_fees_applicable"] = float(other_fee_total or 0)
             total["other_fees_charged"] = float(other_fee_total or 0)
@@ -1364,6 +1378,7 @@ def _load_global_expense_reconciliation_from_countries(*, user_id, month, year, 
 
         row_money_columns = (
             "net_sales", "referral_fees_applicable", "referral_fees_charged",
+            "pnl_fba_fees_charged",
             "fba_fees_applicable", "fba_fees_charged", "platform_fees_applicable",
             "platform_fees_charged", "other_fees_applicable", "other_fees_charged",
             "referral_fees_accurate", "referral_fees_undercharged",
@@ -1413,7 +1428,11 @@ def _load_global_expense_reconciliation_from_countries(*, user_id, month, year, 
             for column in combined_rows.columns:
                 if column in grouping:
                     continue
-                if column == "fba_fees_applicable":
+                if column == "pnl_fba_fees_charged":
+                    aggregations[column] = lambda values: (
+                        values.sum() if values.notna().all() else None
+                    )
+                elif column == "fba_fees_applicable":
                     aggregations[column] = lambda values: (
                         values.sum() if values.notna().all() else None
                     )
@@ -1603,7 +1622,9 @@ def _expense_reconciliation_api_response(
         applicable = float(row.get("referral_fees_applicable", 0) or 0)
         charged = float(row.get("referral_fees_charged", 0) or 0)
         fba_applicable = _nullable_fee(row.get("fba_fees_applicable"))
-        fba_charged = float(row.get("fba_fees_charged", 0) or 0)
+        pnl_fba_charged = row.get("pnl_fba_fees_charged")
+        fba_charged = (float(pnl_fba_charged) if pd.notna(pnl_fba_charged)
+                       else float(row.get("fba_fees_charged", 0) or 0))
         platform_applicable = float(row.get("platform_fees_applicable", 0) or 0)
         platform_charged = float(row.get("platform_fees_charged", 0) or 0)
         other_applicable = float(row.get("other_fees_applicable", 0) or 0)
@@ -1627,6 +1648,7 @@ def _expense_reconciliation_api_response(
             "selling_fees": charged,
             "fbaanswer": fba_applicable,
             "fba_fees": fba_charged,
+            "has_pnl_fba_fees": bool(pd.notna(pnl_fba_charged)),
             "platform_fees_applicable": platform_applicable,
             "platform_fees_charged": platform_charged,
             "other_fees_applicable": other_applicable,
@@ -1826,11 +1848,16 @@ def _expense_reconciliation_api_response(
     fba_net_charged = round(sum(fba_charged_by_sku.values()), 2)
     for records in (detail_records, display_records):
         for record in records:
+            if record.get("has_pnl_fba_fees"):
+                # _legacy_record has already selected the authoritative net
+                # P&L value. Do not replace it with gross diagnostic fees.
+                continue
             if record.get("sku") in fba_charged_by_sku:
                 record["fba_fees"] = round(fba_charged_by_sku[record["sku"]], 2)
             elif record.get("sku") == "Grand Total":
                 record["fba_fees"] = fba_net_charged
-    grand_record["fba_fees"] = fba_net_charged
+    if not grand_record.get("has_pnl_fba_fees"):
+        grand_record["fba_fees"] = fba_net_charged
     original_records = cached.astype(object).where(pd.notna(cached), None).to_dict(orient="records")
     net_sales_total = float(grand_record.get("net_sales_total_value", 0) or 0)
     platform_fee_total = float(grand_record.get("platform_fees_charged", 0) or 0)

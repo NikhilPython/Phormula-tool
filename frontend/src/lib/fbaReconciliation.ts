@@ -6,6 +6,11 @@ export function reconcileFbaAmounts(
   charged: number | null,
   units = 1,
 ) {
+  // A zero applicable fee is outside the FBA comparison. Do not count a
+  // ledger charge for that row as a fee or a recoverable overcharge.
+  if (applicable === 0) {
+    return { applicable: 0, charged: 0, difference: 0 };
+  }
   if (applicable === null || charged === null ||
       !Number.isFinite(applicable) || !Number.isFinite(charged)) {
     return { applicable, charged, difference: null };
@@ -17,8 +22,8 @@ export function reconcileFbaAmounts(
     return { applicable: charged, charged, difference: 0 };
   }
   return {
-    applicable,
-    charged: roundingMatch ? applicable : charged,
+    applicable: roundingMatch ? charged : applicable,
+    charged,
     difference: roundingMatch ? 0 : differenceCents / 100,
   };
 }

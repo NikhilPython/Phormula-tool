@@ -1365,6 +1365,7 @@ type ReferralFeesExcelParams = {
   productRows: Record<string, any>[];
   ordersByStatus: Record<string, any>[];
   fbaOrders?: Record<string, any>[];
+  netFeeRows?: Record<string, any>[];
   cardSummary: ReferralFeeCardExportData;
   totalFeeRow?: ReferralFeeSummaryExportRow | null;
 };
@@ -1668,6 +1669,7 @@ const aggregateReferralProductRows = (
   cardSummary: ReferralFeeCardExportData,
   correctedRefChargedBySku: Map<string, number> = new Map(),
   correctedFbaBySku?: Map<string, ReturnType<typeof summarizeReferralFbaRows>>,
+  correctedRefApplicableBySku: Map<string, number> = new Map(),
 ) => {
   const nonTotalRows = (productRows || []).filter(
     (row) => !row?._isTotal && !isReferralTotalLabel(row?.productName)
@@ -1729,6 +1731,7 @@ const aggregateReferralProductRows = (
         }).filter((value) => value !== undefined);
       const applicable = sumReferralFbaAmounts(fba.map((value) => value.applicable));
       const charged = sumReferralFbaAmounts(fba.map((value) => value.charged));
+      aggregate.units = fba.reduce((sum, value) => sum + value.units, 0);
       // Preserve non-FBA components, including any platform fees in the totals.
       const nonFbaApplicable = Number.isFinite(aggregate.totalApplicable) && Number.isFinite(aggregate.fbaApplicable)
         ? aggregate.totalApplicable - aggregate.fbaApplicable
@@ -1743,6 +1746,15 @@ const aggregateReferralProductRows = (
       .map((sku) => correctedRefChargedBySku.get(sku.trim().toLowerCase()))
       .filter((value): value is number => value !== undefined);
     if (!correctedValues.length) continue;
+
+    const applicableValues = Array.from(aggregate.skus as Set<string>)
+      .map((sku) => correctedRefApplicableBySku.get(sku.trim().toLowerCase()))
+      .filter((value): value is number => value !== undefined);
+    if (applicableValues.length) {
+      const netApplicable = sumReferralFbaAmounts(applicableValues)!;
+      aggregate.totalApplicable += netApplicable - aggregate.refApplicable;
+      aggregate.refApplicable = netApplicable;
+    }
 
     const originalRefCharged = referralNumber(aggregate.refCharged);
     const correctedRefCharged = correctedValues.reduce(
@@ -1806,7 +1818,7 @@ const aggregateReferralProductRows = (
     }
   );
   if (correctedFbaBySku) {
-    for (const key of ["fbaApplicable", "fbaCharged", "totalApplicable", "totalCharged"] as const) {
+    for (const key of ["refApplicable", "refCharged", "fbaApplicable", "fbaCharged", "totalApplicable", "totalCharged"] as const) {
       computedTotals[key] = sumReferralFbaAmounts([computedTotals[key]]) ?? Number.NaN;
     }
   }
@@ -1816,7 +1828,7 @@ const aggregateReferralProductRows = (
     "",
     dataRows.reduce((sum, row) => sum + referralNumber(row[3]), 0),
     firstReferralNumber(cardSummary.sales, totalSource.sales, computedTotals.sales),
-    firstReferralNumber(
+    correctedRefApplicableBySku.size ? computedTotals.refApplicable : firstReferralNumber(
       cardSummary.refFeesApplicable,
       totalSource.ref_applicable,
       totalSource.applicable,
@@ -1868,8 +1880,8 @@ const aggregateReferralProductRows = (
 };
 
 export function buildReferralFeeDetails({
-  feeSummaryRows, ordersByStatus, fbaOrders = [],
-}: Pick<ReferralFeesExcelParams, "feeSummaryRows" | "ordersByStatus" | "fbaOrders">) {
+  feeSummaryRows, ordersByStatus, fbaOrders = [], netFeeRows = [],
+}: Pick<ReferralFeesExcelParams, "feeSummaryRows" | "ordersByStatus" | "fbaOrders" | "netFeeRows">) {
   const orderKey = (row: Record<string, any>) => JSON.stringify([
     String(row.order_id ?? "").trim(), String(row.sku ?? "").trim(),
   ]);
@@ -1881,6 +1893,7 @@ export function buildReferralFeeDetails({
     const source = fbaByOrder.get(orderKey(row)) ?? row;
     const applicable = expectedFulfillmentNumber(source.fbaanswer);
     const charged = toNumberLoose(source.fba_fees);
+    if (applicable === 0) return { applicable: 0, charged: 0, difference: 0 };
     const difference = Number.isFinite(applicable) && charged !== null
       ? Math.round((charged - applicable) * 100) / 100 : null;
     return { applicable, charged, difference };
@@ -1902,6 +1915,7 @@ export function buildReferralFeeDetails({
 
   // Build detail once so every tab sums the same corrected unit amounts.
   const orderRowsBySheet = new Map<string, any[][]>();
+  const baseFbaApplicableBySku = new Map<string, number>();
   const orderStatuses: ReferralOrderStatus[] = [
     "Overcharged",
     "Undercharged",
@@ -2004,8 +2018,7 @@ export function buildReferralFeeDetails({
       const displayQuantity = Math.round(quantity);
       const total = referralNumber(row.total_amount);
       const applicable = referralNumber(row.answer);
-      const charged =
-        rowStatus === "Accurate" ? applicable : getReferralChargedFees(row);
+      const charged = getReferralChargedFees(row);
 
       if (displayQuantity <= 0) return;
 
@@ -2034,6 +2047,10 @@ export function buildReferralFeeDetails({
         displayQuantity
       );
       const fba = getFbaValues(row);
+      if (Number.isFinite(fba.applicable) && fba.applicable > 0) {
+        const sku = String(row.sku ?? "").trim().toLowerCase();
+        baseFbaApplicableBySku.set(sku, (baseFbaApplicableBySku.get(sku) ?? 0) + fba.applicable);
+      }
       const fbaApplicableByUnit = Number.isFinite(fba.applicable)
         ? allocateReferralAmountByUnits(fba.applicable, displayQuantity) : [];
       const fbaChargedByUnit = fba.charged !== null
@@ -2044,12 +2061,9 @@ export function buildReferralFeeDetails({
         const unitCharged = chargedByUnit[unitIndex] ?? 0;
         const unitDifference =
           Math.round((unitCharged - unitApplicable) * 100) / 100;
-        const unitStatus =
-          unitDifference > 0
-            ? "Overcharged"
-            : unitDifference < 0
-              ? "Undercharged"
-              : "Ok";
+        // Classification belongs to the source order/SKU comparison. Splitting
+        // its amounts into unit pennies must not change its affected-unit count.
+        const unitStatus = rowStatus === "Accurate" ? "Ok" : rowStatus;
         const { applicable: unitFbaApplicable, charged: unitFbaCharged, difference: unitFbaDifference } = reconcileFbaAmounts(
           fbaApplicableByUnit[unitIndex] ?? null, fbaChargedByUnit[unitIndex] ?? null
         );
@@ -2089,10 +2103,90 @@ export function buildReferralFeeDetails({
     rows.push(row);
     detailBySku.set(sku, rows);
   }
+  // The P&L owns net FBA period charges (including posted credits). Allocate
+  // those SKU totals over FBA unit detail; preserve referral diagnostics.
+  // Keep zero-applicable FBA rows excluded, even when they carry ledger amounts.
+  const netTargets = new Map(netFeeRows.filter((row) => row.has_pnl_fba_fees &&
+    !String(row.sku ?? "").startsWith("Charge -") && !isReferralTotalLabel(row.sku))
+    .map((row) => [String(row.sku ?? "").trim().toLowerCase(), row]));
+  const allocateNetAmount = (rows: any[][], column: number, target: number, weightsColumn = column) => {
+    const cents = Math.round(target * 100);
+    const weights = rows.map((row) => Math.abs(referralNumber(row[weightsColumn])));
+    const weightTotal = weights.reduce((sum, value) => sum + value, 0);
+    const shares = weights.map((weight) => Math.abs(cents) *
+      (weightTotal ? weight / weightTotal : 1 / rows.length));
+    const allocated = shares.map(Math.floor);
+    let remainder = Math.abs(cents) - allocated.reduce((sum, value) => sum + value, 0);
+    const order = shares.map((share, index) => ({ index, fraction: share - allocated[index] }))
+      .sort((a, b) => b.fraction - a.fraction || a.index - b.index);
+    for (const { index } of order) {
+      if (remainder <= 0) break;
+      allocated[index]++;
+      remainder--;
+    }
+    rows.forEach((row, index) => { row[column] = Math.sign(cents) * allocated[index] / 100; });
+  };
+  for (const [sku, rows] of detailBySku) {
+    const target = netTargets.get(sku);
+    if (!target) continue;
+    const accurateRows = rows.filter((row) => row[14] === "Ok");
+    if (accurateRows.length) {
+      // Preserve every diagnostic variance and its source classification. Net
+      // period credits reduce the accurate portion equally in both columns.
+      // Independent allocation of applicable/charged would invent variances.
+      const varianceCharged = sumReferralFbaAmounts(
+        rows.filter((row) => row[14] !== "Ok").map((row) => row[12])
+      )!;
+      const netAccurate = (Math.round(referralNumber(target.selling_fees) * 100)
+        - Math.round(varianceCharged * 100)) / 100;
+      allocateNetAmount(accurateRows, 12, netAccurate);
+      accurateRows.forEach((row) => { row[11] = row[12]; row[13] = 0; });
+    }
+    const fbaRows = rows.filter((row) => typeof row[15] === "number" && row[15] > 0);
+    if (fbaRows.length) {
+      const netCharged = referralNumber(target.fba_fees);
+      const applicable = baseFbaApplicableBySku.get(sku) ??
+        sumReferralFbaAmounts(fbaRows.map((row) => row[15]))!;
+      const netApplicable = Math.min(applicable, netCharged);
+      // Use identical weights when the accepted discounted estimate equals
+      // charged, avoiding artificial penny variances from two allocations.
+      allocateNetAmount(fbaRows, 15, netApplicable, netApplicable === netCharged ? 16 : 15);
+      allocateNetAmount(fbaRows, 16, netCharged);
+    }
+    rows.forEach((row) => {
+      if (typeof row[15] === "number" && typeof row[16] === "number") {
+        row[17] = (Math.round(row[16] * 100) - Math.round(row[15] * 100)) / 100;
+        row[18] = row[17] === 0 ? "Ok" : row[17] > 0 ? "Overcharged" : "Undercharged";
+      }
+    });
+  }
+  if (netTargets.size) {
+    for (const config of orderSheetConfigs) {
+      const rows = exportedOrderRows.filter((row) => {
+        // Classify each unit on its own fees. Accurate units from the same
+        // order belong in Accurately Charged, not as variance-sheet context.
+        const variance = row[14] !== "Ok" || row[18] !== "Ok";
+        return config.includeVarianceOrders === variance;
+      });
+      rows.forEach((row, index) => { row[0] = index + 1; });
+      orderRowsBySheet.set(config.sheetName, rows);
+    }
+  }
   const correctedFbaBySku = new Map(Array.from(detailBySku, ([sku, rows]) =>
     [sku, summarizeReferralFbaRows(rows)]));
+  const correctedRefChargedBySku = new Map(Array.from(detailBySku, ([sku, rows]) =>
+    [sku, sumReferralFbaAmounts(rows.map((row) => row[12]))!]));
+  const correctedRefApplicableBySku = new Map(Array.from(detailBySku, ([sku, rows]) =>
+    [sku, sumReferralFbaAmounts(rows.map((row) => row[11]))!]));
+  const referralTotal = {
+    applicable: sumReferralFbaAmounts(exportedOrderRows.map((row) => row[11]))!,
+    charged: sumReferralFbaAmounts(exportedOrderRows.map((row) => row[12]))!,
+    difference: sumReferralFbaAmounts(exportedOrderRows.map((row) => row[13]))!,
+  };
 
   return { orderRowsBySheet, exportedOrderRows, detailBySku, correctedFbaBySku, orderSheetConfigs,
+    hasNetFees: netTargets.size > 0,
+    correctedRefChargedBySku, correctedRefApplicableBySku, referralTotal,
     total: summarizeReferralFbaRows(exportedOrderRows) };
 }
 
@@ -2109,6 +2203,7 @@ export function exportReferralFeesExcel({
   productRows,
   ordersByStatus,
   fbaOrders = [],
+  netFeeRows = [],
   cardSummary,
 }: ReferralFeesExcelParams) {
   if (!feeSummaryRows.length && !productRows.length && !ordersByStatus.length) {
@@ -2117,8 +2212,9 @@ export function exportReferralFeesExcel({
 
   const workbook = XLSX.utils.book_new();
   const reportCountry = titleCountry || String(countryName || "").toUpperCase();
-  const { orderRowsBySheet, exportedOrderRows, detailBySku, correctedFbaBySku, orderSheetConfigs } =
-    buildReferralFeeDetails({ feeSummaryRows, ordersByStatus, fbaOrders });
+  const { orderRowsBySheet, exportedOrderRows, detailBySku, correctedFbaBySku, orderSheetConfigs,
+    hasNetFees, correctedRefChargedBySku, correctedRefApplicableBySku } =
+    buildReferralFeeDetails({ feeSummaryRows, ordersByStatus, fbaOrders, netFeeRows });
 
   /* ---------------- Sheet 1: Summary ---------------- */
   const summaryColumnCount = 10;
@@ -2213,14 +2309,19 @@ export function exportReferralFeesExcel({
     isReferralTotalLabel(row.label) ? sum : sum + Math.round(referralNumber(row.units)), 0);
   const summaryRows = visibleSummaryRows.map((row) => {
     const isTotal = isReferralTotalLabel(row.label);
-    const applicable = referralNumber(isTotal ? summaryReferralApplicable : row.refFeesApplicable);
-    const charged = referralNumber(
+    const status = summaryFbaStatus(String(row.label ?? ""));
+    const referralRows = isTotal ? exportedOrderRows
+      : exportedOrderRows.filter((order) => order[14] === fbaStatusLabels[status]);
+    const applicable = hasNetFees ? sumReferralFbaAmounts(referralRows.map((order) => order[11]))!
+      : referralNumber(isTotal ? summaryReferralApplicable : row.refFeesApplicable);
+    const charged = hasNetFees ? sumReferralFbaAmounts(referralRows.map((order) => order[12]))!
+      : referralNumber(
       isTotal ? summaryReferralCharged : getSummaryCharged(row)
     );
-    const difference = isTotal
-      ? Math.round((summaryReferralCharged - summaryReferralApplicable) * 100) / 100
+    const difference = hasNetFees ? sumReferralFbaAmounts(referralRows.map((order) => order[13]))! : isTotal
+      ? sumReferralFbaAmounts(visibleSummaryRows.filter((detail) => !isReferralTotalLabel(detail.label))
+        .map(getSummaryDifference))!
       : getSummaryDifference(row);
-    const status = summaryFbaStatus(String(row.label ?? ""));
     const fba = summarizeReferralFbaRows(isTotal ? exportedOrderRows
       : exportedOrderRows.filter((order) => order[18] === fbaStatusLabels[status]));
     return [
@@ -2250,7 +2351,9 @@ export function exportReferralFeesExcel({
     columnCount: summaryColumnCount,
   });
   const summaryHeaderRow = summaryTopRows.length;
-  summaryTopRows[summaryHeaderRow - 1][0] = "Status rows show shipment fees; Grand Total includes net period credits.";
+  summaryTopRows[summaryHeaderRow - 1][0] = hasNetFees
+    ? "Net P&L fees applied to accurate units by SKU; original referral classifications and variances are preserved."
+    : "Difference totals sum the referral status variances; charged totals use net P&L fees.";
   const summaryWorksheet = XLSX.utils.aoa_to_sheet([
     ...summaryTopRows,
     summaryHeaderTop,
@@ -2377,7 +2480,8 @@ export function exportReferralFeesExcel({
     }
   }
   const productDataRows = aggregateReferralProductRows(
-    reconciledProductRows, cardSummary, new Map(), correctedFbaBySku
+    reconciledProductRows, cardSummary, hasNetFees ? correctedRefChargedBySku : new Map(), correctedFbaBySku,
+    hasNetFees ? correctedRefApplicableBySku : new Map(),
   );
   const productTopRows = buildReferralTopRows({
     title: `Amazon ${reportCountry} - Referral Fees Productwise Breakdown - ${periodLabel}`,
@@ -2525,6 +2629,8 @@ export function exportReferralFeesExcel({
       anchorCol1Based: 12,
     });
     const orderHeaderRow = orderTopRows.length;
+    if (hasNetFees) orderTopRows[orderHeaderRow - 1][0] =
+      "Net fees applied to accurate units by SKU; original referral classifications and variance rows are preserved.";
     const ordersWorksheet = XLSX.utils.aoa_to_sheet([
       ...orderTopRows,
       orderHeaderTop,
@@ -2533,6 +2639,10 @@ export function exportReferralFeesExcel({
       ...orderRows,
     ]);
     ordersWorksheet["!merges"] = [
+      ...(hasNetFees ? [{
+        s: { r: orderHeaderRow - 1, c: 0 },
+        e: { r: orderHeaderRow - 1, c: orderColumnCount - 1 },
+      }] : []),
       ...Array.from({ length: 5 }, (_, column) => ({
         s: { r: orderHeaderRow, c: column },
         e: { r: orderHeaderRow + 1, c: column },

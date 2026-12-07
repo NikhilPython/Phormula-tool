@@ -2208,7 +2208,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
   const [feePercentages, setFeePercentages] = useState<FeePercentages>(
     EMPTY_FEE_PERCENTAGES
   );
-  const [referralFeeInsight, setReferralFeeInsight] =
+  const [sourceReferralFeeInsight, setReferralFeeInsight] =
     useState<ReferralFeeInsight>(EMPTY_REFERRAL_FEE_INSIGHT);
 
   const fmtCurrency = useCallback(
@@ -2483,14 +2483,22 @@ export default function ReferralFeesDashboard(): JSX.Element {
   const [fbaOrders, setFbaOrders] = useState<any[]>([]);
   const reconciledFeeDetails = useMemo(() => buildReferralFeeDetails({
     feeSummaryRows, ordersByStatus: allOrdersByStatus, fbaOrders,
-  }), [feeSummaryRows, allOrdersByStatus, fbaOrders]);
+    netFeeRows: skuwiseRows,
+  }), [feeSummaryRows, allOrdersByStatus, fbaOrders, skuwiseRows]);
+  const referralFeeInsight = useMemo(() => ({
+    ...sourceReferralFeeInsight,
+    net_variance: reconciledFeeDetails.hasNetFees
+      ? reconciledFeeDetails.referralTotal.difference : sourceReferralFeeInsight.net_variance,
+  }), [sourceReferralFeeInsight, reconciledFeeDetails]);
   const card6 = useMemo<Card6Summary>(() => {
     const fbaFees = reconciledFeeDetails.total.charged ?? Number.NaN;
     const fbaFeesApplicable = reconciledFeeDetails.total.applicable ?? Number.NaN;
+    const refFeesApplicable = reconciledFeeDetails.hasNetFees
+      ? reconciledFeeDetails.referralTotal.applicable : sourceCard6.refFeesApplicable;
     return {
-      ...sourceCard6, fbaFees, fbaFeesApplicable,
+      ...sourceCard6, fbaFees, fbaFeesApplicable, refFeesApplicable,
       totalFees: sourceCard6.refFeesApplied + fbaFees + sourceCard6.platformFees + sourceCard6.otherFees,
-      totalFeesApplicable: sourceCard6.refFeesApplicable + fbaFeesApplicable +
+      totalFeesApplicable: refFeesApplicable + fbaFeesApplicable +
         sourceCard6.platformFeesApplicable + sourceCard6.otherFeesApplicable,
     };
   }, [sourceCard6, reconciledFeeDetails]);
@@ -3231,27 +3239,39 @@ export default function ReferralFeesDashboard(): JSX.Element {
     () => ({
       ordersUnits: totalFeeRow?.units ?? 0,
       totalSales: totalFeeRow?.sales ?? 0,
-      feeImpact: totalFeeRow?.overcharged ?? 0,
+      feeImpact: reconciledFeeDetails.hasNetFees
+        ? reconciledFeeDetails.referralTotal.difference : totalFeeRow?.overcharged ?? 0,
     }),
-    [totalFeeRow]
+    [totalFeeRow, reconciledFeeDetails]
   );
 
   const summaryTableRows: Row[] = useMemo(() => {
+    const statusVariance = roundReferralMoney(feeSummaryRows.reduce((sum, row) =>
+      ["charge - undercharged", "charge - overcharged"].includes(row.label.trim().toLowerCase())
+        ? sum + row.overcharged : sum, 0));
     const includedUnits = feeSummaryRows.reduce((sum, row) =>
       ["charge - accurate", "charge - undercharged", "charge - overcharged"].includes(row.label.trim().toLowerCase())
         ? sum + Math.round(toNumberSafe(row.units)) : sum, 0);
     return feeSummaryRows.filter((r) => ![
       "chargenoreferallfee", "chargenoreferralfee", "chargenoreferralfees",
-    ].includes(String(r.label ?? "").toLowerCase().replace(/[^a-z]/g, ""))).map((r) => ({
-      label: r.label,
-      units: isGrandTotalLabel(r.label) ? includedUnits : r.units,
-      sales: r.sales,
-      refFeesApplicable: r.refFeesApplicable,
-      refFeesCharged: r.refFeesCharged,
-      overcharged: r.overcharged,
-      _isTotal: isGrandTotalLabel(r.label),
-    })) as Row[];
-  }, [feeSummaryRows]);
+      "netfeeadjustments",
+    ].includes(String(r.label ?? "").toLowerCase().replace(/[^a-z]/g, ""))).map((r) => {
+      const isTotal = isGrandTotalLabel(r.label);
+      const status = r.label.replace(/^Charge\s*-\s*/i, "").trim();
+      const detail = isTotal ? reconciledFeeDetails.exportedOrderRows
+        : reconciledFeeDetails.exportedOrderRows.filter((row) => row[14] === (status === "Accurate" ? "Ok" : status));
+      const sumColumn = (column: number) => detail.reduce((sum, row) => sum + Math.round(row[column] * 100), 0) / 100;
+      return {
+        label: r.label,
+        units: isGrandTotalLabel(r.label) ? includedUnits : r.units,
+        sales: r.sales,
+        refFeesApplicable: reconciledFeeDetails.hasNetFees ? sumColumn(11) : r.refFeesApplicable,
+        refFeesCharged: reconciledFeeDetails.hasNetFees ? sumColumn(12) : r.refFeesCharged,
+        overcharged: reconciledFeeDetails.hasNetFees ? sumColumn(13) : isTotal ? statusVariance : r.overcharged,
+        _isTotal: isGrandTotalLabel(r.label),
+      };
+    }) as Row[];
+  }, [feeSummaryRows, reconciledFeeDetails]);
 
   const correctedRefChargedBySku = useMemo(() => {
     const corrected = new Map<string, number>();
@@ -3390,7 +3410,10 @@ export default function ReferralFeesDashboard(): JSX.Element {
       const sales = useMonthlyValues ? getNetSales(monthlyMatch) : getNetSales(r);
       const grossSales = useMonthlyValues ? getGrossSales(monthlyMatch) : getGrossSales(r);
 
-      const ref_applicable = toNumberSafe(r.answer);
+      const ref_applicable = reconciledFeeDetails.hasNetFees
+        ? isTotal ? reconciledFeeDetails.referralTotal.applicable
+          : reconciledFeeDetails.correctedRefApplicableBySku.get(skuLookupKey) ?? toNumberSafe(r.answer)
+        : toNumberSafe(r.answer);
       const ref_charged = getChargedReferralFees(r);
       const overcharged = toNumberSafe(r.overcharged ?? r.difference);
 
@@ -3894,6 +3917,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
       productRows: skuTableAll as Record<string, any>[],
       ordersByStatus: allOrdersByStatus as Record<string, any>[],
       fbaOrders: fbaOrders as Record<string, any>[],
+      netFeeRows: skuwiseRows as Record<string, any>[],
       cardSummary: card6,
       totalFeeRow,
     });
@@ -3910,6 +3934,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
     range,
     selectedQuarter,
     skuTableAll,
+    skuwiseRows,
     totalFeeRow,
     year,
   ]);

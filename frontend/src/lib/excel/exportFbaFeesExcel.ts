@@ -31,7 +31,8 @@ export function buildFbaReport(rows: Row[]) {
         estimated_standard_fulfillment: "Catalog package estimate",
         refund_credit_not_comparable: "Transaction refund / credit",
       } as Record<string, string>)[r.fba_estimate_status] || String(r.fba_estimate_status || "Package estimate"))
-        + (!refund && expected !== baseExpected ? " — lower charge accepted as FBA discount" : ""),
+        + (!refund && baseExpected !== null && rawCharged !== null && rawCharged < baseExpected
+          && expected !== baseExpected ? " — lower charge accepted as FBA discount" : ""),
     };
   });
   const summarize = (items: typeof detail) => ({
