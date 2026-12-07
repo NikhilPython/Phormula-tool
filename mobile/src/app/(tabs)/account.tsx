@@ -1,4 +1,5 @@
-import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
+import { View, StyleSheet, TouchableOpacity } from "react-native";
+import { Text } from "../../components/typography";
 import { useAuth } from "../../services/auth/AuthContext";
 import { useRouter } from "expo-router";
 

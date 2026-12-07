@@ -1,8 +1,7 @@
 // src/app/(tabs)/dashboard.tsx
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
     View,
-    Text,
     StyleSheet,
     TouchableOpacity,
     ScrollView,
@@ -10,6 +9,7 @@ import {
     ActivityIndicator,
     Dimensions,
 } from "react-native";
+import { Text } from "../../components/typography";
 import Svg, {
     Path,
     Line,
@@ -18,144 +18,28 @@ import Svg, {
     G,
 } from "react-native-svg";
 import { useAuth } from "../../services/auth/AuthContext";
-import { useRouter } from "expo-router";
-import { COLORS } from "../../constants/colors"; // <-- IMPORT COLORS
-
-/* =========================================================
-   TYPES
-   ========================================================= */
-type MtdView = "global" | "uk" | "us";
-type CurrencyCode = "GBP" | "USD" | "CAD" | "INR";
-
-type DailyPoint = { date: string; net_sales?: number };
-type BiSeries = { current_mtd: DailyPoint[]; previous: DailyPoint[] };
-
-type StatCardData = {
-    label: string;
-    current: number;
-    previous: number;
-    deltaPct?: number | null;
-    inverseDelta?: boolean;
-    borderColor: string;
-    currentPerUnit?: number;
-    previousPerUnit?: number;
-    isPercent?: boolean;
-    secondaryPct?: number;
-    secondaryPrevPct?: number;
-    secondaryIsAbsolute?: boolean;
-};
-
-type TargetData = {
-    today: number;
-    mtd: number;
-    lastMonth: number;
-    lastMonthToDate: number;
-    target: number;
-    salesTrendPct?: number | null;
-    targetTrendPct?: number | null;
-    reimbursementCurrent: number;
-    reimbursementPrevious: number;
-};
-
-/* =========================================================
-   MOCK DATA (Updated to use COLORS)
-   ========================================================= */
-const MOCK_SERIES: BiSeries = {
-    current_mtd: [
-        { date: "2025-11-01", net_sales: 4200 },
-        { date: "2025-11-02", net_sales: 5100 },
-        { date: "2025-11-03", net_sales: 4700 },
-        { date: "2025-11-04", net_sales: 6300 },
-        { date: "2025-11-05", net_sales: 5900 },
-        { date: "2025-11-06", net_sales: 7200 },
-        { date: "2025-11-07", net_sales: 6800 },
-        { date: "2025-11-08", net_sales: 8100 },
-        { date: "2025-11-09", net_sales: 7600 },
-        { date: "2025-11-10", net_sales: 8900 },
-        { date: "2025-11-11", net_sales: 9500 },
-        { date: "2025-11-12", net_sales: 8700 },
-    ],
-    previous: [
-        { date: "2025-10-01", net_sales: 3800 },
-        { date: "2025-10-02", net_sales: 4400 },
-        { date: "2025-10-03", net_sales: 4200 },
-        { date: "2025-10-04", net_sales: 5100 },
-        { date: "2025-10-05", net_sales: 4800 },
-        { date: "2025-10-06", net_sales: 6100 },
-        { date: "2025-10-07", net_sales: 5500 },
-        { date: "2025-10-08", net_sales: 6400 },
-        { date: "2025-10-09", net_sales: 6100 },
-        { date: "2025-10-10", net_sales: 7300 },
-        { date: "2025-10-11", net_sales: 7900 },
-        { date: "2025-10-12", net_sales: 7100 },
-    ],
-};
-
-const MOCK_CARDS_BY_VIEW: Record<MtdView, StatCardData[]> = {
-    global: [
-        { label: "Units", current: 4820, previous: 4380, deltaPct: 10.05, borderColor: COLORS.yellow },
-        { label: "ASP", current: 18.45, previous: 17.9, deltaPct: 3.07, borderColor: COLORS.red },
-        { label: "Gross Sales", current: 92300, previous: 84100, deltaPct: 9.75, borderColor: COLORS.orange,
-          currentPerUnit: 19.15, previousPerUnit: 19.2 },
-        { label: "Net Sales", current: 88940, previous: 78410, deltaPct: 13.43, borderColor: COLORS.blue,
-          currentPerUnit: 18.45, previousPerUnit: 17.9 },
-        { label: "Cost of Ads", current: 12450, previous: 13890, deltaPct: -10.37, inverseDelta: true,
-          borderColor: COLORS.brown, currentPerUnit: 2.58, previousPerUnit: 3.17 },
-        { label: "TACoS", current: 14.0, previous: 17.71, deltaPct: -20.95, inverseDelta: true, isPercent: true,
-          borderColor: COLORS.teal },
-        { label: "CM2 Profit", current: 21850, previous: 17600, deltaPct: 24.15, borderColor: COLORS.lightGreen,
-          secondaryPct: 24.57, secondaryPrevPct: 22.45 },
-        { label: "Promotions", current: 3980, previous: 4620, deltaPct: -13.85, inverseDelta: true,
-          borderColor: COLORS.darkGreen, secondaryPct: 4.47, secondaryPrevPct: 5.89, secondaryIsAbsolute: true },
-    ],
-    uk: [
-        { label: "Units", current: 2140, previous: 1980, deltaPct: 8.08, borderColor: COLORS.yellow },
-        { label: "ASP", current: 16.2, previous: 15.8, deltaPct: 2.53, borderColor: COLORS.red },
-        { label: "Gross Sales", current: 41200, previous: 37800, deltaPct: 8.99, borderColor: COLORS.orange,
-          currentPerUnit: 19.25, previousPerUnit: 19.09 },
-        { label: "Net Sales", current: 38950, previous: 35200, deltaPct: 10.65, borderColor: COLORS.blue,
-          currentPerUnit: 18.2, previousPerUnit: 17.78 },
-        { label: "Cost of Ads", current: 5820, previous: 6410, deltaPct: -9.2, inverseDelta: true,
-          borderColor: COLORS.brown, currentPerUnit: 2.72, previousPerUnit: 3.24 },
-        { label: "TACoS", current: 14.94, previous: 18.21, deltaPct: -17.96, inverseDelta: true, isPercent: true,
-          borderColor: COLORS.teal },
-        { label: "CM2 Profit", current: 9740, previous: 8120, deltaPct: 19.95, borderColor: COLORS.lightGreen,
-          secondaryPct: 25.01, secondaryPrevPct: 23.07 },
-        { label: "Promotions", current: 1640, previous: 2080, deltaPct: -21.15, inverseDelta: true,
-          borderColor: COLORS.darkGreen, secondaryPct: 4.21, secondaryPrevPct: 5.91, secondaryIsAbsolute: true },
-    ],
-    us: [
-        { label: "Units", current: 2680, previous: 2400, deltaPct: 11.67, borderColor: COLORS.yellow },
-        { label: "ASP", current: 20.7, previous: 20.0, deltaPct: 3.5, borderColor: COLORS.red },
-        { label: "Gross Sales", current: 51100, previous: 46300, deltaPct: 10.37, borderColor: COLORS.orange,
-          currentPerUnit: 19.07, previousPerUnit: 19.29 },
-        { label: "Net Sales", current: 49990, previous: 43210, deltaPct: 15.69, borderColor: COLORS.blue,
-          currentPerUnit: 18.65, previousPerUnit: 18.0 },
-        { label: "Cost of Ads", current: 6630, previous: 7480, deltaPct: -11.36, inverseDelta: true,
-          borderColor: COLORS.brown, currentPerUnit: 2.47, previousPerUnit: 3.12 },
-        { label: "TACoS", current: 13.26, previous: 17.31, deltaPct: -23.4, inverseDelta: true, isPercent: true,
-          borderColor: COLORS.teal },
-        { label: "CM2 Profit", current: 12110, previous: 9480, deltaPct: 27.74, borderColor: COLORS.lightGreen,
-          secondaryPct: 24.22, secondaryPrevPct: 21.94 },
-        { label: "Promotions", current: 2340, previous: 2540, deltaPct: -7.87, inverseDelta: true,
-          borderColor: COLORS.darkGreen, secondaryPct: 4.68, secondaryPrevPct: 5.88, secondaryIsAbsolute: true },
-    ],
-};
-
-const MOCK_TARGETS_BY_VIEW: Record<MtdView, TargetData> = {
-    global: { today: 9500, mtd: 88940, lastMonth: 118400, lastMonthToDate: 78410, target: 130000,
-        salesTrendPct: 13.43, targetTrendPct: 68.4, reimbursementCurrent: 1240, reimbursementPrevious: 980 },
-    uk: { today: 4100, mtd: 38950, lastMonth: 51200, lastMonthToDate: 35200, target: 58000,
-        salesTrendPct: 10.65, targetTrendPct: 67.2, reimbursementCurrent: 540, reimbursementPrevious: 420 },
-    us: { today: 5400, mtd: 49990, lastMonth: 67200, lastMonthToDate: 43210, target: 72000,
-        salesTrendPct: 15.69, targetTrendPct: 69.4, reimbursementCurrent: 700, reimbursementPrevious: 560 },
-};
+import { COLORS } from "../../constants/colors";
+import {
+    fetchSavedMtdDashboard,
+    refreshSavedMtdDashboard,
+    type MtdView,
+} from "../../services/dashboard/dashboardApi";
+import {
+    emptyMtdDashboard,
+    mapMtdDashboard,
+    type BiSeries,
+    type CurrencyCode,
+    type DailyPoint,
+    type MtdDashboardData,
+    type StatCardData,
+    type TargetData,
+} from "../../services/dashboard/dashboardMapping";
 
 /* =========================================================
    FORMATTERS
    ========================================================= */
 const CURRENCY_SYMBOL: Record<CurrencyCode, string> = {
-    GBP: "£", USD: "$", CAD: "CA$", INR: "₹",
+    GBP: "£", USD: "$",
 };
 
 const formatMoney = (
@@ -189,10 +73,12 @@ const formatPct = (v: number | null | undefined, decimals = 2) =>
 function MobileStatCard({
     card,
     currency,
+    previousMonthLabel,
     loading,
 }: {
     card: StatCardData;
     currency: CurrencyCode;
+    previousMonthLabel: string;
     loading?: boolean;
 }) {
     const delta = card.deltaPct;
@@ -207,8 +93,11 @@ function MobileStatCard({
     const deltaColor = isGood == null ? COLORS.mutedText : isGood ? COLORS.green : COLORS.red;
     const arrow = isPositive == null ? "" : isPositive ? "▲" : "▼";
 
-    const formatMain = (v: number) =>
-        card.isPercent ? formatPct(v) : formatMoney(v, currency);
+    const formatMain = (v: number) => card.isUnits
+        ? formatInt(v)
+        : card.isPercent
+            ? formatPct(v)
+            : formatMoney(v, currency);
 
     const formatPerUnit = (v: number) =>
         formatMoney(v, currency, 0);
@@ -227,7 +116,7 @@ function MobileStatCard({
                         </Text>
                         {card.secondaryPct != null && (
                             <Text style={styles.statSecondary}>
-                                ({formatPct(card.secondaryPct)})
+                                ({formatPct(card.secondaryIsAbsolute ? Math.abs(card.secondaryPct) : card.secondaryPct)})
                             </Text>
                         )}
                     </View>
@@ -240,7 +129,8 @@ function MobileStatCard({
 
                     <View style={styles.statFooter}>
                         <Text style={styles.statPrev} numberOfLines={1}>
-                            {formatMain(card.previous)}
+                            {previousMonthLabel}: {formatMain(card.previous)}
+                            {card.secondaryPrevPct != null ? ` (${formatPct(card.secondaryIsAbsolute ? Math.abs(card.secondaryPrevPct) : card.secondaryPrevPct)})` : ""}
                         </Text>
                         {delta != null && (
                             <Text style={[styles.statDelta, { color: deltaColor }]}>
@@ -264,49 +154,68 @@ function TargetCard({
     data: TargetData;
     currency: CurrencyCode;
 }) {
-    const pct = data.target > 0 ? Math.min((data.mtd / data.target) * 100, 100) : 0;
+    const pct = data.target > 0 ? (data.mtd / data.target) * 100 : 0;
     const salesTrend = data.salesTrendPct ?? 0;
-    const salesTrendGood = salesTrend >= 0;
+    const targetTrend = data.targetTrendPct ?? 0;
+    const circumference = 238.76;
+    const progressLength = (Math.min(Math.max(pct, 0), 100) / 100) * circumference;
 
     return (
         <View style={styles.targetCard}>
             <View style={styles.targetHeader}>
-                <Text style={styles.targetTitle}>Sales Target</Text>
-                <Text style={styles.targetPct}>{pct.toFixed(1)}%</Text>
+                <Text style={styles.targetTitle}>Sales Metrics</Text>
             </View>
 
-            <View style={styles.targetAmountRow}>
-                <Text style={styles.targetAmountCurrent}>
-                    {formatMoney(data.mtd, currency, 0)}
-                </Text>
-                <Text style={styles.targetAmountTotal}>
-                    / {formatMoney(data.target, currency, 0)}
-                </Text>
+            <View style={styles.salesMetricsGrid}>
+                <MetricTile label="Today" value={formatMoney(data.today, currency, 0)} />
+                <MetricTile label="MTD Sales" value={formatMoneyShort(data.mtd, currency)} />
+                <MetricTile label="Target" value={formatMoneyShort(data.target, currency)} />
+                <MetricTile label="Previous MTD" value={formatMoneyShort(data.lastMonthToDate, currency)} />
+                <MetricTile label="Sales Trend" value={`${salesTrend >= 0 ? "+" : ""}${salesTrend.toFixed(2)}%`} good={salesTrend >= 0} />
+                <MetricTile label="Target Trend" value={`${targetTrend >= 0 ? "+" : ""}${targetTrend.toFixed(2)}%`} good={targetTrend >= 0} />
             </View>
 
-            <View style={styles.progressTrack}>
-                <View style={[styles.progressFill, { width: `${pct}%` }]} />
+            <View style={styles.gaugeWrap}>
+                <Svg width={210} height={120} viewBox="0 0 200 112">
+                    <Path
+                        d="M 24 100 A 76 76 0 0 1 176 100"
+                        fill="none"
+                        stroke={COLORS.lightGray}
+                        strokeWidth={12}
+                        strokeLinecap="round"
+                    />
+                    <Path
+                        d="M 24 100 A 76 76 0 0 1 176 100"
+                        fill="none"
+                        stroke={COLORS.green}
+                        strokeWidth={12}
+                        strokeLinecap="round"
+                        strokeDasharray={`${progressLength} ${circumference}`}
+                    />
+                </Svg>
+                <Text style={styles.gaugeValue}>{pct.toFixed(2)}%</Text>
+                <Text style={styles.gaugeLabel}>Target Achieved</Text>
             </View>
 
             <View style={styles.targetRows}>
-                <TargetRow label="Today" value={formatMoney(data.today, currency, 0)} />
+                <Text style={styles.reimbursementHeading}>Monthly Reimbursement</Text>
                 <TargetRow
-                    label="MTD"
-                    value={formatMoney(data.mtd, currency, 0)}
-                    right={
-                        <Text style={[styles.targetTrend, { color: salesTrendGood ? COLORS.green : COLORS.red }]}>
-                            {salesTrendGood ? "▲" : "▼"} {Math.abs(salesTrend).toFixed(2)}%
-                        </Text>
-                    }
-                />
-                <TargetRow label="Last Month" value={formatMoney(data.lastMonth, currency, 0)} />
-                <TargetRow label="Target" value={formatMoney(data.target, currency, 0)} />
-                <TargetRow
-                    label="Reimbursement"
+                    label="Current"
                     value={formatMoney(data.reimbursementCurrent, currency, 0)}
-                    right={<Text style={styles.targetMuted}>prev {formatMoney(data.reimbursementPrevious, currency, 0)}</Text>}
+                    right={<Text style={styles.targetMuted}>Previous {formatMoney(data.reimbursementPrevious, currency, 0)}</Text>}
                 />
             </View>
+        </View>
+    );
+}
+
+function MetricTile({ label, value, good }: { label: string; value: string; good?: boolean }) {
+    return (
+        <View style={styles.metricTile}>
+            <Text style={styles.metricLabel}>{label}</Text>
+            <Text style={[styles.metricValue, good != null && { color: good ? COLORS.green : COLORS.red }]} numberOfLines={1}>
+                {value}
+            </Text>
         </View>
     );
 }
@@ -337,9 +246,11 @@ function TargetRow({
 function DailySalesChart({
     series,
     currency,
+    previousMonthLabel,
 }: {
     series: BiSeries;
     currency: CurrencyCode;
+    previousMonthLabel: string;
 }) {
     const width = Dimensions.get("window").width - 48;
     const height = 200;
@@ -372,10 +283,10 @@ function DailySalesChart({
     return (
         <View style={styles.chartCard}>
             <View style={styles.chartHeader}>
-                <Text style={styles.chartTitle}>Daily Net Sales</Text>
+                <Text style={styles.chartTitle}>Performance Trend</Text>
                 <View style={{ flexDirection: "row", gap: 12 }}>
-                    <LegendDot color={COLORS.orange} label="MTD" />
-                    <LegendDot color={COLORS.chartPrevLine} label="Prev" dashed />
+                    <LegendDot color={COLORS.orange} label="MTD Sale" />
+                    <LegendDot color={COLORS.chartPrevLine} label={`${previousMonthLabel} Sale`} dashed />
                 </View>
             </View>
 
@@ -394,6 +305,7 @@ function DailySalesChart({
                             x={padding.left - 8}
                             y={yFor(v) + 4}
                             fontSize={10}
+                            fontFamily="Lato"
                             fill={COLORS.mutedText}
                             textAnchor="end"
                         >
@@ -444,6 +356,7 @@ function DailySalesChart({
                                 x={xFor(i, series.current_mtd.length)}
                                 y={height - 8}
                                 fontSize={10}
+                                fontFamily="Lato"
                                 fill={COLORS.mutedText}
                                 textAnchor="middle"
                             >
@@ -484,28 +397,59 @@ function LegendDot({
    MAIN SCREEN
    ========================================================= */
 export default function DashboardScreen() {
-    const { user } = useAuth();
-    const router = useRouter();
-
-    const [view, setView] = useState<MtdView>("global");
+    const { token } = useAuth();
+    const [view, setView] = useState<MtdView>("uk");
     const [refreshing, setRefreshing] = useState(false);
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
+    const [data, setData] = useState<MtdDashboardData | null>(null);
+    const [dataView, setDataView] = useState<MtdView | null>(null);
 
-    const currency: CurrencyCode = useMemo(() => {
-        if (view === "uk") return "GBP";
-        if (view === "us") return "USD";
-        return "GBP";
-    }, [view]);
+    const loadDashboard = useCallback(async (signal?: AbortSignal) => {
+        if (!token) {
+            setError("Your session has expired. Please sign in again.");
+            setLoading(false);
+            return;
+        }
 
-    const cards = MOCK_CARDS_BY_VIEW[view];
-    const target = MOCK_TARGETS_BY_VIEW[view];
-    const series = MOCK_SERIES;
+        setLoading(true);
+        setError(null);
+        try {
+            const saved = await fetchSavedMtdDashboard(view, token, signal);
+            if (signal?.aborted) return;
+            setData(mapMtdDashboard(view, saved.response));
+            setDataView(view);
+        } catch (loadError) {
+            if (signal?.aborted) return;
+            setError(loadError instanceof Error ? loadError.message : "Could not load MTD sales.");
+        } finally {
+            if (!signal?.aborted) setLoading(false);
+        }
+    }, [token, view]);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        void loadDashboard(controller.signal);
+        return () => controller.abort();
+    }, [loadDashboard]);
+
+    const fallbackMonthLabel = `${new Intl.DateTimeFormat("en-US", { month: "long" }).format(new Date())} '${String(new Date().getFullYear()).slice(-2)}`;
+    const dashboardData = data && dataView === view ? data : emptyMtdDashboard(view, fallbackMonthLabel);
 
     const handleRefresh = useCallback(async () => {
         setRefreshing(true);
-        await new Promise((r) => setTimeout(r, 700));
-        setRefreshing(false);
-    }, []);
+        setError(null);
+        try {
+            if (!token) throw new Error("Your session has expired. Please sign in again.");
+            const refreshed = await refreshSavedMtdDashboard(view, token);
+            setData(mapMtdDashboard(view, refreshed.response));
+            setDataView(view);
+        } catch (refreshError) {
+            setError(refreshError instanceof Error ? refreshError.message : "Could not refresh MTD sales.");
+        } finally {
+            setRefreshing(false);
+        }
+    }, [token, view]);
 
     return (
         <View style={styles.container}>
@@ -526,9 +470,12 @@ export default function DashboardScreen() {
                         <Text style={styles.brand}>PHORMULA</Text>
                         <Text style={styles.heading}>MTD Sales</Text>
                         <Text style={styles.subtitle}>
-                            {user?.member_name ? `Hi, ${user.member_name}` : "Welcome"}
+                            {`Sales Dashboard · Amazon ${view === "global" ? "Global" : view.toUpperCase()} · ${dashboardData.monthLabel}`}
                         </Text>
                     </View>
+                    <TouchableOpacity style={styles.refreshButton} onPress={() => void handleRefresh()} disabled={loading || refreshing}>
+                        {loading || refreshing ? <ActivityIndicator size="small" color={COLORS.white} /> : <Text style={styles.refreshButtonText}>↻ Refresh</Text>}
+                    </TouchableOpacity>
                 </View>
 
                 {/* ---------- View selector ---------- */}
@@ -560,21 +507,38 @@ export default function DashboardScreen() {
 
                 {/* ---------- Stat cards ---------- */}
                 <View style={styles.cardsGrid}>
-                    {cards.map((card) => (
+                    {dashboardData.cards.map((card) => (
                         <MobileStatCard
                             key={card.label}
                             card={card}
-                            currency={currency}
+                            currency={dashboardData.currency}
+                            previousMonthLabel={dashboardData.previousMonthLabel}
                             loading={loading}
                         />
                     ))}
                 </View>
 
+                {error ? (
+                    <View style={styles.errorCard}>
+                        <Text style={styles.errorText}>{error}</Text>
+                        <TouchableOpacity onPress={() => void handleRefresh()}>
+                            <Text style={styles.errorAction}>Try again</Text>
+                        </TouchableOpacity>
+                    </View>
+                ) : null}
+
                 {/* ---------- Target card ---------- */}
-                <TargetCard data={target} currency={currency} />
+                <TargetCard data={dashboardData.target} currency={dashboardData.currency} />
+                {dashboardData.warnings.map((warning) => (
+                    <Text key={warning} style={styles.warningText}>{warning}</Text>
+                ))}
 
                 {/* ---------- Daily chart ---------- */}
-                <DailySalesChart series={series} currency={currency} />
+                <DailySalesChart
+                    series={dashboardData.series}
+                    currency={dashboardData.currency}
+                    previousMonthLabel={dashboardData.previousMonthLabel}
+                />
             </ScrollView>
         </View>
     );
@@ -596,6 +560,16 @@ const styles = StyleSheet.create({
     brand: { color: COLORS.green, fontWeight: "800", letterSpacing: 2, fontSize: 18 },
     heading: { fontSize: 26, fontWeight: "700", color: COLORS.darkText, marginTop: 14 },
     subtitle: { color: COLORS.mutedText, marginTop: 4, fontSize: 13 },
+    refreshButton: {
+        minWidth: 82,
+        height: 36,
+        alignItems: "center",
+        justifyContent: "center",
+        paddingHorizontal: 12,
+        borderRadius: 9,
+        backgroundColor: COLORS.green,
+    },
+    refreshButtonText: { color: COLORS.white, fontSize: 12, fontWeight: "700" },
 
     /* view selector */
     viewSelector: {
@@ -667,20 +641,20 @@ const styles = StyleSheet.create({
         marginBottom: 4,
     },
     targetTitle: { fontSize: 14, fontWeight: "700", color: COLORS.darkText },
-    targetPct: { fontSize: 14, fontWeight: "800", color: COLORS.green },
-    targetAmountRow: { flexDirection: "row", alignItems: "baseline", gap: 4 },
-    targetAmountCurrent: { fontSize: 22, fontWeight: "800", color: COLORS.darkText },
-    targetAmountTotal: { fontSize: 13, color: COLORS.mutedText },
-    progressTrack: {
-        height: 8,
-        backgroundColor: COLORS.lightGray,
-        borderRadius: 999,
-        marginTop: 10,
-        marginBottom: 14,
-        overflow: "hidden",
+    salesMetricsGrid: {
+        flexDirection: "row",
+        flexWrap: "wrap",
+        marginTop: 6,
+        marginHorizontal: -6,
     },
-    progressFill: { height: "100%", backgroundColor: COLORS.green, borderRadius: 999 },
-    targetRows: { gap: 8 },
+    metricTile: { width: "33.333%", paddingHorizontal: 6, paddingVertical: 10, minHeight: 58 },
+    metricLabel: { color: COLORS.mutedText, fontSize: 10, textAlign: "center" },
+    metricValue: { color: COLORS.darkText, fontSize: 15, fontWeight: "700", textAlign: "center", marginTop: 5 },
+    gaugeWrap: { alignItems: "center", marginTop: 4, marginBottom: 12 },
+    gaugeValue: { color: COLORS.darkText, fontSize: 22, fontWeight: "800", marginTop: -38 },
+    gaugeLabel: { color: COLORS.mutedText, fontSize: 11, marginTop: 2 },
+    reimbursementHeading: { color: COLORS.textMid, fontSize: 12, textAlign: "center", marginBottom: 2 },
+    targetRows: { gap: 8, borderTopWidth: 1, borderTopColor: COLORS.lightGray, paddingTop: 12 },
     targetRow: {
         flexDirection: "row",
         justifyContent: "space-between",
@@ -688,8 +662,11 @@ const styles = StyleSheet.create({
     },
     targetRowLabel: { fontSize: 12, color: COLORS.textMid },
     targetRowValue: { fontSize: 13, fontWeight: "700", color: COLORS.darkText },
-    targetTrend: { fontSize: 11, fontWeight: "700" },
     targetMuted: { fontSize: 11, color: COLORS.mutedText },
+    errorCard: { backgroundColor: "#FFF1F0", borderRadius: 10, padding: 12, marginBottom: 12 },
+    errorText: { color: COLORS.red, fontSize: 13 },
+    errorAction: { color: COLORS.darkText, fontSize: 13, fontWeight: "700", marginTop: 8 },
+    warningText: { color: COLORS.mutedText, fontSize: 12, marginBottom: 8 },
 
     /* chart */
     chartCard: {
