@@ -10,6 +10,7 @@ import {
     Dimensions,
 } from "react-native";
 import { Text } from "../../components/typography";
+import AmazonStatCard from "../../components/dashboard/AmazonStatCard";
 import { Ionicons } from "@expo/vector-icons";
 import DashboardHeader from "../../components/navigation/DashboardHeader";
 import Svg, {
@@ -34,7 +35,6 @@ import {
     type CurrencyCode,
     type DailyPoint,
     type MtdDashboardData,
-    type StatCardData,
     type TargetData,
 } from "../../services/dashboard/dashboardMapping";
 
@@ -95,83 +95,6 @@ function formatLastUpdated(value: string | null, view: MtdView) {
         timeZone,
     }).format(date);
     return `Last Updated at ${dateLabel}, ${timeLabel}`;
-}
-
-/* =========================================================
-   STAT CARD
-   ========================================================= */
-function MobileStatCard({
-    card,
-    currency,
-    previousMonthLabel,
-    loading,
-}: {
-    card: StatCardData;
-    currency: CurrencyCode;
-    previousMonthLabel: string;
-    loading?: boolean;
-}) {
-    const delta = card.deltaPct;
-    const isPositive = delta != null ? Number(delta) >= 0 : null;
-    const isGood = isPositive == null
-        ? null
-        : card.inverseDelta
-            ? !isPositive
-            : isPositive;
-            
-    // Use COLORS for delta
-    const deltaColor = isGood == null ? COLORS.mutedText : isGood ? COLORS.green : COLORS.red;
-    const arrow = isPositive == null ? "" : isPositive ? "▲" : "▼";
-
-    const formatMain = (v: number) => card.isUnits
-        ? formatInt(v)
-        : card.isPercent
-            ? formatPct(v)
-            : formatMoney(v, currency);
-
-    const formatPerUnit = (v: number) =>
-        formatMoney(v, currency, 0);
-
-    return (
-        <View style={[styles.statCard, { borderTopColor: card.borderColor }]}>
-            <Text style={styles.statLabel}>{card.label}</Text>
-
-            {loading ? (
-                <ActivityIndicator size="small" color={COLORS.green} style={{ marginTop: 12 }} />
-            ) : (
-                <>
-                    <View style={styles.statCurrentRow}>
-                        <Text style={styles.statCurrent} numberOfLines={1}>
-                            {formatMain(card.current)}
-                        </Text>
-                        {card.secondaryPct != null && (
-                            <Text style={styles.statSecondary}>
-                                ({formatPct(card.secondaryIsAbsolute ? Math.abs(card.secondaryPct) : card.secondaryPct)})
-                            </Text>
-                        )}
-                    </View>
-
-                    {card.currentPerUnit != null && (
-                        <Text style={styles.statPerUnit}>
-                            /unit {formatPerUnit(card.currentPerUnit)}
-                        </Text>
-                    )}
-
-                    <View style={styles.statFooter}>
-                        <Text style={styles.statPrev} numberOfLines={1}>
-                            {previousMonthLabel}: {formatMain(card.previous)}
-                            {card.secondaryPrevPct != null ? ` (${formatPct(card.secondaryIsAbsolute ? Math.abs(card.secondaryPrevPct) : card.secondaryPrevPct)})` : ""}
-                        </Text>
-                        {delta != null && (
-                            <Text style={[styles.statDelta, { color: deltaColor }]}>
-                                {arrow} {Math.abs(Number(delta)).toFixed(2)}%
-                            </Text>
-                        )}
-                    </View>
-                </>
-            )}
-        </View>
-    );
 }
 
 /* =========================================================
@@ -549,12 +472,27 @@ export default function DashboardScreen() {
                 {/* ---------- Stat cards ---------- */}
                 <View style={styles.cardsGrid}>
                     {dashboardData.cards.map((card) => (
-                        <MobileStatCard
+                        <AmazonStatCard
                             key={card.label}
-                            card={card}
-                            currency={dashboardData.currency}
-                            previousMonthLabel={dashboardData.previousMonthLabel}
+                            label={card.label}
+                            current={card.current}
+                            previous={card.previous}
                             loading={loading}
+                            formatter={(value) => card.isUnits
+                                ? formatInt(value)
+                                : card.isPercent
+                                    ? formatPct(value)
+                                    : formatMoney(value, dashboardData.currency)}
+                            bottomLabel={dashboardData.previousMonthLabel}
+                            deltaPct={card.deltaPct ?? null}
+                            inverseDelta={card.inverseDelta}
+                            currentPerUnit={card.currentPerUnit}
+                            previousPerUnit={card.previousPerUnit}
+                            perUnitFormatter={(value) => formatMoney(value, dashboardData.currency, 0)}
+                            borderColor={card.borderColor}
+                            currentSecondaryPct={card.secondaryPct}
+                            previousSecondaryPct={card.secondaryPrevPct}
+                            secondaryIsAbsolute={card.secondaryIsAbsolute}
                         />
                     ))}
                 </View>
@@ -622,32 +560,6 @@ const styles = StyleSheet.create({
         gap: 12,
         marginBottom: 16,
     },
-    statCard: {
-        width: "48%",
-        backgroundColor: COLORS.bgCard,
-        borderRadius: 12,
-        borderTopWidth: 4,
-        paddingVertical: 12,
-        paddingHorizontal: 12,
-        borderWidth: 1,
-        borderColor: COLORS.lightGray,
-        minHeight: 108,
-        justifyContent: "space-between",
-    },
-    statLabel: { fontSize: 11, fontWeight: "700", color: COLORS.mutedText, letterSpacing: 0.4 },
-    statCurrentRow: { flexDirection: "row", alignItems: "baseline", gap: 4, marginTop: 6 },
-    statCurrent: { fontSize: 18, fontWeight: "800", color: COLORS.darkText, flexShrink: 1 },
-    statSecondary: { fontSize: 10, color: COLORS.mutedText, fontWeight: "600" },
-    statPerUnit: { fontSize: 10, color: COLORS.mutedText, marginTop: 2 },
-    statFooter: {
-        flexDirection: "row",
-        justifyContent: "space-between",
-        alignItems: "center",
-        marginTop: 8,
-    },
-    statPrev: { fontSize: 11, color: COLORS.textLight, flexShrink: 1 },
-    statDelta: { fontSize: 11, fontWeight: "700" },
-
     /* target card */
     targetCard: {
         backgroundColor: COLORS.bgCard,
