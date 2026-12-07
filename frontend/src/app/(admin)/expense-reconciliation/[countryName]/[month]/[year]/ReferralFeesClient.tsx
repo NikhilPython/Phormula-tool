@@ -4292,15 +4292,15 @@ export default function ReferralFeesDashboard(): JSX.Element {
       title: "Review referral fee variance",
       description: `This focused view explains the referral-fee variance that triggered the Action Item for ${selectedPeriodLabel || "the selected period"}.`,
       metrics: [
-        { label: "Potential overcharge", value: fmtCurrency(referralFeeInsight.overcharged_amount) },
-        { label: "Orders to review", value: fmtInteger(referralFeeInsight.overcharged_units) },
-        { label: "Overcharge rate", value: `${referralFeeInsight.overcharge_rate_pct.toFixed(2)}%` },
-        { label: "Affected orders", value: `${referralFeeInsight.affected_units_pct.toFixed(2)}%` },
-        { label: "Accurately charged", value: `${referralFeeInsight.accurate_units_pct.toFixed(2)}%` },
-        { label: "Net fee variance", value: fmtCurrency(referralFeeInsight.net_variance) },
+        { label: "Potential Overcharge", value: fmtCurrency(referralFeeInsight.overcharged_amount) },
+        { label: "Units to Review", value: fmtInteger(referralFeeInsight.overcharged_units) },
+        { label: "Overcharge Rate", value: `${referralFeeInsight.overcharge_rate_pct.toFixed(2)}%` },
+        { label: "Affected Units", value: `${referralFeeInsight.affected_units_pct.toFixed(2)}%` },
+        { label: "Accurately Charged", value: `${referralFeeInsight.accurate_units_pct.toFixed(2)}%` },
+        { label: "Net Fee Variance", value: fmtCurrency(referralFeeInsight.net_variance) },
       ],
       whyItMatters:
-        "The action is raised when charged referral fees are above the calculated applicable fees. Reviewing the affected orders helps separate genuine overcharges from expected fee differences.",
+        "The action is raised when charged referral fees are above the calculated applicable fees. Reviewing the affected units helps separate genuine overcharges from expected fee differences.",
       recommendedAction:
         "Open the detailed analysis, review the affected products and orders, and confirm the fee basis before raising a reimbursement or support case.",
       triggerRule:
@@ -4528,22 +4528,6 @@ export default function ReferralFeesDashboard(): JSX.Element {
                         >
                           {combinedOverviewInsight.title}
                         </h2>
-
-                        {/* Description */}
-                        <p
-                          className="
-          mt-3
-          w-full
-          max-w-none
-          whitespace-normal
-          text-sm
-          leading-6
-          text-charcoal-500
-          sm:leading-7
-        "
-                        >
-                          {combinedOverviewInsight.message}
-                        </p>
                       </div>
                     </div>
 
@@ -4605,10 +4589,10 @@ export default function ReferralFeesDashboard(): JSX.Element {
                   {/* =====================================================
           METRIC CARDS
       ====================================================== */}
-                  <h3 className="mt-7 text-lg font-semibold text-charcoal-500">Referral Fees</h3>
+                  <h3 className="mt-4 text-lg font-semibold text-charcoal-500">Referral Fees</h3>
                   <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-3">
                     <SummaryMetricCard
-                      title="Potential overcharge"
+                      title="Potential Overcharge"
                       value={(
                         <div>
                           <div className="text-base font-semibold leading-none text-charcoal-500 sm:text-md">
@@ -4625,14 +4609,14 @@ export default function ReferralFeesDashboard(): JSX.Element {
                     />
 
                     <SummaryMetricCard
-                      title="Orders to review"
+                      title="Units to Review"
                       value={(
                         <div>
                           <div className="text-base font-semibold leading-none text-charcoal-500 sm:text-md">
                             {fmtInteger(reconciliationInsight.overchargedUnits)}
                           </div>
                           <div className="mt-2 text-xs font-medium text-charcoal-500 sm:text-sm">
-                            {reconciliationInsight.affectedUnitsRate.toFixed(2)}% of reconciled orders
+                            {reconciliationInsight.affectedUnitsRate.toFixed(2)}% of reconciled units
                           </div>
                         </div>
                       )}
@@ -4642,7 +4626,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
                     />
 
                     <SummaryMetricCard
-                      title="Accurately charged orders"
+                      title="Accurately Charged Units"
                       value={(
                         <div>
                           <div className="text-base font-semibold leading-none text-charcoal-500 sm:text-md">
@@ -4663,7 +4647,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
                   <h3 className="text-lg font-semibold text-charcoal-500">FBA Fees</h3>
                   <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-3">
                     <SummaryMetricCard
-                      title="Potential overcharge"
+                      title="Potential Overcharge"
                       value={(
                         <div>
                           <div className="text-base font-semibold leading-none text-charcoal-500 sm:text-md">
@@ -4679,14 +4663,14 @@ export default function ReferralFeesDashboard(): JSX.Element {
                       valueClassName="mt-2"
                     />
                     <SummaryMetricCard
-                      title="Orders to review"
+                      title="Units to Review"
                       value={(
                         <div>
                           <div className="text-base font-semibold leading-none text-charcoal-500 sm:text-md">
                             {Number.isFinite(fbaReconciliationInsight.unitsToReview) ? fmtInteger(fbaReconciliationInsight.unitsToReview) : "—"}
                           </div>
                           <div className="mt-2 text-xs font-medium text-charcoal-500 sm:text-sm">
-                            {Number.isFinite(fbaReconciliationInsight.affectedUnitsRate) ? `${fbaReconciliationInsight.affectedUnitsRate.toFixed(2)}% of estimated orders` : "Applicable estimates unavailable"}
+                            {Number.isFinite(fbaReconciliationInsight.affectedUnitsRate) ? `${fbaReconciliationInsight.affectedUnitsRate.toFixed(2)}% of estimated units` : "Applicable estimates unavailable"}
                           </div>
                         </div>
                       )}
@@ -4695,7 +4679,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
                       valueClassName="mt-2"
                     />
                     <SummaryMetricCard
-                      title="Accurately charged orders"
+                      title="Accurately Charged Units"
                       value={(
                         <div>
                           <div className="text-base font-semibold leading-none text-charcoal-500 sm:text-md">
