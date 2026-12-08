@@ -12477,12 +12477,18 @@ const Dropdowns: React.FC<DropdownsProps> = ({
                       : range === "quarterly"
                         ? uploadsData?.summaryComparisons?.lastQuarter
                         : uploadsData?.summaryComparisons?.lastYear;
-                    const previousAds = previousSummary
+                    const previousAds = range !== "monthly" && previousCardMetrics
+                      ? Math.abs(toNum(previousCardMetrics.cost_of_ads))
+                      : previousSummary
                       ? Math.abs(toNum(
-                        previousSummary.advertising_total ?? previousSummary.advertising_total_final
+                        range === "monthly"
+                          ? previousSummary.advertising_total ?? previousSummary.advertising_total_final
+                          : previousSummary.total_advertising_cost ?? previousSummary.total_ads ?? previousSummary.advertising_total_final ?? previousSummary.advertising_total
                       ))
                       : undefined;
-                    const previousAdsPerUnit = previousSummary && previousSummary.unit_sold > 0
+                    const previousAdsPerUnit = range !== "monthly" && previousCardMetrics
+                      ? toNum(previousCardMetrics.cost_of_ads_per_unit)
+                      : previousSummary && previousSummary.unit_sold > 0
                       ? previousAds! / previousSummary.unit_sold
                       : 0;
                     const adsDelta = previousAds && previousAds !== 0
@@ -12491,7 +12497,9 @@ const Dropdowns: React.FC<DropdownsProps> = ({
                     const adsDeltaClassName = typeof adsDelta !== "number" || adsDelta === 0
                       ? "text-gray-400"
                       : adsDelta < 0 ? "text-emerald-600" : "text-red-600";
-                    const previousTacos = previousSummary && previousSummary.total_sales > 0 && previousAds !== undefined
+                    const previousTacos = range !== "monthly" && previousCardMetrics
+                      ? toNum(previousCardMetrics.tacos_pct)
+                      : previousSummary && previousSummary.total_sales > 0 && previousAds !== undefined
                       ? (previousAds / previousSummary.total_sales) * 100
                       : undefined;
                     const adsComparisons = !hasAdsSpendColumn && previousSummary

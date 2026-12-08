@@ -245,8 +245,28 @@ def calculate_pnl_cost_of_advertisement(source: Mapping[str, Any]) -> float:
 
 def calculate_pnl_total_advertising_cost(source: Mapping[str, Any]) -> float:
     """Return Ads Spend plus the separate Cost of Advertisement bucket."""
-    ads_spend = abs(_first_non_zero(source, "ads_spend", "advertising_total"))
-    return ads_spend + calculate_pnl_cost_of_advertisement(source)
+    # Older reports explicitly have zero SKU ad spend: their advertising_total
+    # already represents the separate visibility/deals bucket. Falling back to
+    # it when ads_spend is zero charges that same expense a second time.
+    ads_spend = abs(
+        _first(source, "ads_spend")
+        if source.get("ads_spend") not in (None, "")
+        else _first_non_zero(source, "advertising_total")
+    )
+    visibility_cost = calculate_pnl_cost_of_advertisement(source)
+    has_campaign_spend = any(
+        abs(_first(source, key)) > 0
+        for key in ("product_spend", "display_spend", "brand_spend")
+    )
+    # Legacy monthly reports put the entire visibility/deals expense in
+    # ads_spend as well. Recognize that duplicate by amounts, not month names.
+    if (
+        not has_campaign_spend
+        and abs(_first(source, "visible_ads")) > 0
+        and math.isclose(ads_spend, visibility_cost, rel_tol=0, abs_tol=0.01)
+    ):
+        return visibility_cost
+    return ads_spend + visibility_cost
 
 
 def calculate_pnl_tacos(source: Mapping[str, Any]) -> float:

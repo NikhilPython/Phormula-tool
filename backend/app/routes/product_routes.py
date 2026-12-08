@@ -2235,6 +2235,7 @@ def get_month_tokens_present_for_year(conn, user_id, country, year):
 
 def aggregate_monthly_sku_rows(rows):
     grouped = {}
+    metadata_fields = {"id", "month", "year", "country", "user_id"}
 
     preferred_key_columns = [
         "sku",
@@ -2277,6 +2278,10 @@ def aggregate_monthly_sku_rows(rows):
 
     for row in rows:
         normalized_row = _normalize_sku_row(dict(row))
+        # Resolve each month's ad layout before summing: older months have
+        # visibility costs without campaign data, newer months have Brand ads.
+        # Resolving only the final TOTAL drops the older months' visibility.
+        _sync_total_advertising_components([normalized_row])
 
         available_key_columns = [
             col for col in preferred_key_columns
@@ -2308,7 +2313,7 @@ def aggregate_monthly_sku_rows(rows):
             for col, value in normalized_row.items():
 
                 # ASP is not additive, so do not sum it month-to-month.
-                if col in derived_fields:
+                if col in derived_fields or col in metadata_fields:
                     continue
 
                 if isinstance(value, (int, float, Decimal)) and not isinstance(value, bool):
@@ -2403,17 +2408,7 @@ def aggregate_monthly_sku_rows(rows):
         row["_is_total_row"] = is_total_row
 
         if row["_is_total_row"]:
-            visible_ads_total = abs(safe_number(row.get("visible_ads")))
-            deals_ads_total = abs(safe_number(row.get("dealsvouchar_ads")))
-
-            if visible_ads_total or deals_ads_total:
-                rollup_ad_total = visible_ads_total + deals_ads_total
-                row["ads_spend"] = visible_ads_total
-                row["ads_spend_raw"] = visible_ads_total
-                row["advertising_total"] = visible_ads_total
-                row["advertising_total_final"] = rollup_ad_total
-                row["advertising_fees"] = rollup_ad_total
-                row["total_ads"] = rollup_ad_total
+            _sync_total_advertising_components([row])
 
         # Percentages are not additive. Use the final period's ad costs,
         # including the TOTAL ad overrides above, and its combined net sales.
@@ -2465,7 +2460,8 @@ def get_year_monthly_aggregated_data(
     user_id,
     country,
     year,
-    month_limit=None
+    month_limit=None,
+    month_start=1,
 ):
     month_token_to_num = {
         "jan": 1,
@@ -2508,10 +2504,12 @@ def get_year_monthly_aggregated_data(
     ):
         month_num = month_token_to_num.get(str(month_token).lower())
 
+        if month_num is None or month_num < month_start:
+            continue
         if month_limit is not None and month_num and month_num > month_limit:
             continue
 
-        if country == "global":
+        if country.startswith("global"):
             monthly_table_name = (
                 f"skuwisemonthly_{user_id}_{country}_{month_token}{year}_table"
             )
@@ -2632,7 +2630,7 @@ def get_previous_year_monthly_aggregated_data(
 
 
 def _sync_total_advertising_components(rows):
-    """Keep period total-row ad fields consistent with their displayed components."""
+    """Preserve finalized monthly ad spend when presenting quarter/year totals."""
     for row in rows or []:
         sku = str(row.get("sku") or "").strip().lower()
         product_name = str(row.get("product_name") or "").strip().lower()
@@ -2650,24 +2648,58 @@ def _sync_total_advertising_components(rows):
                     continue
             return 0.0
 
+        has_campaign_components = any(
+            abs(number(row.get(key))) > 0
+            for key in ("product_spend", "display_spend", "brand_spend")
+        )
         visibility_ads = abs(
-            number(row.get("visible_ads")) or number(row.get("brand_spend"))
+            number(row.get("brand_spend"))
+            if "brand_spend" in row and has_campaign_components
+            else number(row.get("brand_spend")) or number(row.get("visible_ads"))
         )
         deals_ads = abs(
             number(row.get("dealsvouchar_ads"))
             or number(row.get("dealsvoucher_ads"))
             or number(row.get("dealvouchars_ads"))
         )
-        if not visibility_ads and not deals_ads:
-            continue
+        # visible_ads can be the settlement advertising payment, which already
+        # includes Product/Display spend. Never replace SKU ads_spend with it
+        # and then charge Brand/Deals a second time.
+        ads_spend = abs(number(row.get("ads_spend")))
+        component_spend = (
+            abs(number(row.get("product_spend")))
+            + abs(number(row.get("display_spend")))
+        )
+        total_ads = abs(
+            number(row.get("total_ads"))
+            or number(row.get("advertising_total_final"))
+            or number(row.get("advertising_fees"))
+            or number(row.get("advertising_total"))
+        )
+        if component_spend:
+            ads_spend = component_spend
+        elif total_ads and (not has_campaign_components or not ads_spend):
+            ads_spend = max(total_ads - visibility_ads - deals_ads, 0.0)
+        if not total_ads:
+            total_ads = ads_spend + visibility_ads + deals_ads
 
-        total_ads = visibility_ads + deals_ads
         row["visible_ads"] = visibility_ads
-        row["advertising_total"] = visibility_ads
+        row["brand_spend"] = visibility_ads
+        row["ads_spend"] = ads_spend
         row["advertising_total_final"] = total_ads
         row["advertising_fees"] = total_ads
         row["total_ads"] = total_ads
-        row["ads_spend"] = visibility_ads
+        row["cost_of_advertisement"] = visibility_ads + deals_ads
+        row["total_advertising_cost"] = total_ads
+        net_sales = number(row.get("net_sales"))
+        row["tacos_total_advertising_cost_of_sale"] = (
+            total_ads / net_sales * 100 if net_sales else 0.0
+        )
+        if row.get("total_cm2_profit") is not None:
+            row["total_cm2_margins"] = (
+                number(row.get("total_cm2_profit")) / net_sales * 100
+                if net_sales else 0.0
+            )
 
     return rows
 
@@ -2915,12 +2947,12 @@ def YearlySKU():
             today_year = date.today().year
             current_year_month_limit = max(date.today().month - 1, 0)
 
-            # The US yearly table already aggregates finalized monthly reports,
-            # including their amounts and recalculated annual rates.
-            if country != "us" and selected_year == today_year and current_year_month_limit == 0:
+            # Read every monthly TOTAL so mixed legacy/campaign layouts and
+            # refreshed months cannot be lost in a stale annual table.
+            if selected_year == today_year and current_year_month_limit == 0:
                 current_data = []
                 used_current_tables = []
-            elif country != "us" and selected_year == today_year:
+            else:
                 with engine.connect() as conn:
                     monthly_current_data, used_current_tables_from_months = (
                         get_year_monthly_aggregated_data(
@@ -2930,7 +2962,7 @@ def YearlySKU():
                             user_id=user_id,
                             country=country,
                             year=year,
-                            month_limit=current_year_month_limit,
+                            month_limit=(current_year_month_limit if selected_year == today_year else 12),
                         )
                     )
 
@@ -3012,8 +3044,8 @@ def YearlySKU():
                     selected_year = int(year)
                     today_year = date.today().year
                     month_limit = max(date.today().month - 1, 0)
-                    if country_key != "us" and selected_year == today_year:
-                        if month_limit == 0:
+                    if country_key in {"us", "uk"}:
+                        if selected_year == today_year and month_limit == 0:
                             country_current = []
                         else:
                             with engine.connect() as conn:
@@ -3024,7 +3056,7 @@ def YearlySKU():
                                     user_id=user_id,
                                     country=country_key,
                                     year=year,
-                                    month_limit=month_limit,
+                                    month_limit=(month_limit if selected_year == today_year else 12),
                                 )
                             if monthly_rows:
                                 country_current = monthly_rows
@@ -3278,6 +3310,32 @@ def quarterlyskutable():
 
             except Exception:
                 previous_data = []
+
+        # Older quarterly tables omit campaign components. Read the
+        # finalized monthly reports so amounts and cards retain the same basis.
+        def monthly_quarter_rows(quarter_name, report_year):
+            first_month = (int(quarter_name[-1]) - 1) * 3 + 1
+            last_month = first_month + 2
+            today = date.today()
+            if int(report_year) == today.year:
+                # Match yearly reporting: current live MTD is not a finalized
+                # monthly report and must not enter the financial rollup.
+                last_month = min(last_month, today.month - 1)
+            with engine.connect() as conn:
+                rows, _ = get_year_monthly_aggregated_data(
+                    conn=conn, engine=engine, metadata=metadata,
+                    user_id=user_id, country=country, year=report_year,
+                    month_start=first_month, month_limit=last_month,
+                )
+            return rows
+
+        monthly_current = monthly_quarter_rows(current_quarter, year)
+        if monthly_current:
+            current_data = monthly_current
+        if prev_quarter and prev_year:
+            monthly_previous = monthly_quarter_rows(prev_quarter, prev_year)
+            if monthly_previous:
+                previous_data = monthly_previous
 
         current_data = _apply_promotions_placement(current_data, promotions_placement)
         current_data = _apply_amazon_fees_placement(
