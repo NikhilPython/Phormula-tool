@@ -194,8 +194,36 @@ export function mapPnlDashboard(response: MtdDashboardApiResponse, view: MtdView
   const previous = rawRows(response, view, scope, comparisonPeriod, true);
   const safeSource = Array.isArray(source) ? source : [];
   const safePrevious = Array.isArray(previous) ? previous : [];
-  const normalized = safeSource.map((row: any) => normalizeRow(row, multiplier, scope === "uk"));
   const normalizedPrevious = safePrevious.map((row: any) => normalizeRow(row, multiplier, scope === "uk"));
+  const nameKey = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ");
+  const previousProfitBySku = new Map(normalizedPrevious
+    .filter((row) => row.sku)
+    .map((row) => [row.sku.trim().toUpperCase(), row.profit] as const));
+  const previousProfitByName = new Map(normalizedPrevious
+    .filter((row) => row.product_name)
+    .map((row) => [nameKey(row.product_name), row.profit] as const));
+  const normalizeCurrentRow = (raw: any): PnlRow => {
+    const row = normalizeRow(raw, multiplier, scope === "uk");
+    const sku = row.sku.trim().toUpperCase();
+    const name = nameKey(row.product_name);
+    let previousProfit: number;
+    if (view === "global" && scope === "global") {
+      // DashboardClient's Global CM1 pie uses the previous-SKU map by product name.
+      previousProfit = previousProfitByName.get(name) ?? 0;
+    } else if (view === "global") {
+      // The Global page's UK/US selector builds marketplace P&L pies by SKU.
+      previousProfit = previousProfitBySku.get(sku) ?? 0;
+    } else {
+      // A standalone country page maps previous_period.sku_metrics by SKU, then name,
+      // and only then falls back to profit_prev on the current row.
+      previousProfit = previousProfitBySku.get(sku)
+        ?? previousProfitByName.get(name)
+        ?? row.previous_profit
+        ?? 0;
+    }
+    return { ...row, previous_profit: previousProfit };
+  };
+  const normalized = safeSource.map(normalizeCurrentRow);
   const globalNetSalesRows = comparisonPeriod === "mtd" && Array.isArray(response.liveBi?.compare_top5_net_sales)
     ? response.liveBi.compare_top5_net_sales.map((row: any) => normalizeRow(row, multiplier, scope === "uk"))
     : [];
@@ -207,7 +235,7 @@ export function mapPnlDashboard(response: MtdDashboardApiResponse, view: MtdView
         : [])
     : [];
   const standaloneCountryCm1Rows = view !== "global" && comparisonPeriod === "mtd" && Array.isArray(response.transactions?.skuwise_items)
-    ? response.transactions.skuwise_items.map((row: any) => normalizeRow(row, multiplier, scope === "uk"))
+    ? response.transactions.skuwise_items.map(normalizeCurrentRow)
     : normalized;
   const pieRowsByMode = comparisonPeriod === "mtd" && (view !== "global" || scope === "global")
     ? {
