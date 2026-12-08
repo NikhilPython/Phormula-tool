@@ -879,6 +879,11 @@ export default function DashboardLiveSalesTab({
                             hideTabs={isCountryMode}
                             homeCurrency={displayCurrency}
                             formatHomeK={formatDisplayK}
+                            formatTarget={(value) => {
+                                if (Math.abs(value) < 1000) return formatDisplayAmount(value, "Net Sales");
+                                const compactValue = Math.trunc(value / 10) / 100;
+                                return `${formatDisplayAmount(compactValue)}k`;
+                            }}
                             todayHome={finalTargetsTodayHome}
                             mtdHome={finalTargetsMtdHome}
                             targetHome={finalStatsTargetHome}

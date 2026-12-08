@@ -32,6 +32,7 @@ type Props = {
 
   homeCurrency: CurrencyCode;
   formatHomeK: (value: number) => string;
+  formatTarget: (value: number) => string;
 
   todayHome: number;
   mtdHome: number;
@@ -61,6 +62,7 @@ export default function SalesTargetStatsCard({
   hideTabs,
   homeCurrency,
   formatHomeK,
+  formatTarget,
   todayHome,
   mtdHome,
   targetHome,
@@ -215,7 +217,7 @@ export default function SalesTargetStatsCard({
               value: formatHomeK(currMtd),
               helper: "\u00A0",
             },
-            { title: "Target", value: formatHomeK(targetToUse), helper: "\u00A0" },
+            { title: "Target", value: formatTarget(targetToUse), helper: "\u00A0" },
             {
               title: comparisonPeriod === "last30" ? "Previous 30 days" : `${prevLabel} MTD`,
               value: formatHomeK(prevMtd),

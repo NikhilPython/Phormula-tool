@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import { Text } from "../../components/typography";
 import AmazonStatCard from "../../components/dashboard/AmazonStatCard";
+import SegmentedToggle from "../../components/ui/SegmentedToggle";
 import { Ionicons } from "@expo/vector-icons";
 import DashboardHeader from "../../components/navigation/DashboardHeader";
 import MtdRangePicker from "../../components/dashboard/MtdRangePicker";
@@ -26,9 +27,11 @@ import { useUserProfile } from "../../services/auth/useUserProfile";
 import { COLORS } from "../../constants/colors";
 import {
     fetchSavedMtdDashboard,
+    fetchMtdCountryTargetSummaries,
     isMtdDashboardRefreshActive,
     reconcileMtdDashboardRefresh,
     refreshSavedMtdDashboard,
+    type MtdDashboardApiResponse,
     type MtdView,
 } from "../../services/dashboard/dashboardApi";
 import {
@@ -74,6 +77,14 @@ const formatMoneyMetric = (value: number, currency: CurrencyCode) => {
     return formatMoney(value, currency, 2);
 };
 
+const formatMoneyTarget = (value: number, currency: CurrencyCode) => {
+    if (Math.abs(value) < 1000) return formatMoneyMetric(value, currency);
+    const symbol = CURRENCY_SYMBOL[currency];
+    // Match web target formatting: £9,999 should display as £9.99k, not £10.00k.
+    const compactValue = Math.trunc(value / 10) / 100;
+    return `${symbol}${compactValue.toFixed(2)}k`;
+};
+
 const formatInt = (v: number | null | undefined) =>
     Math.round(Number(v ?? 0)).toLocaleString("en-GB");
 
@@ -84,14 +95,15 @@ const COUNTRY_TIME_ZONES: Record<MtdView, string> = {
     uk: "Europe/London",
     us: "America/Los_Angeles",
     ca: "America/Toronto",
-    global: "Asia/Kolkata",
+    // Match the web dashboard: Global's shared refresh timestamp is shown in US Pacific time.
+    global: "America/Los_Angeles",
 };
 
 function formatLastUpdated(value: string | null, view: MtdView) {
     if (!value) return "Last Updated at —";
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return "Last Updated at —";
-    const timeZone = COUNTRY_TIME_ZONES[view];
+    const timeZone = view === "global" ? "America/Los_Angeles" : COUNTRY_TIME_ZONES[view];
     const dateLabel = new Intl.DateTimeFormat("en-GB", {
         day: "numeric",
         month: "short",
@@ -110,9 +122,22 @@ function formatLastUpdated(value: string | null, view: MtdView) {
         timeZoneName: "short",
     }).formatToParts(date).find((part) => part.type === "timeZoneName")?.value ?? "";
     let timeZoneAbbr = rawTimeZoneAbbr;
+    if (view === "global") {
+        // Keep the Global label deterministic on devices whose Intl build emits GMT.
+        const year = date.getUTCFullYear();
+        const firstSunday = (monthIndex: number) => {
+            const firstDay = new Date(Date.UTC(year, monthIndex, 1)).getUTCDay();
+            return 1 + ((7 - firstDay) % 7);
+        };
+        const secondSundayMarch = firstSunday(2) + 7;
+        const firstSundayNovember = firstSunday(10);
+        const daylightStart = Date.UTC(year, 2, secondSundayMarch, 10);
+        const daylightEnd = Date.UTC(year, 10, firstSundayNovember, 9);
+        timeZoneAbbr = date.getTime() >= daylightStart && date.getTime() < daylightEnd ? "PDT" : "PST";
+    }
     if (!rawTimeZoneAbbr || rawTimeZoneAbbr.startsWith("GMT")) {
         const month = Number(new Intl.DateTimeFormat("en-US", { month: "numeric", timeZone }).format(date));
-        if (timeZone === "America/Los_Angeles") timeZoneAbbr = month >= 3 && month <= 11 ? "PDT" : "PST";
+        if (view !== "global" && timeZone === "America/Los_Angeles") timeZoneAbbr = month >= 3 && month <= 11 ? "PDT" : "PST";
         else if (timeZone === "Europe/London") timeZoneAbbr = month >= 3 && month <= 10 ? "BST" : "GMT";
         else if (timeZone === "America/Toronto") timeZoneAbbr = month >= 3 && month <= 11 ? "EDT" : "EST";
     }
@@ -148,7 +173,7 @@ function SalesMetricsCard({
             <View style={styles.salesMetricsGrid}>
                 <MetricTile label="Today" value={formatMoneyMetric(data.today, currency)} />
                 <MetricTile label="MTD Sales" value={formatMoneyMetric(data.mtd, currency)} />
-                <MetricTile label="Target" value={formatMoneyMetric(data.target, currency)} />
+                <MetricTile label="Target" value={formatMoneyTarget(data.target, currency)} />
                 <MetricTile label={`${previousMonthLabel} MTD`} value={formatMoneyMetric(data.lastMonthToDate, currency)} />
                 <MetricTile
                     label="Sales Trend"
@@ -272,7 +297,7 @@ function TargetAchievementCard({
                                 MTD Sale: <Text style={styles.salesSnapshotValue}>{formatMoneyMetric(data.mtd, currency)} ({targetPct.toFixed(2)}%)</Text>
                             </Text>
                             <Text style={styles.salesSnapshotText} numberOfLines={1}>
-                                {currentMonthLabel} Target: <Text style={styles.salesSnapshotValue}>{formatMoneyMetric(data.target, currency)}</Text>
+                                {currentMonthLabel} Target: <Text style={styles.salesSnapshotValue}>{formatMoneyTarget(data.target, currency)}</Text>
                             </Text>
                             <Text style={styles.salesSnapshotText} numberOfLines={1}>
                                 {previousMonthLabel} Sale: <Text style={styles.salesSnapshotValue}>{formatMoneyMetric(data.lastMonthTotal, currency)}</Text>
@@ -649,10 +674,12 @@ export default function DashboardScreen() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [data, setData] = useState<MtdDashboardData | null>(null);
+    const [savedResponse, setSavedResponse] = useState<MtdDashboardApiResponse | null>(null);
     const [dataView, setDataView] = useState<MtdView | null>(null);
     const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
     const [selectedStartDay, setSelectedStartDay] = useState<number | null>(null);
     const [selectedEndDay, setSelectedEndDay] = useState<number | null>(null);
+    const [globalMtdView, setGlobalMtdView] = useState<"global" | "uk" | "us">("global");
 
     const loadDashboard = useCallback(async (signal?: AbortSignal) => {
         if (!token) {
@@ -671,14 +698,22 @@ export default function DashboardScreen() {
             // the metric cards spinning even though usable data is already saved.
             const saved = await fetchSavedMtdDashboard(view, token, signal);
             if (signal?.aborted) return;
+            setSavedResponse(saved.response);
             setData(mapMtdDashboard(view, saved.response));
             setDataView(view);
             setLastUpdatedAt(saved.updatedAt);
 
             // Match the web app's reload behavior: observe an existing run and
             // replace the snapshot when it finishes, without starting a refresh.
-            void reconcileMtdDashboardRefresh(view, token, signal).then((completed) => {
+            void reconcileMtdDashboardRefresh(view, token, signal, (published) => {
+                if (signal?.aborted) return;
+                setSavedResponse(published.response);
+                setData(mapMtdDashboard(view, published.response));
+                setDataView(view);
+                setLastUpdatedAt(published.updatedAt);
+            }).then((completed) => {
                 if (!completed || signal?.aborted) return;
+                setSavedResponse(completed.response);
                 setData(mapMtdDashboard(view, completed.response));
                 setDataView(view);
                 setLastUpdatedAt(completed.updatedAt);
@@ -726,16 +761,49 @@ export default function DashboardScreen() {
         };
     }, [token, view]);
 
+    useEffect(() => {
+        setGlobalMtdView("global");
+        setSelectedStartDay(null);
+        setSelectedEndDay(null);
+    }, [view]);
+
+    useEffect(() => {
+        if (view !== "global" || globalMtdView === "global" || !token || !savedResponse) return;
+        const country = globalMtdView;
+        const hasCurrent = Object.prototype.hasOwnProperty.call(savedResponse.targetSummaries ?? {}, country);
+        const hasPrevious = Object.prototype.hasOwnProperty.call(savedResponse.prevTargetSummaries ?? {}, country);
+        if (hasCurrent && hasPrevious) return;
+
+        const controller = new AbortController();
+        void fetchMtdCountryTargetSummaries(country, token, controller.signal).then(({ current, previous }) => {
+            if (controller.signal.aborted) return;
+            setSavedResponse((response) => response ? {
+                ...response,
+                targetSummaries: { ...response.targetSummaries, [country]: current },
+                prevTargetSummaries: { ...response.prevTargetSummaries, [country]: previous },
+            } : response);
+        }).catch(() => {
+            // Keep snapshot sales and trend metrics visible if target summary lookup fails.
+        });
+        return () => controller.abort();
+    }, [view, globalMtdView, token, savedResponse]);
+
     const fallbackMonthLabel = `${new Intl.DateTimeFormat("en-US", { month: "long" }).format(new Date())} '${String(new Date().getFullYear()).slice(-2)}`;
     const sourceDashboardData = data && dataView === view ? data : emptyMtdDashboard(view, fallbackMonthLabel);
-    const dashboardData = selectedStartDay != null && selectedEndDay != null
+    const countrySelectedData = view === "global" && globalMtdView !== "global" && dataView === "global" && savedResponse
+        ? mapMtdDashboard(globalMtdView, savedResponse)
+        : null;
+    const rangeDashboardData = view !== "global" && selectedStartDay != null && selectedEndDay != null
         ? mapMtdDashboardRange(sourceDashboardData, selectedStartDay, selectedEndDay)
         : sourceDashboardData;
+    const dashboardData = countrySelectedData ?? rangeDashboardData;
+    const displayedCards = dashboardData.cards;
+    const cardsCurrency = dashboardData.currency;
     const asOfDay = Number(sourceDashboardData.asOf.slice(8, 10)) || new Date().getDate();
     const maxSelectableDay = Math.max(1, asOfDay - 1);
     const monthTitle = dashboardData.monthLabel.match(/^([A-Za-z]+)/)?.[1]?.slice(0, 3) ?? "MTD";
     const yearTitle = dashboardData.monthLabel.match(/'(\d+)$/)?.[1] ?? "";
-    const countryTitle = view === "global" ? "Global" : view.toUpperCase();
+    const countryTitle = view === "global" ? globalMtdView.toUpperCase() : view.toUpperCase();
     const periodTitle = `${monthTitle}'${yearTitle}`;
     const previousCardsLabel = selectedStartDay != null && selectedEndDay != null
         ? `${dashboardData.previousMonthLabel} ${selectedStartDay}-${selectedEndDay}`
@@ -748,7 +816,13 @@ export default function DashboardScreen() {
         setError(null);
         try {
             if (!token) throw new Error("Your session has expired. Please sign in again.");
-            const refreshed = await refreshSavedMtdDashboard(view, token);
+            const refreshed = await refreshSavedMtdDashboard(view, token, undefined, (published) => {
+                setSavedResponse(published.response);
+                setData(mapMtdDashboard(view, published.response));
+                setDataView(view);
+                setLastUpdatedAt(published.updatedAt);
+            });
+            setSavedResponse(refreshed.response);
             setData(mapMtdDashboard(view, refreshed.response));
             setDataView(view);
             setLastUpdatedAt(refreshed.updatedAt);
@@ -810,23 +884,35 @@ export default function DashboardScreen() {
                 <View style={styles.mtdSalesContainer}>
                     <View style={styles.mtdSalesHeader}>
                         <Text style={styles.mtdSalesTitle}>MTD Sales</Text>
-                        <MtdRangePicker
-                            asOf={sourceDashboardData.asOf}
-                            maxDay={maxSelectableDay}
-                            startDay={selectedStartDay}
-                            endDay={selectedEndDay}
-                            onApply={(start, end) => {
-                                setSelectedStartDay(start);
-                                setSelectedEndDay(end);
-                            }}
-                            onClear={() => {
-                                setSelectedStartDay(null);
-                                setSelectedEndDay(null);
-                            }}
-                        />
+                        {view === "global" ? (
+                            <SegmentedToggle
+                                value={globalMtdView}
+                                options={[
+                                    { value: "global", label: "Global" },
+                                    { value: "uk", label: "UK" },
+                                    { value: "us", label: "US" },
+                                ]}
+                                onChange={setGlobalMtdView}
+                            />
+                        ) : (
+                            <MtdRangePicker
+                                asOf={sourceDashboardData.asOf}
+                                maxDay={maxSelectableDay}
+                                startDay={selectedStartDay}
+                                endDay={selectedEndDay}
+                                onApply={(start, end) => {
+                                    setSelectedStartDay(start);
+                                    setSelectedEndDay(end);
+                                }}
+                                onClear={() => {
+                                    setSelectedStartDay(null);
+                                    setSelectedEndDay(null);
+                                }}
+                            />
+                        )}
                     </View>
                     <View style={styles.cardsGrid}>
-                        {dashboardData.cards.map((card) => (
+                        {displayedCards.map((card) => (
                             <AmazonStatCard
                                 key={card.label}
                                 label={card.label}
@@ -837,13 +923,13 @@ export default function DashboardScreen() {
                                     ? formatInt(value)
                                     : card.isPercent
                                         ? formatPct(value)
-                                        : formatMoney(value, dashboardData.currency, card.label === "ASP" ? 2 : 0)}
+                                        : formatMoney(value, cardsCurrency, card.label === "ASP" ? 2 : 0)}
                                 bottomLabel={previousCardsLabel}
                                 deltaPct={card.deltaPct ?? null}
                                 inverseDelta={card.inverseDelta}
                                 currentPerUnit={card.currentPerUnit}
                                 previousPerUnit={card.previousPerUnit}
-                                perUnitFormatter={(value) => formatMoney(value, dashboardData.currency, 0)}
+                                perUnitFormatter={(value) => formatMoney(value, cardsCurrency, 0)}
                                 borderColor={card.borderColor}
                                 currentSecondaryPct={card.secondaryPct}
                                 previousSecondaryPct={card.secondaryPrevPct}

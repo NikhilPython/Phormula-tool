@@ -3888,6 +3888,21 @@ def target_summary():
         except Exception as e:
             return 1.0
 
+    def target_currency_metadata(target_value):
+        """Return the backend monthly conversion used to display a UK target in Global USD."""
+        if country == 'uk':
+            rate = get_global_gbp_to_usd_rate(month_name, year)
+            return {
+                'conversion_rate_to_usd': rate,
+                'target_sales_usd': round(float(target_value or 0) * rate, 2),
+            }
+        if country in ('us', 'global'):
+            return {
+                'conversion_rate_to_usd': 1.0,
+                'target_sales_usd': round(float(target_value or 0), 2),
+            }
+        return {}
+
     def find_existing_monthly_table(user_id_value: int, record_country: str, month_name_value: str, year_value: int):
         month_clean = month_name_value.lower().strip()
         record_country = record_country.lower().strip()
@@ -4385,6 +4400,7 @@ def target_summary():
                     'year': year,
                     'country': country,
                     'target_sales': saved_country_row['target_sales'],
+                    **target_currency_metadata(saved_country_row['target_sales']),
                     'cashflow_total': saved_country_row['cashflow_total'],
                     'net_sales_total': saved_country_row['net_sales_total'],
                     'shortfall_total': saved_country_row['shortfall_total'],
@@ -4488,6 +4504,7 @@ def target_summary():
                     'year': year,
                     'country': country,
                     'target_sales': None,
+                    **target_currency_metadata(0),
                     'cashflow_total': fresh_cashflow_total,
                     'net_sales_total': fresh_net_sales_total,
                     'shortfall_total': None,
@@ -4522,6 +4539,7 @@ def target_summary():
                 'year': year,
                 'country': country,
                 'target_sales': round(target_sales_value, 2),
+                **target_currency_metadata(target_sales_value),
                 'cashflow_total': fresh_cashflow_total,
                 'net_sales_total': fresh_net_sales_total,
                 'shortfall_total': fresh_shortfall_total,

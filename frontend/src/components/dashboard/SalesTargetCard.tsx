@@ -309,10 +309,17 @@ function SalesTargetCard({
   const hideTip = () => setTip((t) => ({ ...t, show: false }));
 
   const tipTitle = "Sales Snapshot";
+  const formatTargetSnapshot = (value: number) => {
+    if (Math.abs(value) < 1000) return formatHomeK(value);
+    // Truncate to two decimal places so £9,999 is shown as £9.99k,
+    // matching the Sales Metrics card instead of rounding up to £10.00k.
+    const compactValue = Math.trunc(value / 10) / 100;
+    return `${formatHomeK(compactValue)}k`;
+  };
 
   const tipLines = [
     `MTD Sale: ${formatHomeK(mtdHomeFinal)} (${pctDisplay.toFixed(2)}%)`,
-    `${thisMonthLabel} Target: ${formatHomeK(targetHomeFinal)}`,
+    `${thisMonthLabel} Target: ${formatTargetSnapshot(targetHomeFinal)}`,
     `${prevLabel} Sale: ${formatHomeK(lastMonthTotalHomeFinal)}`,
     `Last month by today: ${formatHomeK(lastMonthToDateHomeFinal)}`,
   ];

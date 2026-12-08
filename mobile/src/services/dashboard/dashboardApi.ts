@@ -3,12 +3,17 @@ import { API_BASE_URL } from "../../constants/config";
 export type MtdView = "global" | "uk" | "us" | "ca";
 
 export type MtdDashboardApiResponse = {
+  snapshotView?: MtdView;
+  lastUpdatedAt?: string | null;
   transactions: Record<string, any>;
   liveBi: Record<string, any> | null;
   previousSkuwiseGlobalData?: Record<string, any> | null;
   targetSummary: Record<string, any> | null;
   liveBiError: string | null;
   targetError: string | null;
+  targetSummaries?: Record<string, Record<string, any> | null>;
+  prevTargetSummaries?: Record<string, Record<string, any> | null>;
+  countryPeriods?: Record<string, { asOf: string; monthName: string; year: number }>;
   asOf: string;
   monthName: string;
   year: number;
@@ -61,9 +66,16 @@ async function getJson(url: URL, token: string, signal?: AbortSignal) {
 
 function dashboardScope(view: MtdView) {
   const region = view === "us" ? "US" : view === "uk" ? "UK" : view === "ca" ? "CA" : "Global";
-  const period = datePartsFor(
-    view === "us" ? "America/Los_Angeles" : view === "uk" ? "Europe/London" : view === "ca" ? "America/Toronto" : "Asia/Kolkata",
-  );
+  const timeZone = view === "us" ? "America/Los_Angeles" : view === "uk" ? "Europe/London" : view === "ca" ? "America/Toronto" : "Asia/Kolkata";
+  const period = datePartsFor(timeZone);
+  if (view === "global") {
+    // DashboardClient gets its Global month/year from the UK country clock,
+    // while its Global MTD cutoff remains India time. Keep both parts aligned.
+    const cachePeriod = datePartsFor("Europe/London");
+    period.month = cachePeriod.month;
+    period.monthName = cachePeriod.monthName;
+    period.year = cachePeriod.year;
+  }
   return {
     region,
     period,
@@ -111,6 +123,7 @@ async function fetchSavedSnapshot(
     : null;
   const targetSummary = payload.targetSummaries?.[view] ?? null;
   const refreshTimestamp = [
+    // Match DashboardClient's timestamp precedence exactly.
     payload.lastUpdatedAt,
     payload.lastRefreshAt,
     payload.savedAt,
@@ -130,17 +143,47 @@ async function fetchSavedSnapshot(
     payload,
     updatedAt: refreshTimestamp,
     response: {
+      snapshotView: view,
+      lastUpdatedAt: refreshTimestamp,
       transactions,
       liveBi,
       previousSkuwiseGlobalData: payload.previousSkuwiseGlobalData ?? null,
       targetSummary: targetSummary ? { data: targetSummary } : null,
       liveBiError: liveBi ? null : "Saved dashboard has no MTD trend data.",
       targetError: targetSummary ? null : "Saved dashboard has no sales target data.",
+      targetSummaries: payload.targetSummaries ?? {},
+      prevTargetSummaries: payload.prevTargetSummaries ?? {},
+      countryPeriods: {
+        uk: datePartsFor("Europe/London"),
+        us: datePartsFor("America/Los_Angeles"),
+        ca: datePartsFor("America/Toronto"),
+        global: period,
+      },
       asOf: period.asOf,
       monthName: period.monthName,
       year: period.year,
     },
   };
+}
+
+/** Fetches the same current/previous target summaries the web Global country toggle loads. */
+export async function fetchMtdCountryTargetSummaries(view: "uk" | "us", token: string, signal?: AbortSignal) {
+  const period = dashboardScope(view).period;
+  const previousDate = new Date(Date.UTC(period.year, period.month - 2, 1));
+  const previousMonth = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" }).format(previousDate).toLowerCase();
+  const previousYear = previousDate.getUTCFullYear();
+  const request = async (month: string, year: number) => {
+    const url = new URL(`${API_BASE_URL}/target-summary`);
+    url.searchParams.set("month", month);
+    url.searchParams.set("year", String(year));
+    url.searchParams.set("country", view);
+    return getJson(url, token, signal);
+  };
+  const [current, previous] = await Promise.all([
+    request(period.monthName.toLowerCase(), period.year),
+    request(previousMonth, previousYear),
+  ]);
+  return { current: current?.data ?? null, previous: previous?.data ?? null };
 }
 
 async function postJson(url: URL, token: string, body: Record<string, unknown>, signal?: AbortSignal) {
@@ -206,11 +249,13 @@ async function pollRefreshToCompletion(
   token: string,
   expectedRefreshId?: string,
   signal?: AbortSignal,
+  onPublishedSnapshot?: (snapshot: SavedDashboardResult) => void,
 ) {
   const initialStatus = await fetchRefreshStatus(view, token, signal);
   const refreshId = String(expectedRefreshId ?? initialStatus?.refresh_id ?? "");
   if (!refreshId) return null;
   const startedAt = Date.now();
+  let publishedCoreRefreshId: string | null = null;
   while (Date.now() - startedAt < 90 * 60 * 1000) {
     if (signal?.aborted) throw new Error("Refresh cancelled.");
     const status = await fetchRefreshStatus(view, token, signal);
@@ -220,16 +265,32 @@ async function pollRefreshToCompletion(
     }
     if (status.status === "failed") throw new Error(status.error || "Dashboard refresh failed.");
     if (status.status === "completed") return fetchSavedSnapshot(view, token, signal);
+    if (status.published_phase === "core" && publishedCoreRefreshId !== refreshId) {
+      try {
+        const published = await fetchSavedSnapshot(view, token, signal);
+        if (published.payload.refreshRunId === refreshId && published.payload.refreshPhase === "core") {
+          publishedCoreRefreshId = refreshId;
+          onPublishedSnapshot?.(published);
+        }
+      } catch {
+        // Keep polling; the core cache may be publishing while status flips to core.
+      }
+    }
     await wait(3000, signal);
   }
   throw new Error("Dashboard refresh is taking longer than expected. Please try again in a few minutes.");
 }
 
 /** Reconciles an already-running web/mobile refresh without starting a new one. */
-export async function reconcileMtdDashboardRefresh(view: MtdView, token: string, signal?: AbortSignal) {
+export async function reconcileMtdDashboardRefresh(
+  view: MtdView,
+  token: string,
+  signal?: AbortSignal,
+  onPublishedSnapshot?: (snapshot: SavedDashboardResult) => void,
+) {
   const status = await fetchRefreshStatus(view, token, signal);
   if (status.status !== "running" && status.status !== "saving") return null;
-  return pollRefreshToCompletion(view, token, String(status.refresh_id ?? ""), signal);
+  return pollRefreshToCompletion(view, token, String(status.refresh_id ?? ""), signal, onPublishedSnapshot);
 }
 
 /** Reads shared refresh state so other clients can mirror the web refresh button. */
@@ -277,7 +338,12 @@ async function getOptionalJson(url: URL, token: string, signal?: AbortSignal) {
   return payload ?? {};
 }
 
-async function runBrowserOwnedRefresh(view: MtdView, token: string, signal?: AbortSignal) {
+async function runBrowserOwnedRefresh(
+  view: MtdView,
+  token: string,
+  signal?: AbortSignal,
+  onPublishedSnapshot?: (snapshot: SavedDashboardResult) => void,
+) {
   const { period, params } = dashboardScope(view);
   const trackerUrl = new URL(`${API_BASE_URL}/amazon_api/live-dashboard/refresh`);
   const steps = ["mtd_transactions", "inventory_current", "live_mtd_bi"];
@@ -285,7 +351,7 @@ async function runBrowserOwnedRefresh(view: MtdView, token: string, signal?: Abo
   const refreshId = String(started.payload?.refresh_id ?? "");
   if (!refreshId) throw new Error("Dashboard refresh did not return a run ID.");
   if (started.status === 409) {
-    const alreadyRunning = await pollRefreshToCompletion(view, token, refreshId, signal);
+    const alreadyRunning = await pollRefreshToCompletion(view, token, refreshId, signal, onPublishedSnapshot);
     if (alreadyRunning) return alreadyRunning;
     throw new Error("An existing dashboard refresh ended before its saved snapshot was available.");
   }
@@ -514,9 +580,10 @@ export async function refreshSavedMtdDashboard(
   view: MtdView,
   token: string,
   signal?: AbortSignal,
+  onPublishedSnapshot?: (snapshot: SavedDashboardResult) => void,
 ): Promise<SavedDashboardResult> {
   if (view === "global" || view === "ca") {
-    return runBrowserOwnedRefresh(view, token, signal);
+    return runBrowserOwnedRefresh(view, token, signal, onPublishedSnapshot);
   }
 
   const { params } = dashboardScope(view);
@@ -525,26 +592,12 @@ export async function refreshSavedMtdDashboard(
   const refreshId = String(started?.refresh_id ?? "");
   if (!refreshId) throw new Error("Dashboard refresh did not return a run ID.");
 
-  const statusUrl = new URL(`${API_BASE_URL}/amazon_api/live-dashboard/refresh`);
-  Object.entries(params).forEach(([key, value]) => statusUrl.searchParams.set(key, value));
-  const startedAt = Date.now();
-  while (Date.now() - startedAt < 90 * 60 * 1000) {
-    if (signal?.aborted) throw new Error("Refresh cancelled.");
-    await wait(3000, signal);
-    const status = await getJson(statusUrl, token, signal);
-    if (String(status?.refresh_id ?? "") !== refreshId) continue;
-    if (status.status === "failed") {
-      throw new Error(status.error || "Dashboard refresh failed.");
-    }
-    if (status.status === "completed") {
-      const saved = await fetchSavedSnapshot(view, token, signal);
-      if (saved.payload.refreshRunId && saved.payload.refreshRunId !== refreshId) {
-        throw new Error("A newer dashboard snapshot replaced this refresh. Pull to refresh again.");
-      }
-      return saved;
-    }
+  const saved = await pollRefreshToCompletion(view, token, refreshId, signal, onPublishedSnapshot);
+  if (!saved) throw new Error("Dashboard refresh ended before a saved snapshot was available.");
+  if (saved.payload.refreshRunId && saved.payload.refreshRunId !== refreshId) {
+    throw new Error("A newer dashboard snapshot replaced this refresh. Pull to refresh again.");
   }
-  throw new Error("Dashboard refresh is taking longer than expected. Pull to refresh again in a few minutes.");
+  return saved;
 }
 
 export async function fetchSavedMtdDashboard(

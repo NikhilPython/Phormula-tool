@@ -113,8 +113,32 @@ export function mapMtdDashboard(
   view: MtdView,
   response: MtdDashboardApiResponse,
 ): MtdDashboardData {
+  const period = response.countryPeriods?.[view] ?? {
+    asOf: response.asOf,
+    monthName: response.monthName,
+    year: response.year,
+  };
+  const globalRefreshTimestamp = response.snapshotView === "global" && response.lastUpdatedAt
+    ? new Date(response.lastUpdatedAt)
+    : null;
+  const globalRefreshParts = globalRefreshTimestamp && Number.isFinite(globalRefreshTimestamp.getTime())
+    ? new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Los_Angeles",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(globalRefreshTimestamp)
+    : [];
+  const globalRefreshDate = globalRefreshParts.length
+    ? `${globalRefreshParts.find((part) => part.type === "year")?.value ?? "0000"}-${globalRefreshParts.find((part) => part.type === "month")?.value ?? "00"}-${globalRefreshParts.find((part) => part.type === "day")?.value ?? "00"}`
+    : null;
+  const chartAsOf = globalRefreshDate?.slice(0, 7) === period.asOf.slice(0, 7)
+    ? (globalRefreshDate < period.asOf ? globalRefreshDate : period.asOf)
+    : period.asOf;
   const metrics = cardMetricsFor(view, response.transactions);
-  const aligned = response.liveBi?.aligned_totals ?? {};
+  const aligned = response.liveBi?.[`aligned_totals_${view}`]
+    ?? response.liveBi?.aligned_totals
+    ?? {};
   const alignedFallback: Record<string, Record<string, unknown>> = {
     units: { current: "total_current_quantity", previous: "total_previous_quantity", delta: "units_change_percentage" },
     asp: { current: "total_current_asp", previous: "total_previous_asp", delta: "asp_change_percentage" },
@@ -154,12 +178,23 @@ export function mapMtdDashboard(
 
   const netSales = metrics.net_sales ?? {};
   const currentPoints = pointsFor(view, response.liveBi, "current")
-    .filter((point) => !point.date || point.date <= response.asOf);
+    .filter((point) => !point.date || point.date <= chartAsOf);
   const previousPoints = pointsFor(view, response.liveBi, "previous")
-    .filter((point) => !point.date || Number(point.date.slice(8, 10)) <= Number(response.asOf.slice(8, 10)));
+    .filter((point) => !point.date || Number(point.date.slice(8, 10)) <= Number(chartAsOf.slice(8, 10)));
   const todayPoint = [...currentPoints].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
-  const target = number(response.targetSummary?.data?.target_sales);
-  const date = new Date(`${response.asOf}T12:00:00`);
+  const currentTargetSummary = response.targetSummaries?.[view]
+    ?? (view === "global" ? response.targetSummary?.data : null);
+  const previousTargetSummary = response.prevTargetSummaries?.[view];
+  const ukFromGlobalSnapshot = response.snapshotView === "global" && view === "uk";
+  const globalUkToUsdRate = number(
+    response.transactions?.conversion?.rate
+      ?? response.transactions?.skuwise_tables?.uk?.conversion_rate,
+  );
+  const targetInDisplayCurrency = (value: unknown) => {
+    const amount = number(value);
+    return ukFromGlobalSnapshot && globalUkToUsdRate > 0 ? amount * globalUkToUsdRate : amount;
+  };
+  const date = new Date(`${period.asOf}T12:00:00`);
   const previousDate = new Date(date.getFullYear(), date.getMonth() - 1, 1);
   const daysInMonth = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
   const completedPct = daysInMonth ? (date.getDate() / daysInMonth) * 100 : 0;
@@ -176,6 +211,14 @@ export function mapMtdDashboard(
     ? response.transactions.previous_months_skuwise.find((entry: Record<string, any>) => Array.isArray(entry?.items) && entry.items.length > 0)
     : null;
   const previousHistoryTotal = skuwiseTotalRow(previousMonthHistory?.items);
+  const lastMonthTotal = number(
+    netSales.previous_full_month
+      ?? aligned.total_previous_net_sales_full_month
+      ?? previousDashboardTotals.net_sales
+      ?? previousHistoryTotal?.net_sales
+      ?? targetInDisplayCurrency(previousTargetSummary?.net_sales_total),
+  );
+  const target = targetInDisplayCurrency(currentTargetSummary?.target_sales) || lastMonthTotal;
   const alignedCurrentReimbursement = aligned.total_current_rembursement_fee
     ?? aligned.total_current_reimbursement_fee;
   const alignedPreviousReimbursement = aligned.total_previous_rembursement_fee
@@ -210,12 +253,7 @@ export function mapMtdDashboard(
       today: number(todayPoint?.net_sales),
       mtd: mtdSales,
       lastMonthToDate: number(netSalesCard?.previous ?? netSales.previous),
-      lastMonthTotal: number(
-        netSales.previous_full_month
-          ?? aligned.total_previous_net_sales_full_month
-          ?? previousDashboardTotals.net_sales
-          ?? previousHistoryTotal?.net_sales,
-      ),
+      lastMonthTotal,
       target,
       salesTrendPct,
       targetTrendPct: target > 0 ? (mtdSales / target) * 100 - completedPct : 0,
@@ -223,10 +261,10 @@ export function mapMtdDashboard(
       reimbursementPrevious,
     },
     series: { current_mtd: currentPoints, previous: previousPoints },
-    currency: view === "us" || view === "global" ? "USD" : view === "ca" ? "CAD" : "GBP",
-    monthLabel: `${response.monthName} '${String(response.year).slice(-2)}`,
+    currency: view === "us" || view === "global" || ukFromGlobalSnapshot ? "USD" : view === "ca" ? "CAD" : "GBP",
+    monthLabel: `${period.monthName} '${String(period.year).slice(-2)}`,
     previousMonthLabel: new Intl.DateTimeFormat("en-US", { month: "short" }).format(previousDate) + `'${String(previousDate.getFullYear()).slice(-2)}`,
-    asOf: response.asOf,
+    asOf: period.asOf,
     warnings: [response.liveBiError, response.targetError].filter((warning): warning is string => Boolean(warning)),
   };
 }

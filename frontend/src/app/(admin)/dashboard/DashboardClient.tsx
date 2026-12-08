@@ -2286,9 +2286,11 @@ export default function DashboardPage() {
     const salesChartEndISO = useMemo(() => {
         if (!lastRefreshAt) return salesDataEndISO;
 
-        const chartRegion = selectedMarketplace
-            ? selectedMarketplace === "uk" ? "UK" : "US"
-            : dashboardTimeRegion;
+        const chartRegion = platform === "global"
+            ? "US"
+            : selectedMarketplace
+                ? selectedMarketplace === "uk" ? "UK" : "US"
+                : dashboardTimeRegion;
         const lastUpdatedDate = getRegionISODateFromTimestamp(lastRefreshAt, chartRegion);
 
         // The sales chart must stop at the date represented by its cached data.
@@ -2298,6 +2300,7 @@ export default function DashboardPage() {
     }, [
         lastRefreshAt,
         salesDataEndISO,
+        platform,
         selectedMarketplace,
         dashboardTimeRegion,
         getRegionISODateFromTimestamp,
@@ -3110,7 +3113,11 @@ export default function DashboardPage() {
         const region = marketplace === "uk" ? "UK" : marketplace === "us" ? "US" : activeDateRegion;
         const { monthName, year } = getRegionYearMonth(region);
 
-        const countries = [marketplace ?? targetSummaryCountry];
+        const countries = marketplace
+            ? [marketplace]
+            : platform === "global"
+                ? ["global", "uk", "us"]
+                : [targetSummaryCountry];
 
         const results = await Promise.all(
             countries.map(async (country) => {
@@ -6361,7 +6368,11 @@ export default function DashboardPage() {
         // "Today" follows the latest date present in the displayed cache, which
         // can differ from the browser's current date near a marketplace midnight.
         const today = points.find((point) => point.date === salesChartEndISO);
-        if (today?.net_sales != null) return toNumber(today.net_sales);
+        // Global country series can include a zero placeholder for today. Reconcile
+        // the current-day remainder against that country's card total instead.
+        if (today?.net_sales != null && !(platform === "global" && selectedMarketplace && toNumber(today.net_sales) === 0)) {
+            return toNumber(today.net_sales);
+        }
 
         // Some MTD responses omit today's daily row even though the cached MTD
         // total includes it. Reconcile the current-day remainder instead of
@@ -6371,8 +6382,13 @@ export default function DashboardPage() {
             ? cachedPayload?.[`aligned_totals_${selectedMarketplace}`]
             : null;
         const mtdTotals = cachedMtd?.totals ?? biAlignedTotals;
+        const selectedCountryCardMtd = platform === "global" && selectedMarketplace && !hasSelectedRange
+            ? data?.dashboard_card_metrics_by_country?.[selectedMarketplace]?.net_sales?.current
+            : null;
         const mtdNetSales = toNumber(
-            alignedCountryTotals?.total_current_net_sales ?? mtdTotals?.total_current_net_sales
+            selectedCountryCardMtd
+                ?? alignedCountryTotals?.total_current_net_sales
+                ?? mtdTotals?.total_current_net_sales
         );
         if (!Number.isFinite(mtdNetSales)) return 0;
 
@@ -6392,6 +6408,7 @@ export default function DashboardPage() {
         selectedStartDay,
         selectedEndDay,
         biAlignedTotals,
+        data?.dashboard_card_metrics_by_country,
         platform,
         selectedMarketplace,
         convertToDisplayCurrency,
@@ -6699,6 +6716,13 @@ export default function DashboardPage() {
                 targetSummaryCountry as keyof typeof targetSummaries
             ]?.target_sales ?? 0
         );
+        const backendGlobalUkTargetUsd = toNumberSafe(
+            liveBiPayload?.target_context?.country_split?.uk?.target_sales_usd ?? 0
+        );
+        const globalUkTargetUsd = backendGlobalUkTargetUsd > 0
+            ? backendGlobalUkTargetUsd
+            : toNumberSafe(targetSummaries.uk?.target_sales_usd ?? 0);
+        const globalUsTargetUsd = toNumberSafe(targetSummaries.us?.target_sales_usd ?? 0);
 
         const globalPrevFullMonthSales =
             globalPrevFullMonthNetSalesDisp > 0
@@ -6740,8 +6764,8 @@ export default function DashboardPage() {
                     : amazonPrevNetDisp;
 
         const ukTarget =
-            userMonthlyTargetForRegion > 0
-                ? userMonthlyTargetForRegion
+            (platform === "global" ? globalUkTargetUsd : userMonthlyTargetForRegion) > 0
+                ? (platform === "global" ? globalUkTargetUsd : userMonthlyTargetForRegion)
                 : ukPrevFullMonthSales;
 
         const ukRegion: RegionMetrics = {
@@ -6757,8 +6781,8 @@ export default function DashboardPage() {
             mtdUSD: 0,
             lastMonthToDateUSD: prorateToDate(usLastMonthTotal),
             lastMonthTotalUSD: usLastMonthTotal,
-            targetUSD: usLastMonthTotal,
-            decTargetUSD: usLastMonthTotal,
+            targetUSD: platform === "global" && globalUsTargetUsd > 0 ? globalUsTargetUsd : usLastMonthTotal,
+            decTargetUSD: platform === "global" && globalUsTargetUsd > 0 ? globalUsTargetUsd : usLastMonthTotal,
         };
 
         const caLastMonthTotal = chooseLastMonthTotal(MANUAL_LAST_MONTH_USD_CA, 0);
@@ -6784,9 +6808,10 @@ export default function DashboardPage() {
         prevFullMonthNetSalesDisp,
         globalPrevFullMonthNetSalesDisp,
         targetSummaries,
+        liveBiPayload,
+        platform,
         prevTargetSummaries,
         gbpToUsd,
-        platform,
         targetSummaryCountry,
         convertToDisplayCurrency,
         chooseLastMonthTotal,
@@ -13310,9 +13335,19 @@ export default function DashboardPage() {
         const currency = currencyForCountry(selectedMarketplace);
         const currentSummary = targetSummaries[selectedMarketplace];
         const previousSummary = prevTargetSummaries[selectedMarketplace];
-        const lastMonthTotalHome = convertToDisplayCurrency(toNumber(previousSummary?.net_sales_total), currency);
-        const targetHome = convertToDisplayCurrency(toNumber(currentSummary?.target_sales), currency) || lastMonthTotalHome;
-        const previousTargetHome = convertToDisplayCurrency(toNumber(previousSummary?.target_sales), currency) || lastMonthTotalHome;
+        const globalUkToUsdRate = selectedMarketplace === "uk"
+            ? toNumber(data?.conversion?.rate ?? data?.skuwise_tables?.uk?.conversion_rate)
+            : 0;
+        const convertMarketplaceTarget = (value: unknown) => {
+            const amount = toNumber(value);
+            if (platform === "global" && selectedMarketplace === "uk" && globalUkToUsdRate > 0) {
+                return amount * globalUkToUsdRate;
+            }
+            return convertToDisplayCurrency(amount, currency);
+        };
+        const lastMonthTotalHome = convertMarketplaceTarget(previousSummary?.net_sales_total);
+        const targetHome = convertMarketplaceTarget(currentSummary?.target_sales) || lastMonthTotalHome;
+        const previousTargetHome = convertMarketplaceTarget(previousSummary?.target_sales) || lastMonthTotalHome;
         const netSales = marketplaceCards.find(({ label }) => label === "Net Sales");
         const mtdHome = toNumber(netSales?.current);
         const lastMonthToDateHome = toNumber(netSales?.previous);
@@ -13341,6 +13376,7 @@ export default function DashboardPage() {
             region,
             regionalValues,
             mtdHome,
+            todayHome: todaySalesRaw,
             lastMonthToDateHome,
             lastMonthTotalHome,
             targetHome,
@@ -15686,6 +15722,7 @@ export default function DashboardPage() {
                                 {...(marketplaceTargetStats && {
                                     regions: { ...regions, [marketplaceTargetStats.region]: marketplaceTargetStats.regionalValues },
                                     targetRegion: marketplaceTargetStats.region,
+                                    finalTargetsTodayHome: marketplaceTargetStats.todayHome,
                                     finalTargetsMtdHome: marketplaceTargetStats.mtdHome,
                                     finalStatsTargetHome: marketplaceTargetStats.targetHome,
                                     finalTargetsLastMonthTotalHome: marketplaceTargetStats.lastMonthTotalHome,
