@@ -27,8 +27,9 @@ from sqlalchemy import inspect as sa_inspect  # IMPORTANT: sqlalchemy inspect
 from app.utils.token_utils import get_effective_user_id_from_token
 from config import Config
 from app import db
-from app.models.user_models import Category, CountryProfile, Fee
-from app.utils.amazon_utils import amazon_client  # your existing client
+from app.models.user_models import Category, CountryProfile, Fee, amazon_user
+from app.utils.amazon_utils import AmazonSPAPIClient, amazon_client
+from app.utils.fba_fee_calculator import has_fba_measurements, resolve_fba_measurements
 
 SECRET_KEY = Config.SECRET_KEY
 
@@ -316,9 +317,10 @@ def _upsert_fee_preview(rows: list[dict]) -> int:
 # SP-API document helpers
 # ============================================================
 REPORTS_BASE = "/reports/2021-06-30"
+FBA_FEE_PREVIEW_REPORT_TYPE = "GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA"
 FEE_PREVIEW_REPORT_TYPES = [
     "GET_REFERRAL_FEE_PREVIEW_REPORT",
-    "GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA",
+    FBA_FEE_PREVIEW_REPORT_TYPE,
 ]
 
 def _strip_pkcs7(data: bytes) -> bytes:
@@ -347,6 +349,53 @@ def _download_report_document(doc: dict) -> bytes:
     if (doc.get("compressionAlgorithm") or "").upper() == "GZIP":
         blob = gzip.decompress(blob)
     return blob
+
+def load_fba_report_measurements(user_id, marketplace_id, products, first_shipment, last_shipment):
+    """Use existing Amazon Fee Preview documents from the shipment period."""
+    connection = amazon_user.query.filter_by(user_id=user_id, marketplace_id=marketplace_id).first()
+    if not connection or not connection.refresh_token:
+        return {}
+
+    client = AmazonSPAPIClient()
+    client.set_marketplace(marketplace_id)
+    client.set_refresh_token(connection.refresh_token)
+    start = datetime.combine(first_shipment, datetime.min.time(), tzinfo=timezone.utc)
+    end = datetime.combine(last_shipment + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
+    response = client.make_api_call(f"{REPORTS_BASE}/reports", params={
+        "reportTypes": FBA_FEE_PREVIEW_REPORT_TYPE,
+        "marketplaceIds": marketplace_id,
+        "processingStatuses": "DONE",
+        "createdSince": start.isoformat(),
+        "createdUntil": min(end, datetime.now(timezone.utc)).isoformat(),
+    })
+    reports = sorted(response.get("reports", []), key=lambda report: report.get("createdTime", ""), reverse=True)
+    remaining = dict(products)
+    measured = {}
+    for report in reports:
+        document_id = report.get("reportDocumentId")
+        if not document_id:
+            continue
+        document = client.make_api_call(f"{REPORTS_BASE}/documents/{document_id}")
+        if not document.get("url"):
+            continue
+        try:
+            raw = _download_report_document(document)
+        except (OSError, ValueError) as exc:
+            logger.warning("Could not read an FBA preview document: %s", type(exc).__name__)
+            continue
+        for row in _read_fee_bytes(raw.removeprefix(b"\xef\xbb\xbf")):
+            sku = (row.get("sku") or row.get("seller-sku") or "").strip()
+            if sku not in remaining:
+                continue
+            preview = _normalize_fee_row(row, user_id, marketplace_id)
+            product = resolve_fba_measurements(remaining[sku], preview)
+            if has_fba_measurements(product):
+                measured[sku] = product
+                del remaining[sku]
+        if not remaining:
+            break
+    return measured
+
 
 def _assert_marketplace_allowed(marketplace_id: str):
     """

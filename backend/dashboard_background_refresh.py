@@ -224,6 +224,23 @@ def register_background_dashboard_refresh(celery_app, flask_app):
                 if not isinstance(last30_bi, dict) or not last30_bi.get("aligned_totals"):
                     raise RuntimeError("Post-Ads Last 30 days response invalid")
                 final_snapshot = make_snapshot(mtd, bi, "final")
+                try:
+                    action_response = requests.get(base + "/dashboard/action-items", headers=headers, params={
+                        "country_key": country, "month_name": today.strftime("%B").lower(),
+                        "year": year, "start_day": start, "end_day": end,
+                    }, timeout=75)
+                    action_response.raise_for_status()
+                    action_data = action_response.json()
+                    if action_data.get("success") is not True or not isinstance(action_data.get("items"), list):
+                        raise ValueError("Invalid Action Items payload")
+                    final_snapshot.update({
+                        "dashboardActionItems": action_data["items"],
+                        "dashboardActionItemsError": None,
+                        "dashboardActionSourceMetrics": action_data.get("source_metrics"),
+                        "backendInventorySummaryOverview": action_data.get("inventory_summary_overview"),
+                    })
+                except (requests.RequestException, ValueError, AttributeError):
+                    logging.warning("Could not refresh the dashboard Action Items for this run", exc_info=True)
                 # Preserve strictly increasing timestamp even on extremely fast
                 # API responses (the DB UPSERT rejects non-increasing saved_at).
                 final_snapshot["savedAt"] = max(final_snapshot["savedAt"],

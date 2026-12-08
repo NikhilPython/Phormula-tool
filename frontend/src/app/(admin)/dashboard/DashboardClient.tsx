@@ -106,6 +106,7 @@ import type {
 } from "./DashboardTypes";
 import { Toaster, toast } from "sonner";
 import { useHeaderNotifications } from "@/components/context/NotificationContext";
+import { decodeJwtUserId, getActionItemsHref, loadDashboardActionItems } from "@/lib/dashboard/actionItems";
 import InventoryAgeGraphSection from "@/components/dashboard/InventoryAgeGraphSection";
 import SkuRecommendationDrawer from "@/components/dashboard/SkuRecommendationDrawer";
 import { CalendarDays } from "lucide-react";
@@ -986,111 +987,6 @@ const getDaysInMonthByRegion = (region: RegionKey) => {
 
 // ===================== ADS REPORT SEED (SP + SD) - ONCE PER DAY =====================
 
-const decodeJwtUserId = (jwt: string): string | null => {
-    try {
-        const payloadPart = jwt.split(".")[1];
-        if (!payloadPart) return null;
-
-        const base64 = payloadPart.replace(/-/g, "+").replace(/_/g, "/");
-        const json = decodeURIComponent(
-            atob(base64)
-                .split("")
-                .map((c) => "%" + c.charCodeAt(0).toString(16).padStart(2, "0"))
-                .join("")
-        );
-
-        const payload = JSON.parse(json);
-        return payload?.user_id != null ? String(payload.user_id) : null;
-    } catch {
-        return null;
-    }
-};
-
-const hasPositiveReferralFeeDifference = (item: DashboardActionItem) => {
-    const differenceMetric = item.metrics.find(
-        (metric) => metric.label.trim().toLowerCase() === "difference"
-    );
-    const varianceMetric = item.metrics.find(
-        (metric) => metric.label.trim().toLowerCase() === "fee variance"
-    );
-    const parseMetric = (value?: string) => {
-        const parsed = Number(String(value ?? "").replace(/[^0-9+.-]/g, ""));
-        return Number.isFinite(parsed) ? parsed : null;
-    };
-    const difference = parseMetric(differenceMetric?.value);
-
-    if (difference !== null) return difference > 0.005;
-
-    const variance = parseMetric(varianceMetric?.value);
-    return variance !== null && variance > 0;
-};
-
-const buildReferralFeeActionItem = ({
-    payload,
-    actionHref,
-    month,
-    year,
-    currencySymbol,
-}: {
-    payload: unknown;
-    actionHref: string;
-    month: string;
-    year: string;
-    currencySymbol: string;
-}): DashboardActionItem | null => {
-    const table = (payload as { table?: unknown } | null)?.table;
-    const rows = Array.isArray(table)
-        ? table as Array<Record<string, unknown>>
-        : [];
-
-    const detailRows = rows.filter((row) => {
-        const sku = String(row?.sku ?? "").trim().toLowerCase();
-        return sku !== "grand total" && !sku.startsWith("charge -");
-    });
-
-    if (!detailRows.length) return null;
-
-    const charged = detailRows.reduce(
-        (total, row) => total + Math.abs(toNumberSafe(row?.selling_fees)),
-        0
-    );
-    const expected = detailRows.reduce(
-        (total, row) => total + toNumberSafe(row?.answer),
-        0
-    );
-    const difference = charged - expected;
-
-    if (charged <= 0 || expected <= 0 || difference <= 0.005) {
-        return null;
-    }
-
-    const variance = (difference / expected) * 100;
-    const money = (value: number) => `${value < 0 ? "-" : ""}${currencySymbol}${Math.abs(value).toLocaleString("en-GB", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-    })}`;
-    const monthLabel = month.charAt(0).toUpperCase() + month.slice(1).toLowerCase();
-    const direction = difference > 0 ? "above" : "below";
-
-    return {
-        id: "referral-fee-variance",
-        category: "Finance",
-        priority: "Medium",
-        title: "Review referral fee variance",
-        reason: `${monthLabel} ${year} referral fees are ${money(Math.abs(difference))} ${direction} the expected calculation.`,
-        metrics: [
-            {
-                value: `${variance > 0 ? "+" : ""}${variance.toFixed(1)}%`,
-                label: "Fee variance",
-            },
-            { value: money(difference), label: "Difference" },
-            { value: money(charged), label: "Charged" },
-        ],
-        action: "Review fees",
-        actionHref,
-        affected_skus: [],
-    };
-};
 
 // const getBackendCountryDate = useCallback(() => {
 //     const dt = countryTime?.selected_country?.datetime;
@@ -1534,7 +1430,7 @@ export default function DashboardPage() {
     const router = useRouter();
     const params = useParams();
     const shownInventoryToastIdsRef = useRef<Set<string>>(new Set());
-    const { refreshNotifications } = useHeaderNotifications();
+    const { publishDashboardActions } = useHeaderNotifications();
 
     const urlMonthParam = Array.isArray(params?.month)
         ? params.month[0]
@@ -3093,10 +2989,7 @@ export default function DashboardPage() {
     const actionTabLoading =
         activeTab === "action" &&
         !shouldShowDummyUi &&
-        (
-            businessAnalysisLoading ||
-            dashboardActionItemsLoading
-        );
+        businessAnalysisLoading;
 
     type CurrencyRateRow = {
         conversion_rate: number;
@@ -3427,12 +3320,6 @@ export default function DashboardPage() {
             year: String(year),
         };
     }, [getBackendCountryYearMonth]);
-    useEffect(() => {
-        if (lastRefreshAt && !shouldShowDummyUi && !unauthorized) {
-            void refreshNotifications({ month: invMonthYear.month, year: invMonthYear.year });
-        }
-    }, [invMonthYear.month, invMonthYear.year, lastRefreshAt, refreshNotifications, shouldShowDummyUi, unauthorized]);
-
     const inventoryInsightsRequestKey = useMemo(
         () =>
             getInventoryUnavailableKey(
@@ -3484,113 +3371,15 @@ export default function DashboardPage() {
             ),
         });
 
-        const response = await fetch(
-            `${DASHBOARD_ACTION_ITEMS_ENDPOINT}?${params.toString()}`,
-            {
-                method: "GET",
-                headers: {
-                    Accept: "application/json",
-                    Authorization: `Bearer ${token}`,
-                },
-                cache: "no-store",
-                signal: signal,
-            }
-        );
-        const payload = await response.json().catch(() => null);
-
-        if (!response.ok || payload?.success === false) {
-            throw new Error(
-                payload?.message ||
-                payload?.error ||
-                `Action items failed: ${response.status}`
-            );
-        }
-
-        const baseActionItems: DashboardActionItem[] = Array.isArray(payload?.items)
-            ? payload.items
-            : [];
-        const responsePeriod = payload?.period;
-        const routeCountry = String(responsePeriod?.country || inventoryCountry);
-        const routeMonth = String(responsePeriod?.month || invMonthYear.month);
-        const routeYear = String(responsePeriod?.year || invMonthYear.year);
-        const referralPageHref = `/expense-reconciliation/${encodeURIComponent(routeCountry)}/${encodeURIComponent(routeMonth)}/${encodeURIComponent(routeYear)}?actionItem=referral-fee-variance`;
-        const apiReferralFeeActionItem = baseActionItems.find(
-            (item) => item.id === "referral-fee-variance"
-        );
-        let referralFeeActionItem: DashboardActionItem | null =
-            apiReferralFeeActionItem && hasPositiveReferralFeeDifference(apiReferralFeeActionItem)
-                ? { ...apiReferralFeeActionItem, actionHref: referralPageHref }
-                : null;
-
-        if (!referralFeeActionItem) {
-            const userId = decodeJwtUserId(token);
-            if (userId) {
-                const previousPeriod = getPrevBackendCountryYearMonth();
-                const previousMonth = previousPeriod.monthName.toLowerCase();
-                const previousYear = String(previousPeriod.year);
-                const referralParams = new URLSearchParams({
-                    country: inventoryCountry,
-                    month: previousMonth,
-                    year: previousYear,
-                });
-
-                if (inventoryCountry === "global") {
-                    referralParams.set("homeCurrency", profileHomeCurrency.toLowerCase());
-                }
-
-                const referralFileName = (
-                    `user_${userId}_${inventoryCountry}_${previousMonth}${previousYear}_data`
-                ).toLowerCase();
-
-                try {
-                    const referralResponse = await fetch(
-                        `${baseURL}/get_table_data/${referralFileName}?${referralParams.toString()}`,
-                        {
-                            method: "GET",
-                            headers: {
-                                Accept: "application/json",
-                                Authorization: `Bearer ${token}`,
-                            },
-                            cache: "no-store",
-                            signal: signal,
-                        }
-                    );
-
-                    if (referralResponse.ok) {
-                        const referralPayload = await referralResponse.json().catch(() => null);
-                        referralFeeActionItem = buildReferralFeeActionItem({
-                            payload: referralPayload,
-                            actionHref: referralPageHref,
-                            month: previousMonth,
-                            year: previousYear,
-                            currencySymbol: String(payload?.currency?.symbol || "$"),
-                        });
-                    }
-                } catch (referralError: unknown) {
-                    if (
-                        referralError instanceof DOMException &&
-                        referralError.name === "AbortError"
-                    ) {
-                        return;
-                    }
-                }
-            }
-        }
-
-        const actionItems = [
-            ...(referralFeeActionItem ? [referralFeeActionItem] : []),
-            ...baseActionItems.filter(
-                (item) => item.id !== "referral-fee-variance"
-            ),
-        ];
         const countryMetrics: PnlSummaryCountryInventoryMetrics = {};
 
-        if (inventoryCountry === "global") {
-            await Promise.all(
+        const countrySummaryRequest = inventoryCountry === "global"
+            ? Promise.all(
                 (["uk", "us"] as const).map(async (country) => {
                     try {
                         const countryParams = new URLSearchParams(params);
                         countryParams.set("country_key", country);
+                        countryParams.set("inventory_summary_only", "true");
                         const countryResponse = await fetch(
                             `${DASHBOARD_ACTION_ITEMS_ENDPOINT}?${countryParams.toString()}`,
                             {
@@ -3617,12 +3406,16 @@ export default function DashboardPage() {
                         // Keep any country summary that loaded successfully.
                     }
                 })
-            );
-        }
+            )
+            : Promise.resolve();
 
-        const sourceMetrics = payload?.source_metrics;
+        const [payload] = await Promise.all([
+            loadDashboardActionItems<BackendInventorySummaryOverview>({ params, token, signal, homeCurrency: profileHomeCurrency }),
+            countrySummaryRequest,
+        ]);
+        const sourceMetrics = payload.source_metrics;
         return {
-            dashboardActionItems: actionItems,
+            dashboardActionItems: payload.items,
             backendInventorySummaryOverview: payload?.inventory_summary_overview ?? null,
             globalInventoryCountryMetrics: countryMetrics,
             dashboardActionSourceMetrics: sourceMetrics && typeof sourceMetrics === "object"
@@ -3636,30 +3429,8 @@ export default function DashboardPage() {
         };
     }, [
         inventoryCountry, invMonthYear.month, invMonthYear.year, selectedStartDay, selectedEndDay,
-        dashboardAllowedDay, getPrevBackendCountryYearMonth, profileHomeCurrency,
+        dashboardAllowedDay, profileHomeCurrency,
     ]);
-
-    useEffect(() => {
-        if (shouldShowDummyUi || !dashboardActionItemsRefreshKey) return;
-        const controller = new AbortController();
-        setDashboardActionItemsLoading(true);
-        void fetchDashboardActionItems(controller.signal).then((result) => {
-            if (controller.signal.aborted || !result) return;
-            setDashboardActionItems(result.dashboardActionItems);
-            setBackendInventorySummaryOverview(result.backendInventorySummaryOverview);
-            setGlobalInventoryCountryMetrics(result.globalInventoryCountryMetrics);
-            setDashboardActionSourceMetrics(result.dashboardActionSourceMetrics);
-            setDashboardActionItemsError(null);
-        }).catch((error) => {
-            if (!controller.signal.aborted) setDashboardActionItemsError(error.message || "Failed to load dashboard action items");
-        }).finally(() => {
-            if (!controller.signal.aborted) setDashboardActionItemsLoading(false);
-        });
-        return () => {
-            controller.abort();
-            setDashboardActionItemsLoading(false);
-        };
-    }, [dashboardActionItemsRefreshKey, fetchDashboardActionItems, shouldShowDummyUi]);
 
     const inventoryInsightsReportCountry =
         platform === "global" ? selectedGlobalInventoryCountry : countryName;
@@ -5668,7 +5439,11 @@ export default function DashboardPage() {
         setShopifyPrevRows(parsed?.shopifyPrevRows ?? []);
         setPreviousSkuwiseGlobalData(parsed?.previousSkuwiseGlobalData ?? null);
         setGlobalCountryPayloads(parsed?.globalCountryPayloads ?? {});
-        setDashboardActionItems(parsed?.dashboardActionItems ?? []);
+        setDashboardActionItems(
+            Array.isArray(parsed?.dashboardActionItems)
+                ? parsed.dashboardActionItems.filter((item: DashboardActionItem) => item.id !== "referral-fee-variance")
+                : []
+        );
         setBackendInventorySummaryOverview(
             parsed?.backendInventorySummaryOverview ?? null
         );
@@ -5836,9 +5611,45 @@ export default function DashboardPage() {
         getDashboardCacheFromBackend, applyDashboardCachePayload, selectedStartDay, selectedEndDay,
         dashboardCacheScope, hasSelectedDayRange, showLiveBI]);
 
-    // The overview carousel includes Inventory Insights even when the detailed
-    // Inventory tab is not selected. Load its data independently so that slide
-    // does not render as unavailable just because the user has not opened that tab.
+    const dashboardSnapshotReady = hasSelectedDayRange || (cacheState?.scope === dashboardCacheScope && cacheState.status === "ready");
+    const canLoadDashboardActions = !shouldShowDummyUi && !isMonthYearNA && !unauthorized && (
+        dashboardSnapshotReady || (showDashboardDetails && activeTab === "action")
+    );
+    const actionItemsHref = getActionItemsHref(inventoryCountry, invMonthYear.month, invMonthYear.year);
+
+    useEffect(() => {
+        if (!canLoadDashboardActions) return;
+        const controller = new AbortController();
+        setDashboardActionItemsLoading(true);
+        void fetchDashboardActionItems(controller.signal).then((result) => {
+            if (controller.signal.aborted || !result) return;
+            setDashboardActionItems(result.dashboardActionItems);
+            setBackendInventorySummaryOverview(result.backendInventorySummaryOverview);
+            setGlobalInventoryCountryMetrics(result.globalInventoryCountryMetrics);
+            setDashboardActionSourceMetrics(result.dashboardActionSourceMetrics);
+            setDashboardActionItemsError(null);
+        }).catch((error) => {
+            if (!controller.signal.aborted) setDashboardActionItemsError(error.message || "Failed to load dashboard action items");
+        }).finally(() => {
+            if (!controller.signal.aborted) setDashboardActionItemsLoading(false);
+        });
+        return () => {
+            controller.abort();
+            setDashboardActionItemsLoading(false);
+        };
+    }, [canLoadDashboardActions, cacheState, dashboardActionItemsRefreshKey, fetchDashboardActionItems, lastRefreshAt]);
+
+    useEffect(() => {
+        publishDashboardActions({
+            items: canLoadDashboardActions ? dashboardActionItems : [],
+            viewAllHref: actionItemsHref,
+            loading: canLoadDashboardActions && dashboardActionItemsLoading,
+            error: canLoadDashboardActions ? dashboardActionItemsError : null,
+        });
+    }, [actionItemsHref, canLoadDashboardActions, dashboardActionItems, dashboardActionItemsError, dashboardActionItemsLoading, publishDashboardActions]);
+
+    // Older saved snapshots may not include inventory responses. Load that section
+    // from its own APIs without waiting for Ads or replacing the sales snapshot.
     useEffect(() => {
         if (shouldShowDummyUi || isMonthYearNA ||
             (inventoryInsightsDataKey === inventoryInsightsRequestKey && inventoryInsightsData) ||
@@ -15645,14 +15456,27 @@ export default function DashboardPage() {
             >
                 {!shouldShowDummyUi && !hasSelectedDayRange &&
                     (cacheState?.scope !== dashboardCacheScope || cacheState.status !== "ready") ? (
-                    <div role="status" className="mt-4 rounded-lg border border-slate-200 bg-white px-4 py-5 text-sm text-slate-600">
-                        {cacheState?.scope !== dashboardCacheScope
-                            ? "Loading saved dashboard…"
-                            : cacheState.status === "pending" && (refreshStatusChecking || isRefreshing)
-                                ? "Waiting for the final saved dashboard…"
-                                : cacheState.status === "error"
-                                    ? "Could not load the saved dashboard. Use Refresh to update it."
-                                    : "No saved dashboard data for this period. Use Refresh to load it."}
+                    <div className="mt-4 space-y-4">
+                        <div role="status" className="rounded-lg border border-slate-200 bg-white px-4 py-5 text-sm text-slate-600">
+                            {cacheState?.scope !== dashboardCacheScope
+                                ? "Loading saved dashboard…"
+                                : cacheState.status === "pending" && (refreshStatusChecking || isRefreshing)
+                                    ? "Waiting for the final saved dashboard…"
+                                    : cacheState.status === "error"
+                                        ? "Could not load the saved dashboard. Use Refresh to update it."
+                                        : "No saved dashboard data for this period. Use Refresh to load it."}
+                        </div>
+                        {canLoadDashboardActions && (
+                            <section aria-label="Action Items" className="space-y-3">
+                                <PageBreadcrumb pageTitle="Action Items" variant="page" align="left" textSize="2xl" />
+                                <DashboardActionItemsTab
+                                    actionItems={dashboardActionItems}
+                                    loading={dashboardActionItemsLoading}
+                                    error={dashboardActionItemsError}
+                                    onRetry={() => setDashboardActionItemsRefreshKey((value) => value + 1)}
+                                />
+                            </section>
+                        )}
                     </div>
                 ) : !showDashboardDetails ? (
                     <div className="mt-3 w-full min-w-0 sm:mt-4 2xl:mt-3">
@@ -15660,6 +15484,12 @@ export default function DashboardPage() {
                             data={overviewData}
                             onNavigate={navigateFromOverview}
                             hideSkuColumns={platform === "global"}
+                            actionItems={canLoadDashboardActions ? {
+                                items: dashboardActionItems,
+                                loading: dashboardActionItemsLoading,
+                                error: dashboardActionItemsError,
+                                viewAllHref: actionItemsHref,
+                            } : undefined}
                         />
                     </div>
                 ) : (
@@ -15726,9 +15556,7 @@ export default function DashboardPage() {
                                             <DashboardActionItemsTab
                                                 actionItems={dashboardActionItems}
 
-                                                // Loader is handled once at Action Tab level
-                                                loading={false}
-
+                                                loading={dashboardActionItemsLoading}
                                                 error={dashboardActionItemsError}
                                                 onRetry={() =>
                                                     setDashboardActionItemsRefreshKey(

@@ -23,7 +23,7 @@ import pandas as pd
 from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
 from datetime import date, datetime, timezone
 from app.utils.fba_fee_calculator import (
-    estimate_fba_fee, estimate_uk_fba_fee, estimate_delivery_chargeback,
+    estimate_fba_fee, estimate_uk_fba_fee, estimate_delivery_chargeback, has_fba_measurements,
     number as fba_number, resolve_fba_measurements,
 )
 from app.utils.uk_referral_fee_calculator import calculate_uk_referral_fee
@@ -184,6 +184,16 @@ def _restore_reconciliation_product_names(frame, user_id, country, monthly_rows=
     return frame
 
 
+def _fba_shipment_date(row):
+    raw_date = next((row.get(key) for key in ("shipment_date", "posted_date", "date_time", "date")
+                     if pd.notna(row.get(key)) and row.get(key)), None)
+    # Settlement suffixes describe local time. Keep the reported settlement day.
+    if isinstance(raw_date, str):
+        raw_date = re.sub(r"\s+(?:PDT|PST|GMT|BST|UTC)$", "", raw_date, flags=re.IGNORECASE)
+    timestamp = pd.to_datetime(raw_date, errors="coerce")
+    return timestamp.date() if pd.notna(timestamp) else None
+
+
 def _recalculate_fba_source_fees(frame, user_id, country):
     """Estimate each source shipment before grouping, preserving price and date bands."""
     from app.models.user_models import Product, Fee
@@ -201,7 +211,8 @@ def _recalculate_fba_source_fees(frame, user_id, country):
         "user_id", "sku", "asin", "marketplace_id", "product_type", "fulfillment_channel",
         "package_dimensions", "package_weight_value", "package_weight_unit", "attributes",
     )
-    catalog = {p.sku: {field: getattr(p, field) for field in fields} for p in products}
+    catalog = {p.sku: resolve_fba_measurements({field: getattr(p, field) for field in fields})
+               for p in products}
     preview_fields = ("user_id", "sku", "asin", "marketplace_id", "longest_side", "median_side",
                       "shortest_side", "unit_of_dimension", "item_package_weight", "unit_of_weight")
     previews = Fee.query.filter(
@@ -214,20 +225,37 @@ def _recalculate_fba_source_fees(frame, user_id, country):
             catalog[sku] = resolve_fba_measurements(
                 catalog[sku], {field: getattr(preview, field) for field in preview_fields},
             )
+    records = frame.to_dict("records")
+    shipment_dates = [_fba_shipment_date(row) for row in records]
+    sale_types = {"order", "shipment", "shipped", "sale"}
+    fba_channels = {"AMAZON", "AMAZON_EU", "AMAZON_NA", "AFN", "FBA"}
+    unmeasured = {
+        sku: product for sku, product in catalog.items()
+        if str(product["fulfillment_channel"] or "").strip().upper() in fba_channels
+        and not has_fba_measurements(product)
+    }
+    needed = {
+        str(row.get("sku", "")).strip()
+        for row, shipped_on in zip(records, shipment_dates)
+        if shipped_on and str(row.get("type") or "order").strip().lower() in sale_types
+    } & unmeasured.keys()
+    report_dates = [day for day in shipment_dates if day]
+    if needed and report_dates:
+        from app.routes.fee_preview_routes import load_fba_report_measurements
+
+        try:
+            catalog.update(load_fba_report_measurements(
+                user_id, marketplace, {sku: unmeasured[sku] for sku in needed},
+                min(report_dates), max(report_dates),
+            ))
+        except (OSError, ValueError) as exc:
+            logging.warning("Could not load FBA preview measurements: %s", type(exc).__name__)
+
     amounts, reasons = [], []
-    for row in frame.to_dict("records"):
+    for row, shipped_on in zip(records, shipment_dates):
         quantity = fba_number(row.get("quantity"))
         sales = fba_number(row.get("product_sales"))
         price = sales / quantity if sales is not None and quantity and quantity > 0 else None
-        raw_date = next((row.get(key) for key in ("shipment_date", "posted_date", "date_time", "date")
-                         if pd.notna(row.get(key)) and row.get(key)), None)
-        # Settlement exports use local suffixes such as PDT/PST. Pandas versions
-        # disagree about these abbreviations; the fee uses the reported local
-        # shipment date, so remove the suffix before parsing rather than losing
-        # the entire date or shifting a midnight shipment to another day.
-        date_input = re.sub(r"\s+(?:PDT|PST|GMT|BST|UTC)$", "", raw_date, flags=re.IGNORECASE) if isinstance(raw_date, str) else raw_date
-        timestamp = pd.to_datetime(date_input, errors="coerce")
-        shipped_on = timestamp.date() if pd.notna(timestamp) else None
         channel = next((row.get(key) for key in ("fulfillment", "fulfilment", "fulfillment_channel")
                         if pd.notna(row.get(key)) and str(row.get(key)).strip().lower()
                         not in {"", "none", "null", "nan", "0", "0.0"}), None)
@@ -251,8 +279,8 @@ def _recalculate_fba_source_fees(frame, user_id, country):
             )
         # The importer includes ShippingChargeback in fba_fees. Compare the
         # same components, adding delivery once per row rather than per unit.
-        sale = str(row.get("type") or "order").strip().lower() in {"order", "shipment", "shipped", "sale"}
-        if amount is not None and sale and channel in {"AMAZON", "AMAZON_EU", "AMAZON_NA", "AFN", "FBA"}:
+        sale = str(row.get("type") or "order").strip().lower() in sale_types
+        if amount is not None and sale and channel in fba_channels:
             delivery, delivery_basis = estimate_delivery_chargeback(row, marketplace_id=marketplace)
             amount = float(Decimal(str(amount)) + Decimal(str(delivery)))
             if delivery:
@@ -1472,6 +1500,7 @@ def _load_global_expense_reconciliation_from_countries(*, user_id, month, year, 
             ),
             status_rows=combined_status,
             range_=range_,
+            currency_code=target_currency,
         )
     except (SQLAlchemyError, TypeError, ValueError, KeyError):
         logging.exception("Failed to build Global expense reconciliation from UK/US reports")
@@ -1528,6 +1557,48 @@ def _fee_percentage_metrics(
         "fba_fees": _metric(fba_charged, fba_applicable),
         "platform_fees": _metric(platform_charged, platform_applicable),
         "other_fees": _metric(other_charged, other_applicable),
+    }
+
+
+def _expense_fee_variance_action(
+    referral_charged, referral_applicable, fba_charged, fba_applicable, *, currency_code="USD"
+):
+    metrics = []
+    differences = []
+    for label, charged, applicable in (
+        ("Referral fees", referral_charged, referral_applicable),
+        ("FBA fees", fba_charged, fba_applicable),
+    ):
+        charged_amount = fba_number(charged)
+        applicable_amount = fba_number(applicable)
+        if charged_amount is None or applicable_amount is None or applicable_amount <= 0:
+            continue
+        charged_amount = abs(charged_amount).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        applicable_amount = applicable_amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        difference = charged_amount - applicable_amount
+        if applicable_amount <= 0 or abs(difference) < applicable_amount * Decimal("0.05"):
+            continue
+        variance = difference / applicable_amount * 100
+        if label == "FBA fees":
+            code = currency_code.upper()
+            currency = {"USD": "$", "GBP": "£", "CAD": "CA$", "EUR": "€", "INR": "₹"}.get(code, f"{code} ")
+            metrics.extend([
+                {"value": f"{currency}{charged_amount:,.0f}", "label": "FBA Charged"},
+                {"value": f"{currency}{applicable_amount:,.0f}", "label": "FBA Applicable"},
+            ])
+        metrics.append({"value": f"{variance:+.2f}%", "label": f"{label} variance"})
+        differences.append(f"{label} are {abs(variance):.2f}% {'above' if difference > 0 else 'below'} applicable fees.")
+
+    if not metrics:
+        return None
+    return {
+        "id": "fee-variance",
+        "category": "Finance",
+        "priority": "Medium",
+        "title": "Review referral and FBA fee variance",
+        "reason": " ".join(differences),
+        "metrics": metrics,
+        "action": "Review fees",
     }
 
 
@@ -1590,6 +1661,7 @@ def _expense_reconciliation_api_response(
     status_table_name,
     status_rows,
     range_,
+    currency_code="USD",
 ):
     numeric_columns = [
         "units",
@@ -1891,6 +1963,18 @@ def _expense_reconciliation_api_response(
         other_charged=other_fee_total,
         other_applicable=grand_record.get("other_fees_applicable", 0),
     )
+    incomplete_fba_estimates = any(
+        record.get("product_sales", 0) > 0 and any(
+            status.startswith(("missing_", "unsupported_", "invalid_", "unrecognized_", "dangerous_goods"))
+            for status in str(record.get("fba_estimate_status") or "").split("; ")
+        )
+        for record in fba_data
+    )
+    fee_variance_action = _expense_fee_variance_action(
+        grand_record.get("selling_fees"), grand_record.get("answer"),
+        grand_record.get("fba_fees"), None if incomplete_fba_estimates else grand_record.get("fbaanswer"),
+        currency_code=currency_code,
+    )
     referral_fee_insight = _referral_fee_insight_metrics(
         overcharged_amount=status_summaries["Overcharged"].get("difference", 0),
         overcharged_units=status_summaries["Overcharged"].get("quantity", 0),
@@ -1919,6 +2003,7 @@ def _expense_reconciliation_api_response(
         "platform_fee_total": platform_fee_total,
         "other_total": other_fee_total,
         "fee_percentages": fee_percentages,
+        "fee_variance_action": fee_variance_action,
         "referral_fee_insight": referral_fee_insight,
         "advertising_total": 0,
         "sku_monthly_summary": grand_record if range_ == "monthly" else {},
@@ -4726,6 +4811,10 @@ def get_table_data(file_name):
         return jsonify({'error': 'Invalid or expired token'}), 401
 
     country = request.args.get('country')
+    country_key = str(country or "").strip().lower()
+    currency_code = {"uk": "GBP", "ca": "CAD", "canada": "CAD"}.get(country_key, "USD")
+    if country_key == "global":
+        currency_code = request.args.get("homeCurrency") or currency_code
     month   = request.args.get('month')   # monthly: "Jan" / "01" etc, quarterly: "Q1"/"Q2" etc (or month inside quarter)
     year    = request.args.get('year')    # "2025"
     qtd = (request.args.get("qtd") or "").strip().lower() == "true"
@@ -4792,6 +4881,7 @@ def get_table_data(file_name):
                 status_table_name=expense_status_table_name,
                 status_rows=expense_status_rows,
                 range_=range_,
+                currency_code=currency_code,
             ))
 
         if str(country or "").strip().lower() == "global":
@@ -5540,6 +5630,7 @@ def get_table_data(file_name):
                     status_table_name=expense_status_table_name,
                     status_rows=expense_status_rows,
                     range_=range_,
+                    currency_code=currency_code,
                 ))
 
         fallback_grand = grand_total.iloc[-1].to_dict() if not grand_total.empty else {}
@@ -5604,6 +5695,11 @@ def get_table_data(file_name):
             "other_total": other_total_adjusted,
             "advertising_total": advertising_total_sum,
             "fee_percentages": fee_percentages,
+            "fee_variance_action": _expense_fee_variance_action(
+                fallback_referral_charged, fallback_grand.get("answer"),
+                fallback_fba_charged, _nullable_fee(fallback_grand.get("fbaanswer")),
+                currency_code=currency_code,
+            ),
             "referral_fee_insight": referral_fee_insight,
             "sku_monthly_summary": sku_monthly_summary,
             "sku_monthly_rows": sku_monthly_rows,

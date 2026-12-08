@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   ArrowRight,
   Bot,
@@ -8,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleDollarSign,
+  ClipboardList,
   Sparkles,
   TrendingDown,
   TrendingUp,
@@ -16,6 +18,8 @@ import {
 import { AnimatePresence, motion } from "framer-motion";
 import PageBreadcrumb from "../common/PageBreadCrumb";
 import SummaryMetricCard from "./SummaryMetricCard";
+import DashboardActionItemsOverview, { type DashboardActionItemsPreview } from "@/components/dashboard/DashboardActionItemsOverview";
+import { openActionItemsOnCurrentPage } from "@/lib/dashboard/actionItems";
 import DataTable, {
   type ColumnDef,
   type Row as DataTableRow,
@@ -126,6 +130,7 @@ type Props = {
   data: PnlSummaryOverviewData;
   onNavigate: (tab: SummaryDestination) => void;
   hideSkuColumns?: boolean;
+  actionItems?: DashboardActionItemsPreview & { viewAllHref: string };
 };
 
 const formatWholeNumber = (value: number) => {
@@ -811,12 +816,23 @@ export default function PnlSummaryOverview({
   data,
   onNavigate,
   hideSkuColumns = false,
+  actionItems,
 }: Props) {
-  const [activeSlide, setActiveSlide] = useState(0);
+  const [activeSlideKey, setActiveSlideKey] = useState<string | null>(null);
   const { currencySymbol, financial } = data;
+  const hasActionItems = actionItems !== undefined;
 
   const slides = useMemo(
     () => [
+      ...(hasActionItems ? [{
+        key: "actionItems",
+        label: "Action Items",
+        title: "Action Items",
+        description: "",
+        icon: ClipboardList,
+        tone: "amber",
+        destination: null,
+      }] : []),
       {
         key: "ai",
         label: "AI Insights",
@@ -878,18 +894,20 @@ export default function PnlSummaryOverview({
         destination: "inventoryInsights" as SummaryDestination,
       },
     ],
-    [data.pnl.profitMetric]
+    [data.pnl.profitMetric, hasActionItems]
   );
 
   useEffect(() => {
-    setActiveSlide(0);
+    setActiveSlideKey(null);
   }, [data.periodLabel]);
 
+  const activeSlide = Math.max(0, slides.findIndex((item) => item.key === activeSlideKey));
   const showSlide = (index: number) => {
-    setActiveSlide((index + slides.length) % slides.length);
+    setActiveSlideKey(slides[(index + slides.length) % slides.length].key);
   };
 
   const slide = slides[activeSlide];
+  const destination = slide.destination;
   const SlideIcon = slide.icon;
 
   const toneClasses: Record<string, { icon: string; badge: string; glow: string }> = {
@@ -904,6 +922,8 @@ export default function PnlSummaryOverview({
   const tone = toneClasses[slide.tone];
   const isFinanceSlide = slide.key === "finance";
   const isInventorySlide = slide.key === "inventory";
+  const isActionItemsSlide = slide.key === "actionItems";
+  const slideFitsContent = isActionItemsSlide || isInventorySlide;
   const isSkuTableSlide =
     slide.key === "heroSkus" ||
     slide.key === "leastSkus" ||
@@ -913,6 +933,10 @@ export default function PnlSummaryOverview({
   const growsOnShortScreens = isFinanceSlide || isSkuTableSlide;
 
   const renderSlideBody = () => {
+    if (isActionItemsSlide && actionItems) {
+      return <DashboardActionItemsOverview {...actionItems} />;
+    }
+
     if (slide.key === "ai") {
       return data.ai.loading ? (
         <div className="mx-auto w-full max-w-3xl space-y-4 rounded-xl border border-slate-200 bg-white p-5">
@@ -1164,12 +1188,14 @@ export default function PnlSummaryOverview({
     return <InventoryInsightsGrid inventory={data.inventory} />;
   };
 
+  const footerLinkClass = "group inline-flex items-center justify-center gap-3 rounded-xl bg-[#37455F] px-6 py-2.5 text-sm font-semibold text-[#F8EDCE] shadow-[0_6px_14px_rgba(55,69,95,0.16)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#2F3B52] focus:outline-none focus:ring-2 focus:ring-[#5EA68E] focus:ring-offset-2";
+
   return (
 
     <section
       id="summary"
       className={`flex w-full flex-col overflow-hidden rounded-2xl border
-    border-[#CFE8DF] bg-white shadow-sm ${isInventorySlide
+    border-[#CFE8DF] bg-white shadow-sm ${slideFitsContent
           ? "h-auto min-h-0 max-h-none"
           : `h-[clamp(440px,calc(100dvh-220px),680px)] min-h-[440px] min-[1700px]:h-[560px] min-[1700px]:min-h-0 min-[1700px]:max-h-[560px] ${growsOnShortScreens
             ? "[@media(max-height:800px)]:!h-auto [@media(max-height:800px)]:!max-h-none"
@@ -1217,7 +1243,7 @@ export default function PnlSummaryOverview({
 
       <nav
         aria-label="Summary sections"
-        className="grid grid-cols-6 gap-1.5 px-4 pt-2 sm:px-6 2xl:gap-2.5 2xl:px-8 2xl:pt-3"
+        className={`grid gap-1.5 px-4 pt-2 sm:px-6 2xl:gap-2.5 2xl:px-8 2xl:pt-3 ${hasActionItems ? "grid-cols-4 md:grid-cols-7" : "grid-cols-6"}`}
       >
         {slides.map((item, index) => (
           <button
@@ -1236,14 +1262,14 @@ export default function PnlSummaryOverview({
                 <div className="h-full w-0 bg-[#5EA68E] group-hover:w-full group-hover:bg-[#5EA68E]/35" />
               )}
             </div>
-            <p className={`mt-1 hidden truncate text-center text-[9px] font-medium transition-colors md:block 2xl:text-[11px] ${index === activeSlide ? "text-[#3f806d]" : "text-slate-400 group-hover:text-slate-600"}`}>{item.label}</p>
+            <p className={`mt-1 truncate text-center text-[9px] font-medium transition-colors 2xl:text-[11px] ${hasActionItems ? "block" : "hidden md:block"} ${index === activeSlide ? "text-[#3f806d]" : "text-slate-400 group-hover:text-slate-600"}`}>{item.label}</p>
           </button>
         ))}
       </nav>
 
 
       <div
-        className={`relative min-w-0 overflow-hidden px-4 py-2 sm:px-6 sm:py-3 2xl:px-8 2xl:pb-5 2xl:pt-3 ${isInventorySlide ? "flex-none" : "flex min-h-0 flex-1"
+        className={`relative min-w-0 overflow-hidden px-4 py-2 sm:px-6 sm:py-3 2xl:px-8 2xl:pb-5 2xl:pt-3 ${slideFitsContent ? "flex-none" : "flex min-h-0 flex-1"
           }`}
       >
 
@@ -1275,9 +1301,11 @@ export default function PnlSummaryOverview({
                   {slide.title}
                 </h2>
 
-                <p className="mt-0.5 text-[10px] leading-4 text-slate-500 sm:text-[11px] 2xl:text-xs">
-                  {slide.description}
-                </p>
+                {slide.description && (
+                  <p className="mt-0.5 text-[10px] leading-4 text-slate-500 sm:text-[11px] 2xl:text-xs">
+                    {slide.description}
+                  </p>
+                )}
               </div>
 
               {/* Section label */}
@@ -1303,14 +1331,25 @@ export default function PnlSummaryOverview({
       </div>
 
       <div className="flex shrink-0 justify-center border-t border-slate-100 bg-white px-4 py-3">
-        <button
-          type="button"
-          onClick={() => onNavigate(slide.destination)}
-          className="group inline-flex items-center justify-center gap-3 rounded-xl bg-[#37455F] px-6 py-2.5 text-sm font-semibold text-[#F8EDCE] shadow-[0_6px_14px_rgba(55,69,95,0.16)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#2F3B52] focus:outline-none focus:ring-2 focus:ring-[#5EA68E] focus:ring-offset-2"
-        >
-          Explore detailed dashboard
-          <ArrowRight size={17} className="transition-transform duration-200 group-hover:translate-x-0.5" />
-        </button>
+        {isActionItemsSlide && actionItems ? (
+          <Link
+            href={actionItems.viewAllHref}
+            onClick={(event) => openActionItemsOnCurrentPage(event, actionItems.viewAllHref)}
+            className={footerLinkClass}
+          >
+            View all
+            <ArrowRight size={17} className="transition-transform duration-200 group-hover:translate-x-0.5" />
+          </Link>
+        ) : destination && (
+          <button
+            type="button"
+            onClick={() => onNavigate(destination)}
+            className={footerLinkClass}
+          >
+            Explore detailed dashboard
+            <ArrowRight size={17} className="transition-transform duration-200 group-hover:translate-x-0.5" />
+          </button>
+        )}
       </div>
     </section>
   );

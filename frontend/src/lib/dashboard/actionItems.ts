@@ -1,0 +1,106 @@
+import { API_BASE } from "@/config/env";
+import type { DashboardActionItem } from "@/components/dashboard/DashboardActionItemsTab";
+
+const MONTH_NAMES = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
+export function decodeJwtUserId(jwt: string): string | null {
+  try {
+    const payloadPart = jwt.split(".")[1];
+    if (!payloadPart) return null;
+    const base64 = payloadPart.replace(/-/g, "+").replace(/_/g, "/");
+    const json = decodeURIComponent(
+      atob(base64)
+        .split("")
+        .map((character) => "%" + character.charCodeAt(0).toString(16).padStart(2, "0"))
+        .join("")
+    );
+    const payload = JSON.parse(json);
+    return payload?.user_id != null ? String(payload.user_id) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getActionItemsHref(country: string, month: string, year: string) {
+  const displayMonth = month.charAt(0).toUpperCase() + month.slice(1).toLowerCase();
+  return `/live-dashboard/${encodeURIComponent(country)}/${encodeURIComponent(displayMonth)}/${encodeURIComponent(year)}#business-scenario`;
+}
+
+export function openActionItemsOnCurrentPage(event: {
+  defaultPrevented: boolean;
+  button: number;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+  preventDefault(): void;
+}, href: string) {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const url = new URL(href, window.location.origin);
+  if (url.pathname.toLowerCase() !== window.location.pathname.toLowerCase()) return;
+
+  event.preventDefault();
+  window.history.pushState(null, "", `${window.location.pathname}${window.location.search}${url.hash}`);
+  window.dispatchEvent(new CustomEvent("page-hash-navigate", {
+    detail: { hash: url.hash.slice(1) },
+  }));
+}
+
+type ActionItemsPayload<Inventory> = {
+  items: DashboardActionItem[];
+  inventory_summary_overview?: Inventory;
+  source_metrics?: { tacos?: unknown; ads_spend?: unknown; net_sales?: unknown };
+};
+
+export async function loadDashboardActionItems<Inventory = unknown>({
+  params,
+  token,
+  signal,
+  homeCurrency = "USD",
+}: {
+  params: URLSearchParams;
+  token: string;
+  signal: AbortSignal;
+  homeCurrency?: string;
+}): Promise<ActionItemsPayload<Inventory>> {
+  const headers = { Accept: "application/json", Authorization: `Bearer ${token}` };
+  const options = { headers, signal, cache: "no-store" as const };
+  const response = await fetch(`${API_BASE}/dashboard/action-items?${params}`, options);
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || payload?.success === false || !Array.isArray(payload?.items)) {
+    throw new Error(payload?.message || payload?.error || `Action items failed: ${response.status}`);
+  }
+
+  const items: DashboardActionItem[] = payload.items.filter((item: DashboardActionItem) => item.id !== "referral-fee-variance");
+  const userId = decodeJwtUserId(token);
+  const country = params.get("country_key");
+  const month = params.get("month_name")?.toLowerCase();
+  const year = params.get("year");
+  const monthIndex = MONTH_NAMES.findIndex((name) => name.toLowerCase() === month);
+  if (userId && country && year && /^\d{4}$/.test(year) && monthIndex >= 0) {
+    const previousPeriod = new Date(Number(year), monthIndex - 1, 1);
+    const previousMonthName = MONTH_NAMES[previousPeriod.getMonth()];
+    const previousMonth = previousMonthName.toLowerCase();
+    const previousYear = String(previousPeriod.getFullYear());
+    const feeParams = new URLSearchParams({ country, month: previousMonth, year: previousYear });
+    if (country === "global") feeParams.set("homeCurrency", homeCurrency.toLowerCase());
+    const filename = `user_${userId}_${country}_${previousMonth}${previousYear}_data`.toLowerCase();
+    try {
+      const result = await fetch(`${API_BASE}/get_table_data/${filename}?${feeParams}`, options);
+      const item = result.ok ? (await result.json())?.fee_variance_action : null;
+      if (item?.id === "fee-variance") {
+        items.push({
+          ...item,
+          reason: `${previousMonthName} ${previousYear}. ${item.reason}`,
+          actionHref: `/expense-reconciliation/${encodeURIComponent(country)}/${MONTH_NAMES[monthIndex]}/${year}`,
+        });
+      }
+    } catch {
+      // The reconciliation comparison is optional when the previous report is unavailable.
+    }
+  }
+  return { ...payload, items };
+}

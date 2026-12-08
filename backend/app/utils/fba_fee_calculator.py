@@ -90,6 +90,14 @@ def _pounds(value, unit):
     return value / divisor if value is not None and value > 0 and divisor else None
 
 
+def has_fba_measurements(product):
+    dimensions = json_object(product.get("package_dimensions"))
+    return (
+        all(_inches(dimensions.get(axis)) is not None for axis in ("length", "width", "height"))
+        and _pounds(product.get("package_weight_value"), product.get("package_weight_unit")) is not None
+    )
+
+
 def resolve_fba_measurements(product, fee_preview=None):
     """Resolve packaged measurements for any SKU without reading charged fees.
 
@@ -124,9 +132,7 @@ def resolve_fba_measurements(product, fee_preview=None):
         "package_weight_unit": package_weight.get("unit"),
     }, "amazon_package_attributes_historical_estimate"))
     for candidate, source in candidates:
-        dimensions = json_object(candidate.get("package_dimensions"))
-        if (all(_inches(dimensions.get(axis)) is not None for axis in ("length", "width", "height"))
-                and _pounds(candidate.get("package_weight_value"), candidate.get("package_weight_unit")) is not None):
+        if has_fba_measurements(candidate):
             return {**product, **{key: candidate.get(key) for key in
                     ("package_dimensions", "package_weight_value", "package_weight_unit")},
                     "fba_measurement_source": source}

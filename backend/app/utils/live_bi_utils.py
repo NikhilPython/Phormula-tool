@@ -2513,6 +2513,12 @@ def fetch_current_ai_values_from_skuwisemonthly(
         sku_df,
         ["promotional_rebates", "promotion_rebates"]
     )
+    if "promotional_rebates_percentage" in sku_df.columns:
+        sku_df["promotional_rebates_percentage"] = safe_num(sku_df["promotional_rebates_percentage"])
+    else:
+        sku_df["promotional_rebates_percentage"] = (
+            sku_df["promotional_rebates"] / sku_df["net_sales"].replace(0, np.nan) * 100
+        ).replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
     sku_df["product_sales"] = get_series(
         sku_df,
@@ -2594,6 +2600,7 @@ def fetch_current_ai_values_from_skuwisemonthly(
         "profit",
         "return_quantity",
         "promotional_rebates",
+        "promotional_rebates_percentage",
         "sales_mix",
         "net_sales",
         "unit_wise_profitability",

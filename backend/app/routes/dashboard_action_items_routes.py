@@ -58,6 +58,7 @@ def dashboard_action_items():
             year=year,
             start_day=start_day,
             end_day=end_day,
+            inventory_summary_only=request.args.get("inventory_summary_only") == "true",
         )
         return jsonify(result), 200
     except ValueError as exc:

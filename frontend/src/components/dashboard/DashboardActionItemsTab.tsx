@@ -1628,7 +1628,6 @@ function ActionItemsView({
   const router = useRouter();
   const params = useParams();
   const [category, setCategory] = useState<"All" | Category | "Completed">("All");
-
   const getRouteParam = (value: string | string[] | undefined) =>
     Array.isArray(value) ? value[0] ?? "" : value ?? "";
 
@@ -1810,7 +1809,7 @@ function ActionItemsView({
             <p className="mt-1 line-clamp-2 pl-[26px] text-[11px] leading-4 text-[#65758B]">{item.reason}</p>
           </div>
 
-          <div className="grid grid-cols-3 gap-2 rounded-lg bg-[#FAFBFC] px-2 py-2">
+          <div className={`grid gap-2 rounded-lg bg-[#FAFBFC] px-2 py-2 ${item.metrics.length > 3 ? "grid-cols-4" : "grid-cols-3"}`}>
             {item.metrics.map((metric) => <div key={metric.label} className="min-w-0 text-center">
               <div className="truncate font-semibold text-[#1B2D49]" title={metric.value}>{metric.value}</div>
               <div className="mt-0.5 truncate text-[9px] text-[#74839A]" title={metric.label}>{metric.label}</div>

@@ -3,7 +3,7 @@ import UserDropdown from "@/components/header/UserDropdown";
 import { useSidebar } from "@/context/SidebarContext";
 import Image from "next/image";
 import Link from "next/link";
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import AmazonConnect from "@/features/integration/AmazonConnect";
 import AmazonFinancialDashboard from "@/features/integration/AmazonFinancialDashboard";
 import ConnectShopifyModal from "@/features/integration/ConnectShopifyModal";
@@ -31,7 +31,6 @@ const AppHeader: React.FC = () => {
   };
 
   const toggleApplicationMenu = () => setApplicationMenuOpen((v) => !v);
-  const showApplicationMenu = useCallback(() => setApplicationMenuOpen(true), []);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -112,7 +111,7 @@ const AppHeader: React.FC = () => {
     px-4 sm:px-5 lg:px-0
     py-2.5 sm:py-3 lg:py-1.5 xl:py-2.5
     lg:flex shadow-theme-md justify-end lg:px-0 lg:shadow-none`}>
-            <UserDropdown onShowApplicationMenu={showApplicationMenu} />
+            <UserDropdown />
           </div>
 
           {/* <div className="flex items-center gap-2 2xsm:gap-3">

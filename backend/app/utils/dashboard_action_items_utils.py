@@ -1,14 +1,21 @@
 from __future__ import annotations
 
 from calendar import month_name, monthrange
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, ROUND_HALF_UP
+from hashlib import sha256
 from io import BytesIO
+import json
+import logging
 from typing import Any, Iterable
 
 import pandas as pd
-from sqlalchemy import func
+from sqlalchemy import func, inspect, text
+from sqlalchemy.exc import SQLAlchemyError
 
+from app import db
 from app.models.user_models import StoredFile
+from app.services.amazon_sku_discovery import detect_stocked_amazon_skus
 from app.routes.inventory_current_routes import (
     GLOBAL_COUNTRIES,
     build_high_alert_coverage_summary,
@@ -25,6 +32,7 @@ from app.routes.inventory_current_routes import (
 )
 from app.utils.currency_utils import _get_gbp_to_usd_rate
 from app.utils.live_bi_utils import (
+    engine_hist,
     fetch_current_ai_values_from_skuwisemonthly,
     fetch_current_mtd_data,
     totals_from_daily_series,
@@ -35,9 +43,17 @@ ACTION_THRESHOLDS = {
     "inventory_coverage_months": 2.0,
     "tacos_percent": 20.0,
     "promotional_rebate_percent": 5.0,
+    "charge_increase_percent": 50.0,
 }
 
 PRIORITY_ORDER = {"Critical": 0, "High": 1, "Medium": 2, "Opportunity": 3}
+
+MONTHLY_CHARGES = {
+    "shipping-charges": ("Shipping charges", ("shipping_charges", "shipment_charges", "shipment_fees")),
+    "storage-fees": ("Storage fees", ("storage_fee", "storage_fees")),
+    "inventory-charges": ("Inventory charges", ("inventory_charges_and_reimbursement",)),
+    "disbursement": ("Disbursement", ("disbursement",)),
+}
 
 
 def _number(value: Any) -> float:
@@ -65,14 +81,8 @@ def _first_number(row: dict[str, Any], *keys: str) -> float:
 
 
 def _money(value: float, symbol: str) -> str:
-    absolute = abs(value)
-    if absolute >= 1_000_000:
-        return f"{symbol}{absolute / 1_000_000:.1f}M"
-    if absolute >= 1_000:
-        return f"{symbol}{absolute / 1_000:.1f}K"
-    if absolute < 100:
-        return f"{symbol}{absolute:,.2f}"
-    return f"{symbol}{absolute:,.0f}"
+    sign = "-" if value < 0 else ""
+    return f"{sign}{symbol}{abs(value):,.0f}"
 
 
 def _month_number(month: str) -> int:
@@ -1048,12 +1058,12 @@ def build_action_items(
             "reason": (
                 f"{affected_count} "
                 f"{'SKUs are' if affected_count != 1 else 'SKU is'} at or below "
-                f"the {threshold:.2f}-month replenishment threshold."
+                f"the {threshold:.0f}-month replenishment threshold."
             ),
             "metrics": [
-                {"value": f"{affected_average:.2f} mo", "label": "Affected avg"},
+                {"value": f"{affected_average:.0f} mo", "label": "Affected avg"},
                 {"value": str(affected_count), "label": "Affected SKUs"},
-                {"value": f"{threshold:.2f} mo", "label": "Threshold"},
+                {"value": f"{threshold:.0f} mo", "label": "Threshold"},
             ],
             "action": "Plan replenishment",
             "affected_skus": [item.get("sku") for item in high_alert_items if item.get("sku")],
@@ -1205,7 +1215,7 @@ def build_action_items(
             "reason": f"TACoS is {tacos:.2f}%, so advertising is taking a high share of net sales.",
             "metrics": [
                 {"value": f"{tacos:.2f}%", "label": "TACoS"},
-                {"value": _money(ads_spend, symbol), "label": "Ad spend"},
+                {"value": _money(abs(ads_spend), symbol), "label": "Ad spend"},
                 {"value": _money(net_sales, symbol), "label": "Net sales"},
             ],
             "action": "Optimize campaigns",
@@ -1213,82 +1223,48 @@ def build_action_items(
             "affected_products": ads_affected_products,
         })
 
-    # Find the product with the highest promotional rebate percentage.
-    top_rebate = max(
-        rows,
-        key=lambda row: abs(
-            _first_number(
-                row,
-                "promotional_rebates_percentage",
-            )
-        ),
-        default={},
+    rebate_threshold = ACTION_THRESHOLDS["promotional_rebate_percent"]
+    rebates = totals.get("promotional_rebates")
+    if rebates is None:
+        rebates = aligned_totals.get("promotional_rebates")
+    rebate_amount = abs(_number(rebates) if rebates is not None else _sum(rows, "promotional_rebates"))
+    portfolio_rebate_rate = rebate_amount / net_sales * 100 if net_sales > 0 else 0
+    high_rebate_rows = sorted(
+        (row for row in rows if abs(_number(row.get("promotional_rebates_percentage"))) >= rebate_threshold),
+        key=lambda row: abs(_number(row["promotional_rebates_percentage"])),
+        reverse=True,
     )
-
-    top_rebate_percent = abs(
-        _first_number(
-            top_rebate,
-            "promotional_rebates_percentage",
-        )
-    )
-
-    # Show the action only when at least one product exceeds 10%.
-    # Since top_rebate is the product with the highest percentage,
-    # checking this one product is enough.
-    if top_rebate and top_rebate_percent > 10:
-        top_rebate_amount = abs(
-            _first_number(
-                top_rebate,
-                "promotional_rebates",
-            )
-        )
-
-        top_rebate_net_sales = abs(
-            _first_number(
-                top_rebate,
-                "net_sales",
-            )
-        )
-
-        product_name = str(
-            top_rebate.get("product_name")
-            or top_rebate.get("Product Name")
-            or "—"
-        )
-
+    if portfolio_rebate_rate >= rebate_threshold or high_rebate_rows:
+        if portfolio_rebate_rate >= rebate_threshold:
+            reason = f"Promotional rebates are {portfolio_rebate_rate:.2f}% of total net sales."
+            metrics = [
+                {"value": _money(net_sales, symbol), "label": "Net sales"},
+                {"value": _money(rebate_amount, symbol), "label": "Promotional rebates"},
+                {"value": f"{portfolio_rebate_rate:.2f}%", "label": "Promo %"},
+            ]
+        else:
+            top = high_rebate_rows[0]
+            product_name = str(top.get("product_name") or top.get("Product Name") or top.get("sku") or "A product")
+            rate = abs(_number(top["promotional_rebates_percentage"]))
+            reason = f"{product_name} has promotional rebates of {rate:.2f}% of net sales."
+            metrics = [
+                {"value": _money(abs(_number(top.get("net_sales"))), symbol), "label": "Net sales"},
+                {"value": f"{rate:.2f}%", "label": "Promo %"},
+                {"value": product_name, "label": "Product"},
+            ]
         items.append({
             "id": "promotional-rebates",
             "category": "Finance",
             "priority": "High",
             "title": "Promotional rebate leakage",
-            "reason": (
-                f"{product_name} has promotional rebates of "
-                f"{top_rebate_percent:.2f}% of net sales."
-            ),
-            "metrics": [
-                {
-                    "value": _money(top_rebate_net_sales, symbol),
-                    "label": "Net sales",
-                },
-                {
-                    "value": f"{top_rebate_percent:.2f}%",
-                    "label": "Promo %",
-                },
-                {
-                    "value": str(
-                        top_rebate.get("product_name")
-                        or top_rebate.get("Product Name")
-                        or "—"
-                    ),
-                    "label": "Top rebate product",
-                },
-            ],
-
+            "reason": reason,
+            "metrics": metrics,
             "action": "Review promotions",
-            "affected_skus": [
-                str(top_rebate.get("sku"))
-            ] if top_rebate.get("sku") else [],
-            "affected_products": [product_name] if product_name and product_name != "—" else [],
+            "affected_skus": list(dict.fromkeys(str(row["sku"]) for row in high_rebate_rows if row.get("sku"))),
+            "affected_products": list(dict.fromkeys(
+                str(row.get("product_name") or row.get("Product Name"))
+                for row in high_rebate_rows if row.get("product_name") or row.get("Product Name")
+            )),
         })
 
     negative_profit = sorted(
@@ -1430,7 +1406,106 @@ def build_action_items(
         })
 
     items.sort(key=lambda item: PRIORITY_ORDER.get(item.get("priority"), 99))
-    return items[:7]
+    return items
+
+
+def _load_monthly_charge_totals(user_id: int, country: str, period: date) -> dict[str, float]:
+    table = f"skuwisemonthly_{user_id}_{country}_{period:%B%Y}".lower()
+    if country == "global":
+        table += "_table"
+    with engine_hist.connect() as conn:
+        if not inspect(conn).has_table(table, schema="public"):
+            return {}
+        source = conn.execute(text(f"""
+            SELECT to_jsonb(row_data)
+            FROM public."{table}" row_data
+            WHERE lower(trim(coalesce(sku, ''))) IN ('total', 'totals', 'grand total', 'grand_total')
+               OR lower(trim(coalesce(product_name, ''))) IN ('total', 'totals', 'grand total', 'grand_total')
+            LIMIT 1
+        """)).scalar() or {}
+
+    totals = {}
+    for key, (_, aliases) in MONTHLY_CHARGES.items():
+        value = next((source[alias] for alias in aliases if source.get(alias) is not None), None)
+        if value is None and key == "storage-fees":
+            storage_fields = ("short_term_storage_fee", "long_term_storage_fee")
+            if any(source.get(field) is not None for field in storage_fields):
+                value = sum(_number(source.get(field)) for field in storage_fields)
+        if value is None and key == "inventory-charges" and source.get("fba_disposal") is not None:
+            value = abs(_number(source["fba_disposal"])) - abs(_number(source.get("lost_total")))
+        if value is not None:
+            amount = _number(value)
+            totals[key] = max(0.0, amount) if key == "inventory-charges" else abs(amount)
+    return totals
+
+
+def _build_charge_actions(current, previous, symbol, previous_period):
+    items = []
+    threshold = Decimal(str(ACTION_THRESHOLDS["charge_increase_percent"]))
+    for key, (label, _) in MONTHLY_CHARGES.items():
+        before = Decimal(str(previous.get(key, 0))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        now = Decimal(str(current.get(key, 0))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if before <= 0 or now <= before * (1 + threshold / 100):
+            continue
+        increase = (now - before) / before * 100
+        items.append({
+            "id": f"{key}-increase",
+            "category": "Finance",
+            "priority": "Medium",
+            "title": f"{label} increased",
+            "reason": f"{increase:.2f}% higher than in {previous_period:%B %Y}.",
+            "metrics": [
+                {"value": _money(before, symbol), "label": "Previous month"},
+                {"value": _money(now, symbol), "label": "Current month"},
+                {"value": f"+{increase:.2f}%", "label": "Increase"},
+            ],
+            "action": "Review P&L",
+        })
+    return items
+
+
+def _load_new_sku_actions(user_id, country, month, year, live_rows):
+    try:
+        pending = detect_stocked_amazon_skus(db.engine, user_id, month, year, include_stock=True)
+    except SQLAlchemyError:
+        logging.exception("Could not load pending SKUs for Action Items")
+        return []
+
+    grouped: dict[str, dict[str, float]] = {}
+    for row in pending:
+        market = "ca" if row["country"] == "canada" else row["country"]
+        if country == "global" or market == country:
+            grouped.setdefault(market, {})[row["sku"].upper()] = row["total_stock"]
+
+    items = []
+    for market, stock_by_sku in sorted(grouped.items()):
+        skus = sorted(stock_by_sku)
+        rows = live_rows
+        if country == "global":
+            rows, _, _ = fetch_current_ai_values_from_skuwisemonthly(
+                user_id=user_id, country=market, curr_end=_period_end(month, year)
+            )
+        net_sales = sum(
+            _number(row.get("net_sales")) for row in rows
+            if str(row.get("sku") or "").strip().upper() in stock_by_sku
+        )
+        symbol = {"uk": "£", "ca": "CA$"}.get(market, "$")
+        items.append({
+            "id": f"new-skus-{market}-{sha256(json.dumps(skus).encode()).hexdigest()[:16]}",
+            "category": "Inventory & Dispatch",
+            "priority": "High",
+            "title": f"New SKUs need details in {market.upper()}",
+            "reason": "Add the product name and landing cost for newly stocked Amazon SKUs.",
+            "metrics": [
+                {"value": f"{len(skus):,}", "label": "New SKUs"},
+                {"value": f"{sum(stock_by_sku.values()):,.0f}", "label": "In Stock"},
+                {"value": _money(net_sales, symbol) if rows else "—", "label": "Net sales"},
+            ],
+            "action": "Upload sheet",
+            "actionHref": f"/objectives-targets/{market}/{month}/{year}?tab=settings_configuration",
+            "affected_skus": skus,
+        })
+    return items
 
 
 def get_dashboard_action_items(
@@ -1441,6 +1516,7 @@ def get_dashboard_action_items(
     year: int,
     start_day: int | None = None,
     end_day: int | None = None,
+    inventory_summary_only: bool = False,
 ) -> dict[str, Any]:
     normalized_country = str(country or "").strip().lower()
     if normalized_country not in {"uk", "us", "ca", "global"}:
@@ -1467,10 +1543,14 @@ def get_dashboard_action_items(
         month=normalized_month,
         year=int(year),
     )
+    new_sku_actions = [] if inventory_summary_only else _load_new_sku_actions(
+        int(user_id), normalized_country, normalized_month, int(year), live.get("rows") or []
+    )
     if (
         not inventory.get("loaded")
         and not live.get("loaded")
         and not dispatch.get("loaded")
+        and not new_sku_actions
     ):
         raise RuntimeError("No action-item source data is available for the selected period")
 
@@ -1479,6 +1559,19 @@ def get_dashboard_action_items(
         live=live,
         dispatch=dispatch,
     )
+    items.extend(new_sku_actions)
+    if not inventory_summary_only:
+        period = date(int(year), _month_number(normalized_month), 1)
+        previous_period = period - timedelta(days=1)
+        try:
+            current_charges = _load_monthly_charge_totals(int(user_id), normalized_country, period)
+            previous_charges = _load_monthly_charge_totals(int(user_id), normalized_country, previous_period)
+            items.extend(_build_charge_actions(
+                current_charges, previous_charges, (live.get("currency") or {}).get("symbol", "$"), previous_period
+            ))
+        except SQLAlchemyError:
+            logging.exception("Could not load monthly charges for Action Items")
+    items.sort(key=lambda item: PRIORITY_ORDER.get(item.get("priority"), 99))
     source_metrics = _get_action_item_source_metrics(live)
     inventory_summary_overview = _build_inventory_summary_overview(
         inventory,

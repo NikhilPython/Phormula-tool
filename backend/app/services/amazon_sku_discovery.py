@@ -84,11 +84,15 @@ def read_current_sku_rows(conn, user_id):
     return rows
 
 
-def detect_stocked_amazon_skus(engine, user_id, month, year):
+def detect_stocked_amazon_skus(engine, user_id, month, year, *, include_stock=False):
     with engine.begin() as conn:
         lock_sku_sheet(conn, user_id)
         rows = read_current_sku_rows(conn, user_id)
-        return sync_stocked_amazon_skus(conn, user_id, sku_master_table(user_id), rows, month, year)
+        detected = sync_stocked_amazon_skus(conn, user_id, sku_master_table(user_id), rows, month, year)
+        if not include_stock:
+            for row in detected:
+                row.pop("total_stock")
+        return detected
 
 
 def clean_sheet_value(value):
@@ -140,7 +144,7 @@ def _stocked_skus(conn, user_id, month, year):
             asin = clean_sheet_value(row[2]).upper() if asin_column is not None else ""
             key = country, sku.upper()
             if key not in candidates or (asin and not candidates[key]["asin"]):
-                candidates[key] = {"country": country, "sku": sku, "asin": asin or None}
+                candidates[key] = {"country": country, "sku": sku, "asin": asin or None, "total_stock": stock}
     return candidates
 
 
@@ -242,7 +246,11 @@ def sync_stocked_amazon_skus(conn, user_id, master_table, sku_rows, month, year)
             set_={"asin": stmt.excluded.asin},
             where=stmt.excluded.asin.is_not(None) & tracker.c.asin.is_distinct_from(stmt.excluded.asin),
         ),
-        [{"user_id": user_id, "sku_key": key[1], **candidate} for key, candidate in candidates.items()],
+        [
+            {"user_id": user_id, "sku_key": key[1], "country": candidate["country"],
+             "sku": candidate["sku"], "asin": candidate["asin"]}
+            for key, candidate in candidates.items()
+        ],
     )
     return list(candidates.values())
 

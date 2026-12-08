@@ -52,6 +52,7 @@ export default function AdminLayout({
         countryName={currentParams.countryName}
         month={currentParams.month}
         year={currentParams.year}
+        homeCurrency={userData?.homeCurrency}
       >
         <div className="h-screen xl:flex bg-[#D9D9D933] overflow-hidden">
           <AppSidebar />
