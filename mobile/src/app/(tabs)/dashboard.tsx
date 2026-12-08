@@ -7,9 +7,10 @@ import {
     ScrollView,
     RefreshControl,
     ActivityIndicator,
-    Dimensions,
+    useWindowDimensions,
 } from "react-native";
 import { Text } from "../../components/typography";
+import AmazonStatCard from "../../components/dashboard/AmazonStatCard";
 import { Ionicons } from "@expo/vector-icons";
 import DashboardHeader from "../../components/navigation/DashboardHeader";
 import Svg, {
@@ -34,7 +35,6 @@ import {
     type CurrencyCode,
     type DailyPoint,
     type MtdDashboardData,
-    type StatCardData,
     type TargetData,
 } from "../../services/dashboard/dashboardMapping";
 
@@ -62,6 +62,12 @@ const formatMoneyShort = (value: number, currency: CurrencyCode = "GBP") => {
     const symbol = CURRENCY_SYMBOL[currency];
     if (Math.abs(value) >= 1000) return `${symbol}${(value / 1000).toFixed(1)}k`;
     return `${symbol}${Math.round(value)}`;
+};
+
+const formatMoneyMetric = (value: number, currency: CurrencyCode) => {
+    const symbol = CURRENCY_SYMBOL[currency];
+    if (Math.abs(value) >= 1000) return `${symbol}${(value / 1000).toFixed(2)}k`;
+    return formatMoney(value, currency, 2);
 };
 
 const formatInt = (v: number | null | undefined) =>
@@ -98,173 +104,203 @@ function formatLastUpdated(value: string | null, view: MtdView) {
 }
 
 /* =========================================================
-   STAT CARD
+   SALES METRICS AND TARGET ACHIEVEMENT SECTIONS
    ========================================================= */
-function MobileStatCard({
-    card,
-    currency,
-    previousMonthLabel,
-    loading,
-}: {
-    card: StatCardData;
-    currency: CurrencyCode;
-    previousMonthLabel: string;
-    loading?: boolean;
-}) {
-    const delta = card.deltaPct;
-    const isPositive = delta != null ? Number(delta) >= 0 : null;
-    const isGood = isPositive == null
-        ? null
-        : card.inverseDelta
-            ? !isPositive
-            : isPositive;
-            
-    // Use COLORS for delta
-    const deltaColor = isGood == null ? COLORS.mutedText : isGood ? COLORS.green : COLORS.red;
-    const arrow = isPositive == null ? "" : isPositive ? "▲" : "▼";
-
-    const formatMain = (v: number) => card.isUnits
-        ? formatInt(v)
-        : card.isPercent
-            ? formatPct(v)
-            : formatMoney(v, currency);
-
-    const formatPerUnit = (v: number) =>
-        formatMoney(v, currency, 0);
-
-    return (
-        <View style={[styles.statCard, { borderTopColor: card.borderColor }]}>
-            <Text style={styles.statLabel}>{card.label}</Text>
-
-            {loading ? (
-                <ActivityIndicator size="small" color={COLORS.green} style={{ marginTop: 12 }} />
-            ) : (
-                <>
-                    <View style={styles.statCurrentRow}>
-                        <Text style={styles.statCurrent} numberOfLines={1}>
-                            {formatMain(card.current)}
-                        </Text>
-                        {card.secondaryPct != null && (
-                            <Text style={styles.statSecondary}>
-                                ({formatPct(card.secondaryIsAbsolute ? Math.abs(card.secondaryPct) : card.secondaryPct)})
-                            </Text>
-                        )}
-                    </View>
-
-                    {card.currentPerUnit != null && (
-                        <Text style={styles.statPerUnit}>
-                            /unit {formatPerUnit(card.currentPerUnit)}
-                        </Text>
-                    )}
-
-                    <View style={styles.statFooter}>
-                        <Text style={styles.statPrev} numberOfLines={1}>
-                            {previousMonthLabel}: {formatMain(card.previous)}
-                            {card.secondaryPrevPct != null ? ` (${formatPct(card.secondaryIsAbsolute ? Math.abs(card.secondaryPrevPct) : card.secondaryPrevPct)})` : ""}
-                        </Text>
-                        {delta != null && (
-                            <Text style={[styles.statDelta, { color: deltaColor }]}>
-                                {arrow} {Math.abs(Number(delta)).toFixed(2)}%
-                            </Text>
-                        )}
-                    </View>
-                </>
-            )}
-        </View>
-    );
-}
-
-/* =========================================================
-   SALES TARGET CARD
-   ========================================================= */
-function TargetCard({
+function SalesMetricsCard({
     data,
     currency,
+    previousMonthLabel,
+    showEditIcon,
 }: {
     data: TargetData;
     currency: CurrencyCode;
+    previousMonthLabel: string;
+    showEditIcon: boolean;
 }) {
-    const pct = data.target > 0 ? (data.mtd / data.target) * 100 : 0;
     const salesTrend = data.salesTrendPct ?? 0;
     const targetTrend = data.targetTrendPct ?? 0;
-    const circumference = 238.76;
-    const progressLength = (Math.min(Math.max(pct, 0), 100) / 100) * circumference;
 
     return (
-        <View style={styles.targetCard}>
-            <View style={styles.targetHeader}>
-                <Text style={styles.targetTitle}>Sales Metrics</Text>
+        <View style={styles.metricsCard}>
+            <View style={styles.metricsHeader}>
+                <Text style={styles.metricsTitle}>Sales Metrics</Text>
+                {showEditIcon && (
+                    <Ionicons name="create-outline" size={19} color={COLORS.charcoal} style={styles.metricsEditIcon} />
+                )}
             </View>
-
             <View style={styles.salesMetricsGrid}>
-                <MetricTile label="Today" value={formatMoney(data.today, currency, 0)} />
-                <MetricTile label="MTD Sales" value={formatMoneyShort(data.mtd, currency)} />
-                <MetricTile label="Target" value={formatMoneyShort(data.target, currency)} />
-                <MetricTile label="Previous MTD" value={formatMoneyShort(data.lastMonthToDate, currency)} />
-                <MetricTile label="Sales Trend" value={`${salesTrend >= 0 ? "+" : ""}${salesTrend.toFixed(2)}%`} good={salesTrend >= 0} />
-                <MetricTile label="Target Trend" value={`${targetTrend >= 0 ? "+" : ""}${targetTrend.toFixed(2)}%`} good={targetTrend >= 0} />
-            </View>
-
-            <View style={styles.gaugeWrap}>
-                <Svg width={210} height={120} viewBox="0 0 200 112">
-                    <Path
-                        d="M 24 100 A 76 76 0 0 1 176 100"
-                        fill="none"
-                        stroke={COLORS.lightGray}
-                        strokeWidth={12}
-                        strokeLinecap="round"
-                    />
-                    <Path
-                        d="M 24 100 A 76 76 0 0 1 176 100"
-                        fill="none"
-                        stroke={COLORS.green}
-                        strokeWidth={12}
-                        strokeLinecap="round"
-                        strokeDasharray={`${progressLength} ${circumference}`}
-                    />
-                </Svg>
-                <Text style={styles.gaugeValue}>{pct.toFixed(2)}%</Text>
-                <Text style={styles.gaugeLabel}>Target Achieved</Text>
-            </View>
-
-            <View style={styles.targetRows}>
-                <Text style={styles.reimbursementHeading}>Monthly Reimbursement</Text>
-                <TargetRow
-                    label="Current"
-                    value={formatMoney(data.reimbursementCurrent, currency, 0)}
-                    right={<Text style={styles.targetMuted}>Previous {formatMoney(data.reimbursementPrevious, currency, 0)}</Text>}
+                <MetricTile label="Today" value={formatMoneyMetric(data.today, currency)} />
+                <MetricTile label="MTD Sales" value={formatMoneyMetric(data.mtd, currency)} />
+                <MetricTile label="Target" value={formatMoneyMetric(data.target, currency)} />
+                <MetricTile label={`${previousMonthLabel} MTD`} value={formatMoneyMetric(data.lastMonthToDate, currency)} />
+                <MetricTile
+                    label="Sales Trend"
+                    value={`${salesTrend >= 0 ? "+" : ""}${salesTrend.toFixed(2)}%`}
+                    helper={`vs ${previousMonthLabel} MTD`}
+                    good={salesTrend >= 0}
+                />
+                <MetricTile
+                    label="Target Trend"
+                    value={`${targetTrend >= 0 ? "+" : ""}${targetTrend.toFixed(2)}%`}
+                    helper="MTD vs Target"
+                    good={targetTrend >= 0}
                 />
             </View>
         </View>
     );
 }
 
-function MetricTile({ label, value, good }: { label: string; value: string; good?: boolean }) {
+function MetricTile({ label, value, helper = " ", good }: { label: string; value: string; helper?: string; good?: boolean }) {
     return (
         <View style={styles.metricTile}>
-            <Text style={styles.metricLabel}>{label}</Text>
+            <Text style={styles.metricLabel} numberOfLines={1}>{label}</Text>
             <Text style={[styles.metricValue, good != null && { color: good ? COLORS.green : COLORS.red }]} numberOfLines={1}>
                 {value}
+            </Text>
+            <Text style={[styles.metricHelper, helper === " " && styles.metricHelperBlank]} numberOfLines={1}>
+                {helper}
             </Text>
         </View>
     );
 }
 
-function TargetRow({
-    label,
-    value,
-    right,
+function TargetAchievementCard({
+    data,
+    currency,
+    currentMonthLabel,
+    previousMonthLabel,
+    asOf,
 }: {
-    label: string;
-    value: string;
-    right?: React.ReactNode;
+    data: TargetData;
+    currency: CurrencyCode;
+    currentMonthLabel: string;
+    previousMonthLabel: string;
+    asOf: string;
 }) {
+    const targetPct = data.target > 0 ? (data.mtd / data.target) * 100 : 0;
+    const [year = 0, month = 0, day = 0] = asOf.split("-").map(Number);
+    const daysInMonth = year && month ? new Date(Date.UTC(year, month, 0)).getUTCDate() : 0;
+    const completedPct = daysInMonth ? (Math.max(day - 1, 0) / daysInMonth) * 100 : 0;
+    const salesScale = Math.max(data.target, data.lastMonthTotal, data.mtd, 1);
+    const targetArc = Math.min(Math.max(data.target / salesScale, 0), 1);
+    const previousSalesArc = Math.min(Math.max(data.lastMonthTotal / salesScale, 0), 1);
+    const mtdArc = Math.min(Math.max(data.mtd / salesScale, 0), 1);
+    const previousMtdArc = Math.min(Math.max(data.lastMonthToDate / salesScale, 0), 1);
+    const targetRadius = 92;
+    const targetStroke = 5;
+    const mtdStroke = 6;
+    const previousStroke = 5;
+    const mtdRadius = targetRadius - targetStroke / 2 - mtdStroke / 2;
+    const previousRadius = mtdRadius - mtdStroke / 2 - 10 - previousStroke / 2;
+    const reimbursementScale = Math.max(Math.abs(data.reimbursementCurrent), Math.abs(data.reimbursementPrevious), 1);
+    const currentReimbursementPct = Math.abs(data.mtd) > 0 ? (data.reimbursementCurrent / Math.abs(data.mtd)) * 100 : 0;
+    const previousReimbursementPct = Math.abs(data.lastMonthTotal) > 0
+        ? (data.reimbursementPrevious / Math.abs(data.lastMonthTotal)) * 100
+        : 0;
+
+    const arcPath = (radius: number, progress: number) => {
+        if (progress <= 0) return "";
+        const angle = Math.PI * (1 - progress);
+        const endX = 110 + radius * Math.cos(angle);
+        const endY = 110 - radius * Math.sin(angle);
+        // The progress is always at most one semicircle; keep the short upper arc.
+        return `M ${110 - radius} 110 A ${radius} ${radius} 0 0 1 ${endX} ${endY}`;
+    };
+    const arcEnd = (radius: number, progress: number) => {
+        const angle = Math.PI * (1 - progress);
+        return { x: 110 + radius * Math.cos(angle), y: 110 - radius * Math.sin(angle) };
+    };
+    const reimbursementFill = (value: number) => (Math.abs(value) / reimbursementScale) * 50;
+
     return (
-        <View style={styles.targetRow}>
-            <Text style={styles.targetRowLabel}>{label}</Text>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                <Text style={styles.targetRowValue}>{value}</Text>
-                {right}
+        <View style={styles.targetAchievementCard}>
+            <View style={styles.targetLegend}>
+                <LegendItem color={COLORS.orange} label="MTD Sale" />
+                <LegendItem color={COLORS.green} label={`${currentMonthLabel} Target`} />
+                <LegendItem color="#9CA3AF" label={`${previousMonthLabel} Sale`} />
+                <LegendItem color={COLORS.red} label={`${previousMonthLabel} MTD`} />
+            </View>
+
+            <View style={styles.targetGauge}>
+                <Svg width={220} height={120} viewBox="0 0 220 120">
+                    <Path d={arcPath(targetRadius, targetArc)} fill="none" stroke={COLORS.green} strokeWidth={targetStroke} strokeLinecap="round" />
+                    <Path d={arcPath(mtdRadius, mtdArc)} fill="none" stroke={COLORS.orange} strokeWidth={mtdStroke} strokeLinecap="round" />
+                    <Path d={arcPath(previousRadius, previousSalesArc)} fill="none" stroke="#9CA3AF" strokeWidth={previousStroke} strokeLinecap="round" />
+                    {[{ radius: targetRadius, progress: targetArc, color: COLORS.green }, { radius: mtdRadius, progress: mtdArc, color: COLORS.orange }, { radius: previousRadius, progress: previousSalesArc, color: "#9CA3AF" }].map((marker, index) => {
+                        const point = arcEnd(marker.radius, marker.progress);
+                        return marker.progress > 0 ? (
+                            <Circle key={index} cx={point.x} cy={point.y} r={4} fill={marker.color} stroke={COLORS.white} strokeWidth={2} />
+                        ) : null;
+                    })}
+                    {previousMtdArc > 0 && (() => {
+                        const point = arcEnd(previousRadius, previousMtdArc);
+                        return <Circle cx={point.x} cy={point.y} r={3} fill={COLORS.red} stroke={COLORS.white} strokeWidth={1.5} />;
+                    })()}
+                </Svg>
+                <Text style={styles.gaugeValue}>{targetPct.toFixed(2)}%</Text>
+                <Text style={styles.gaugeLabel}>Target Achieved</Text>
+                <Text style={styles.gaugeComparison}>
+                    <Text style={styles.gaugeComparisonAccent}>{completedPct.toFixed(2)}%</Text>
+                    {" of Month Completed vs "}
+                    <Text style={styles.gaugeComparisonAccent}>{targetPct.toFixed(2)}%</Text>
+                    {" of Target Achieved"}
+                </Text>
+            </View>
+
+            <View style={styles.reimbursementSection}>
+                <Text style={styles.reimbursementHeading}>Monthly Reimbursement</Text>
+                <ReimbursementRow
+                    label={currentMonthLabel}
+                    value={data.reimbursementCurrent}
+                    percent={currentReimbursementPct}
+                    fill={reimbursementFill(data.reimbursementCurrent)}
+                    color={COLORS.orange}
+                    currency={currency}
+                />
+                <ReimbursementRow
+                    label={previousMonthLabel}
+                    value={data.reimbursementPrevious}
+                    percent={previousReimbursementPct}
+                    fill={reimbursementFill(data.reimbursementPrevious)}
+                    color="#9CA3AF"
+                    currency={currency}
+                />
+            </View>
+        </View>
+    );
+}
+
+function LegendItem({ color, label }: { color: string; label: string }) {
+    return (
+        <View style={styles.legendItem}>
+            <View style={[styles.legendDot, { backgroundColor: color }]} />
+            <Text style={styles.legendLabel} numberOfLines={1}>{label}</Text>
+        </View>
+    );
+}
+
+function ReimbursementRow({ label, value, percent, fill, color, currency }: {
+    label: string;
+    value: number;
+    percent: number;
+    fill: number;
+    color: string;
+    currency: CurrencyCode;
+}) {
+    const sideWidth = `${Math.min(fill, 50)}%` as `${number}%`;
+    const negative = value < 0;
+    return (
+        <View style={styles.reimbursementRow}>
+            <View style={styles.reimbursementValues}>
+                <Text style={styles.reimbursementMonth}>{label}</Text>
+                <Text style={styles.reimbursementValue}>
+                    {formatMoneyMetric(value, currency)} <Text style={styles.reimbursementPercent}>({percent.toFixed(2)}%)</Text>
+                </Text>
+            </View>
+            <View style={styles.reimbursementTrack}>
+                <View style={styles.reimbursementCenterLine} />
+                <View style={[styles.reimbursementFill, negative ? { right: "50%", width: sideWidth, backgroundColor: color } : { left: "50%", width: sideWidth, backgroundColor: color }]} />
+                <View style={[styles.reimbursementMarker, { backgroundColor: color }]} />
             </View>
         </View>
     );
@@ -277,49 +313,117 @@ function DailySalesChart({
     series,
     currency,
     previousMonthLabel,
+    currentMonthLabel,
 }: {
     series: BiSeries;
     currency: CurrencyCode;
     previousMonthLabel: string;
+    currentMonthLabel: string;
 }) {
-    const width = Dimensions.get("window").width - 48;
-    const height = 200;
-    const padding = { top: 20, right: 12, bottom: 28, left: 48 };
+    const { width: screenWidth } = useWindowDimensions();
+    const width = Math.max(250, screenWidth - 64);
+    const height = 220;
+    const padding = { top: 16, right: 8, bottom: 28, left: 48 };
     const innerW = width - padding.left - padding.right;
     const innerH = height - padding.top - padding.bottom;
-
-    const all = [...series.current_mtd, ...series.previous];
-    const maxVal = Math.max(...all.map((p) => Number(p.net_sales || 0)), 1);
-
-    const xFor = (i: number, total: number) =>
-        padding.left + (total <= 1 ? innerW / 2 : (i / (total - 1)) * innerW);
-    const yFor = (v: number) =>
-        padding.top + innerH - (Math.max(v, 0) / maxVal) * innerH;
-
-    const toPath = (pts: DailyPoint[]) =>
-        pts
-            .map((p, i) => {
-                const x = xFor(i, pts.length);
-                const y = yFor(Number(p.net_sales || 0));
-                return `${i === 0 ? "M" : "L"} ${x} ${y}`;
-            })
-            .join(" ");
-
-    const currentPath = toPath(series.current_mtd);
-    const prevPath = toPath(series.previous);
-
-    const yTicks = [0, maxVal * 0.5, maxVal];
+    const [metric, setMetric] = useState<"net_sales" | "quantity">("net_sales");
+    const [showPrevious, setShowPrevious] = useState(true);
+    const [showCurrent, setShowCurrent] = useState(true);
+    const [selectedPoint, setSelectedPoint] = useState<{ day: number; x: number; y: number } | null>(null);
+    const valueFor = (point: DailyPoint) => {
+        const value = metric === "quantity" ? point.quantity : point.net_sales;
+        return value == null ? null : Number(value);
+    };
+    const dayFor = (point: DailyPoint) => Number(point.date?.slice(8, 10) ?? 0);
+    const hasMetricValue = (point: DailyPoint) => valueFor(point) != null && Number.isFinite(valueFor(point));
+    const currentPoints = series.current_mtd.filter((point) => point.date && hasMetricValue(point));
+    const previousPoints = series.previous.filter((point) => point.date && hasMetricValue(point));
+    const maxDay = Math.max(1, ...currentPoints.map(dayFor), ...previousPoints.map(dayFor));
+    const days = Array.from({ length: maxDay }, (_, index) => index + 1);
+    const visibleValues = [
+        ...(showCurrent ? currentPoints.map((point) => valueFor(point) ?? 0) : []),
+        ...(showPrevious ? previousPoints.map((point) => valueFor(point) ?? 0) : []),
+    ];
+    const maxVal = Math.max(...visibleValues.map((value) => Math.max(value, 0)), 1);
+    const tickStep = maxVal / 4;
+    const yTicks = [0, tickStep, tickStep * 2, tickStep * 3, maxVal];
+    const xForDay = (day: number) => padding.left + (maxDay <= 1 ? innerW / 2 : ((day - 1) / (maxDay - 1)) * innerW);
+    const yFor = (value: number) => padding.top + innerH - (Math.max(value, 0) / maxVal) * innerH;
+    const pathFor = (points: DailyPoint[]) => {
+        const plotted = points
+            .map((point) => ({ x: xForDay(dayFor(point)), y: yFor(valueFor(point) ?? 0) }))
+            .sort((a, b) => a.x - b.x);
+        if (!plotted.length) return "";
+        let path = `M ${plotted[0].x} ${plotted[0].y}`;
+        for (let index = 0; index < plotted.length - 1; index += 1) {
+            const before = plotted[Math.max(0, index - 1)];
+            const start = plotted[index];
+            const end = plotted[index + 1];
+            const after = plotted[Math.min(plotted.length - 1, index + 2)];
+            const control1X = start.x + (end.x - before.x) / 6;
+            const control1Y = start.y + (end.y - before.y) / 6;
+            const control2X = end.x - (after.x - start.x) / 6;
+            const control2Y = end.y - (after.y - start.y) / 6;
+            path += ` C ${control1X} ${control1Y}, ${control2X} ${control2Y}, ${end.x} ${end.y}`;
+        }
+        return path;
+    };
+    const currentPath = showCurrent ? pathFor(currentPoints) : "";
+    const prevPath = showPrevious ? pathFor(previousPoints) : "";
+    const currentEndDay = Math.max(1, ...currentPoints.map(dayFor));
+    const previousLabel = `${previousMonthLabel} 1-${currentEndDay}`;
+    const currentLabel = `${currentMonthLabel} 1-${currentEndDay}`;
+    const labelStep = Math.max(1, Math.ceil(maxDay / 5));
+    const xLabels = days.filter((day) => day === 1 || (day - 1) % labelStep === 0 || day === maxDay);
+    const formatAxisValue = (value: number) => metric === "quantity"
+        ? formatInt(value)
+        : formatMoneyShort(value, currency);
+    const valueAtDay = (points: DailyPoint[], day: number) => {
+        const point = points.find((candidate) => dayFor(candidate) === day);
+        return point ? valueFor(point) : null;
+    };
+    const setPointTooltip = (day: number, x: number, y: number) => {
+        setSelectedPoint((current) => current?.day === day ? null : { day, x, y });
+    };
+    const tooltipWidth = 148;
+    const tooltipHeight = 72;
+    const tooltipLeft = selectedPoint
+        ? Math.max(4, Math.min(width - tooltipWidth - 4, selectedPoint.x > width - tooltipWidth - 12 ? selectedPoint.x - tooltipWidth - 8 : selectedPoint.x + 8))
+        : 0;
+    const tooltipTop = selectedPoint
+        ? Math.max(3, Math.min(height - tooltipHeight - 3, selectedPoint.y - tooltipHeight - 8))
+        : 0;
 
     return (
         <View style={styles.chartCard}>
             <View style={styles.chartHeader}>
                 <Text style={styles.chartTitle}>Performance Trend</Text>
-                <View style={{ flexDirection: "row", gap: 12 }}>
-                    <LegendDot color={COLORS.orange} label="MTD Sale" />
-                    <LegendDot color={COLORS.chartPrevLine} label={`${previousMonthLabel} Sale`} dashed />
+                <View style={styles.chartMetricToggle}>
+                    <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: metric === "net_sales" }}
+                        onPress={() => setMetric("net_sales")}
+                        style={[styles.chartMetricOption, metric === "net_sales" && styles.chartMetricOptionActive]}
+                    >
+                        <Text style={[styles.chartMetricText, metric === "net_sales" && styles.chartMetricTextActive]}>Net Sales</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: metric === "quantity" }}
+                        onPress={() => setMetric("quantity")}
+                        style={[styles.chartMetricOption, metric === "quantity" && styles.chartMetricOptionActive]}
+                    >
+                        <Text style={[styles.chartMetricText, metric === "quantity" && styles.chartMetricTextActive]}>Units</Text>
+                    </TouchableOpacity>
                 </View>
             </View>
 
+            <View style={styles.chartLegend}>
+                <PeriodToggle label={previousLabel} color={COLORS.chartPrevLine} selected={showPrevious} onPress={() => setShowPrevious((value) => !value)} />
+                <PeriodToggle label={currentLabel} color={COLORS.orange} selected={showCurrent} onPress={() => setShowCurrent((value) => !value)} />
+            </View>
+
+            <View style={{ width, height, position: "relative" }}>
             <Svg width={width} height={height}>
                 {yTicks.map((v, i) => (
                     <G key={`yt-${i}`}>
@@ -339,17 +443,45 @@ function DailySalesChart({
                             fill={COLORS.mutedText}
                             textAnchor="end"
                         >
-                            {formatMoneyShort(v, currency)}
+                            {formatAxisValue(v)}
                         </SvgText>
                     </G>
                 ))}
+
+                <Line
+                    x1={padding.left}
+                    y1={height - padding.bottom}
+                    x2={width - padding.right}
+                    y2={height - padding.bottom}
+                    stroke="#D1D5DB"
+                    strokeWidth={1}
+                />
+                <Line
+                    x1={padding.left}
+                    y1={padding.top}
+                    x2={padding.left}
+                    y2={height - padding.bottom}
+                    stroke="#D1D5DB"
+                    strokeWidth={1}
+                />
+
+                <SvgText
+                    x={12}
+                    y={padding.top + innerH / 2}
+                    fontSize={9}
+                    fontFamily="Lato"
+                    fill={COLORS.mutedText}
+                    textAnchor="middle"
+                    transform={`rotate(-90 12 ${padding.top + innerH / 2})`}
+                >
+                    {metric === "quantity" ? "Units" : `(${CURRENCY_SYMBOL[currency]})`}
+                </SvgText>
 
                 {prevPath ? (
                     <Path
                         d={prevPath}
                         stroke={COLORS.chartPrevLine}
                         strokeWidth={2}
-                        strokeDasharray="6 4"
                         fill="none"
                     />
                 ) : null}
@@ -363,63 +495,92 @@ function DailySalesChart({
                     />
                 ) : null}
 
-                {series.current_mtd.map((p, i) => (
+                {showPrevious && previousPoints.map((point, index) => (
                     <Circle
-                        key={`dot-${i}`}
-                        cx={xFor(i, series.current_mtd.length)}
-                        cy={yFor(Number(p.net_sales || 0))}
-                        r={3}
-                        fill={COLORS.white}
-                        stroke={COLORS.orange}
-                        strokeWidth={2}
+                        key={`previous-dot-${index}`}
+                        cx={xForDay(dayFor(point))}
+                        cy={yFor(valueFor(point) ?? 0)}
+                        r={2.5}
+                        fill={COLORS.chartPrevLine}
                     />
                 ))}
 
-                {[0, Math.floor((series.current_mtd.length - 1) / 2), series.current_mtd.length - 1]
-                    .filter((i, idx, arr) => i >= 0 && arr.indexOf(i) === idx)
-                    .map((i) => {
-                        const p = series.current_mtd[i];
-                        const day = p?.date ? p.date.slice(8, 10) : "";
-                        return (
-                            <SvgText
-                                key={`xl-${i}`}
-                                x={xFor(i, series.current_mtd.length)}
-                                y={height - 8}
-                                fontSize={10}
-                                fontFamily="Lato"
-                                fill={COLORS.mutedText}
-                                textAnchor="middle"
-                            >
-                                {day}
-                            </SvgText>
-                        );
-                    })}
+                {showCurrent && currentPoints.map((p, i) => (
+                    <Circle
+                        key={`current-dot-${i}`}
+                        cx={xForDay(dayFor(p))}
+                        cy={yFor(valueFor(p) ?? 0)}
+                        r={3.5}
+                        fill={COLORS.orange}
+                    />
+                ))}
+
+                {[
+                    ...(showCurrent ? currentPoints.map((point) => ({ point, key: "current" })) : []),
+                    ...(showPrevious ? previousPoints.map((point) => ({ point, key: "previous" })) : []),
+                ].map(({ point, key }) => {
+                    const day = dayFor(point);
+                    const y = yFor(valueFor(point) ?? 0);
+                    return (
+                        <Circle
+                            key={`point-hit-${key}-${day}`}
+                            cx={xForDay(day)}
+                            cy={y}
+                            r={15}
+                            fill="transparent"
+                            onPress={() => setPointTooltip(day, xForDay(day), y)}
+                        />
+                    );
+                })}
+
+                {xLabels.map((day) => (
+                    <SvgText
+                        key={`x-label-${day}`}
+                        x={xForDay(day)}
+                        y={height - 8}
+                        fontSize={10}
+                        fontFamily="Lato"
+                        fill={COLORS.mutedText}
+                        textAnchor="middle"
+                    >
+                        {day}
+                    </SvgText>
+                ))}
             </Svg>
+            {selectedPoint && (
+                <View pointerEvents="none" style={[styles.chartTooltip, { left: tooltipLeft, top: tooltipTop }]}>
+                    <Text style={styles.chartTooltipTitle}>Day {selectedPoint.day}</Text>
+                    {showCurrent && valueAtDay(currentPoints, selectedPoint.day) != null && (
+                        <View style={styles.chartTooltipRow}>
+                            <View style={[styles.chartTooltipDot, { backgroundColor: COLORS.orange }]} />
+                            <Text style={styles.chartTooltipText} numberOfLines={1}>
+                                {currentMonthLabel} <Text style={styles.chartTooltipValue}>{metric === "quantity" ? formatInt(valueAtDay(currentPoints, selectedPoint.day) ?? 0) : formatMoney(valueAtDay(currentPoints, selectedPoint.day), currency, 2)}</Text>
+                            </Text>
+                        </View>
+                    )}
+                    {showPrevious && valueAtDay(previousPoints, selectedPoint.day) != null && (
+                        <View style={styles.chartTooltipRow}>
+                            <View style={[styles.chartTooltipDot, { backgroundColor: COLORS.chartPrevLine }]} />
+                            <Text style={styles.chartTooltipText} numberOfLines={1}>
+                                {previousMonthLabel} <Text style={styles.chartTooltipValue}>{metric === "quantity" ? formatInt(valueAtDay(previousPoints, selectedPoint.day) ?? 0) : formatMoney(valueAtDay(previousPoints, selectedPoint.day), currency, 2)}</Text>
+                            </Text>
+                        </View>
+                    )}
+                </View>
+            )}
+            </View>
         </View>
     );
 }
 
-function LegendDot({
-    color,
-    label,
-    dashed,
-}: {
-    color: string;
-    label: string;
-    dashed?: boolean;
-}) {
+function PeriodToggle({ label, color, selected, onPress }: { label: string; color: string; selected: boolean; onPress: () => void }) {
     return (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-            <View
-                style={{
-                    width: 10,
-                    height: dashed ? 2 : 8,
-                    backgroundColor: color,
-                    borderRadius: 4,
-                }}
-            />
-            <Text style={{ fontSize: 11, color: COLORS.mutedText }}>{label}</Text>
-        </View>
+        <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress} style={styles.chartLegendOption}>
+            <View style={[styles.chartLegendBox, { borderColor: color, backgroundColor: selected ? color : COLORS.white }]}>
+                {selected && <Ionicons name="checkmark" size={10} color={COLORS.white} />}
+            </View>
+            <Text style={styles.chartLegendText} numberOfLines={1}>{label}</Text>
+        </TouchableOpacity>
     );
 }
 
@@ -549,12 +710,27 @@ export default function DashboardScreen() {
                 {/* ---------- Stat cards ---------- */}
                 <View style={styles.cardsGrid}>
                     {dashboardData.cards.map((card) => (
-                        <MobileStatCard
+                        <AmazonStatCard
                             key={card.label}
-                            card={card}
-                            currency={dashboardData.currency}
-                            previousMonthLabel={dashboardData.previousMonthLabel}
+                            label={card.label}
+                            current={card.current}
+                            previous={card.previous}
                             loading={loading}
+                            formatter={(value) => card.isUnits
+                                ? formatInt(value)
+                                : card.isPercent
+                                    ? formatPct(value)
+                                    : formatMoney(value, dashboardData.currency, card.label === "ASP" ? 2 : 0)}
+                            bottomLabel={dashboardData.previousMonthLabel}
+                            deltaPct={card.deltaPct ?? null}
+                            inverseDelta={card.inverseDelta}
+                            currentPerUnit={card.currentPerUnit}
+                            previousPerUnit={card.previousPerUnit}
+                            perUnitFormatter={(value) => formatMoney(value, dashboardData.currency, 0)}
+                            borderColor={card.borderColor}
+                            currentSecondaryPct={card.secondaryPct}
+                            previousSecondaryPct={card.secondaryPrevPct}
+                            secondaryIsAbsolute={card.secondaryIsAbsolute}
                         />
                     ))}
                 </View>
@@ -568,8 +744,20 @@ export default function DashboardScreen() {
                     </View>
                 ) : null}
 
-                {/* ---------- Target card ---------- */}
-                <TargetCard data={dashboardData.target} currency={dashboardData.currency} />
+                {/* ---------- Separate Sales Metrics and Target Achievement sections ---------- */}
+                <SalesMetricsCard
+                    data={dashboardData.target}
+                    currency={dashboardData.currency}
+                    previousMonthLabel={dashboardData.previousMonthLabel}
+                    showEditIcon={view !== "global"}
+                />
+                <TargetAchievementCard
+                    data={dashboardData.target}
+                    currency={dashboardData.currency}
+                    currentMonthLabel={periodTitle}
+                    previousMonthLabel={dashboardData.previousMonthLabel}
+                    asOf={dashboardData.asOf}
+                />
                 {dashboardData.warnings.map((warning) => (
                     <Text key={warning} style={styles.warningText}>{warning}</Text>
                 ))}
@@ -579,6 +767,7 @@ export default function DashboardScreen() {
                     series={dashboardData.series}
                     currency={dashboardData.currency}
                     previousMonthLabel={dashboardData.previousMonthLabel}
+                    currentMonthLabel={periodTitle}
                 />
             </ScrollView>
 
@@ -622,70 +811,75 @@ const styles = StyleSheet.create({
         gap: 12,
         marginBottom: 16,
     },
-    statCard: {
-        width: "48%",
-        backgroundColor: COLORS.bgCard,
-        borderRadius: 12,
-        borderTopWidth: 4,
-        paddingVertical: 12,
-        paddingHorizontal: 12,
-        borderWidth: 1,
-        borderColor: COLORS.lightGray,
-        minHeight: 108,
-        justifyContent: "space-between",
-    },
-    statLabel: { fontSize: 11, fontWeight: "700", color: COLORS.mutedText, letterSpacing: 0.4 },
-    statCurrentRow: { flexDirection: "row", alignItems: "baseline", gap: 4, marginTop: 6 },
-    statCurrent: { fontSize: 18, fontWeight: "800", color: COLORS.darkText, flexShrink: 1 },
-    statSecondary: { fontSize: 10, color: COLORS.mutedText, fontWeight: "600" },
-    statPerUnit: { fontSize: 10, color: COLORS.mutedText, marginTop: 2 },
-    statFooter: {
-        flexDirection: "row",
-        justifyContent: "space-between",
-        alignItems: "center",
-        marginTop: 8,
-    },
-    statPrev: { fontSize: 11, color: COLORS.textLight, flexShrink: 1 },
-    statDelta: { fontSize: 11, fontWeight: "700" },
-
-    /* target card */
-    targetCard: {
+    /* Sales Metrics card */
+    metricsCard: {
         backgroundColor: COLORS.bgCard,
         borderRadius: 14,
         borderWidth: 1,
         borderColor: COLORS.lightGray,
         padding: 16,
-        marginBottom: 16,
+        marginBottom: 12,
+        shadowColor: COLORS.black,
+        shadowOpacity: 0.08,
+        shadowRadius: 3,
+        shadowOffset: { width: 0, height: 1 },
+        elevation: 2,
     },
-    targetHeader: {
-        flexDirection: "row",
-        justifyContent: "space-between",
+    metricsHeader: {
+        position: "relative",
+        minHeight: 28,
+        justifyContent: "center",
         alignItems: "center",
-        marginBottom: 4,
+        marginBottom: 6,
     },
-    targetTitle: { fontSize: 14, fontWeight: "700", color: COLORS.darkText },
+    metricsEditIcon: { position: "absolute", right: 2, top: 4 },
+    metricsTitle: { fontSize: 21, fontWeight: "700", color: COLORS.darkText },
     salesMetricsGrid: {
         flexDirection: "row",
         flexWrap: "wrap",
-        marginTop: 6,
-        marginHorizontal: -6,
+        marginHorizontal: -4,
     },
-    metricTile: { width: "33.333%", paddingHorizontal: 6, paddingVertical: 10, minHeight: 58 },
-    metricLabel: { color: COLORS.mutedText, fontSize: 10, textAlign: "center" },
-    metricValue: { color: COLORS.darkText, fontSize: 15, fontWeight: "700", textAlign: "center", marginTop: 5 },
-    gaugeWrap: { alignItems: "center", marginTop: 4, marginBottom: 12 },
-    gaugeValue: { color: COLORS.darkText, fontSize: 22, fontWeight: "800", marginTop: -38 },
-    gaugeLabel: { color: COLORS.mutedText, fontSize: 11, marginTop: 2 },
-    reimbursementHeading: { color: COLORS.textMid, fontSize: 12, textAlign: "center", marginBottom: 2 },
-    targetRows: { gap: 8, borderTopWidth: 1, borderTopColor: COLORS.lightGray, paddingTop: 12 },
-    targetRow: {
-        flexDirection: "row",
-        justifyContent: "space-between",
-        alignItems: "center",
+    metricTile: { width: "33.333%", paddingHorizontal: 4, paddingVertical: 12, minHeight: 76, alignItems: "center" },
+    metricLabel: { color: COLORS.charcoal, fontSize: 10, textAlign: "center" },
+    metricValue: { color: COLORS.black, fontSize: 16, fontWeight: "700", textAlign: "center", marginTop: 7 },
+    metricHelper: { color: COLORS.charcoal, fontSize: 9, textAlign: "center", marginTop: 3 },
+    metricHelperBlank: { color: "transparent" },
+
+    /* Target achievement card */
+    targetAchievementCard: {
+        backgroundColor: COLORS.bgCard,
+        borderRadius: 14,
+        borderWidth: 1,
+        borderColor: COLORS.lightGray,
+        padding: 14,
+        marginBottom: 16,
+        minHeight: 390,
+        shadowColor: COLORS.black,
+        shadowOpacity: 0.08,
+        shadowRadius: 3,
+        shadowOffset: { width: 0, height: 1 },
+        elevation: 2,
     },
-    targetRowLabel: { fontSize: 12, color: COLORS.textMid },
-    targetRowValue: { fontSize: 13, fontWeight: "700", color: COLORS.darkText },
-    targetMuted: { fontSize: 11, color: COLORS.mutedText },
+    targetLegend: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 4 },
+    legendItem: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 5 },
+    legendDot: { width: 8, height: 8, borderRadius: 4, flexShrink: 0 },
+    legendLabel: { flex: 1, color: COLORS.charcoal, fontSize: 9 },
+    targetGauge: { alignItems: "center", marginTop: 14 },
+    gaugeValue: { color: COLORS.black, fontSize: 28, fontWeight: "700", marginTop: -2 },
+    gaugeLabel: { color: COLORS.charcoal, fontSize: 10 },
+    gaugeComparison: { color: COLORS.charcoal, fontSize: 10, textAlign: "center", marginTop: 12 },
+    gaugeComparisonAccent: { color: COLORS.green, fontWeight: "700" },
+    reimbursementSection: { marginTop: 28, gap: 9 },
+    reimbursementHeading: { color: COLORS.charcoal, fontSize: 10, textAlign: "center", marginBottom: 2 },
+    reimbursementRow: { gap: 5 },
+    reimbursementValues: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+    reimbursementMonth: { color: COLORS.charcoal, fontSize: 10 },
+    reimbursementValue: { color: COLORS.black, fontSize: 10, fontWeight: "700" },
+    reimbursementPercent: { color: COLORS.charcoal, fontWeight: "400" },
+    reimbursementTrack: { position: "relative", height: 8, overflow: "hidden", borderRadius: 5, backgroundColor: "#F1F3F5" },
+    reimbursementCenterLine: { position: "absolute", zIndex: 1, left: "50%", top: 0, bottom: 0, width: 1, backgroundColor: "#D1D5DB" },
+    reimbursementFill: { position: "absolute", top: 0, bottom: 0 },
+    reimbursementMarker: { position: "absolute", zIndex: 2, left: "50%", top: 0, width: 2, height: 8, marginLeft: -1 },
     errorCard: { backgroundColor: "#FFF1F0", borderRadius: 10, padding: 12, marginBottom: 12 },
     errorText: { color: COLORS.red, fontSize: 13 },
     errorAction: { color: COLORS.darkText, fontSize: 13, fontWeight: "700", marginTop: 8 },
@@ -703,7 +897,39 @@ const styles = StyleSheet.create({
         flexDirection: "row",
         justifyContent: "space-between",
         alignItems: "center",
-        marginBottom: 4,
+        gap: 8,
+        marginBottom: 7,
     },
-    chartTitle: { fontSize: 14, fontWeight: "700", color: COLORS.darkText },
+    chartTitle: { fontSize: 15, fontWeight: "700", color: COLORS.darkText, flexShrink: 1 },
+    chartMetricToggle: { flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 8, padding: 2 },
+    chartMetricOption: { minHeight: 27, justifyContent: "center", paddingHorizontal: 7, borderRadius: 6 },
+    chartMetricOptionActive: { backgroundColor: COLORS.green },
+    chartMetricText: { color: COLORS.darkText, fontSize: 9 },
+    chartMetricTextActive: { color: COLORS.white, fontWeight: "700" },
+    chartLegend: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 12, marginBottom: 4 },
+    chartLegendOption: { flexDirection: "row", alignItems: "center", gap: 4, maxWidth: "50%" },
+    chartLegendBox: { width: 13, height: 13, alignItems: "center", justifyContent: "center", borderWidth: 1, borderRadius: 4 },
+    chartLegendText: { flexShrink: 1, color: COLORS.mutedText, fontSize: 9 },
+    chartTooltip: {
+        position: "absolute",
+        zIndex: 5,
+        width: 148,
+        minHeight: 58,
+        paddingHorizontal: 10,
+        paddingVertical: 7,
+        borderWidth: 1,
+        borderColor: "#D9D9D9",
+        borderRadius: 7,
+        backgroundColor: COLORS.white,
+        shadowColor: COLORS.black,
+        shadowOpacity: 0.16,
+        shadowRadius: 5,
+        shadowOffset: { width: 0, height: 2 },
+        elevation: 5,
+    },
+    chartTooltipTitle: { color: COLORS.mutedText, fontSize: 10, marginBottom: 3 },
+    chartTooltipRow: { flexDirection: "row", alignItems: "center", gap: 5 },
+    chartTooltipDot: { width: 7, height: 7, borderRadius: 4 },
+    chartTooltipText: { flex: 1, color: COLORS.mutedText, fontSize: 10 },
+    chartTooltipValue: { color: COLORS.darkText, fontWeight: "700" },
 });

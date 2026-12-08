@@ -5,6 +5,7 @@ export type MtdView = "global" | "uk" | "us" | "ca";
 export type MtdDashboardApiResponse = {
   transactions: Record<string, any>;
   liveBi: Record<string, any> | null;
+  previousSkuwiseGlobalData?: Record<string, any> | null;
   targetSummary: Record<string, any> | null;
   liveBiError: string | null;
   targetError: string | null;
@@ -116,6 +117,7 @@ async function fetchSavedSnapshot(
     response: {
       transactions,
       liveBi,
+      previousSkuwiseGlobalData: payload.previousSkuwiseGlobalData ?? null,
       targetSummary: targetSummary ? { data: targetSummary } : null,
       liveBiError: liveBi ? null : "Saved dashboard has no MTD trend data.",
       targetError: targetSummary ? null : "Saved dashboard has no sales target data.",

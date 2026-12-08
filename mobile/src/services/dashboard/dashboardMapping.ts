@@ -5,6 +5,7 @@ export type CurrencyCode = "GBP" | "USD" | "CAD";
 export type DailyPoint = {
   date: string;
   net_sales?: number | null;
+  quantity?: number | null;
 };
 
 export type BiSeries = {
@@ -32,6 +33,7 @@ export type TargetData = {
   today: number;
   mtd: number;
   lastMonthToDate: number;
+  lastMonthTotal: number;
   target: number;
   salesTrendPct: number;
   targetTrendPct: number;
@@ -95,16 +97,11 @@ function pointsFor(view: MtdView, liveBi: Record<string, any> | null, key: "curr
   return (candidates.find(Array.isArray) ?? []) as DailyPoint[];
 }
 
-function reimbursementValue(
-  liveBi: Record<string, any> | null,
-  transactions: Record<string, any>,
-  side: "current" | "previous",
-) {
-  const aligned = liveBi?.aligned_totals ?? {};
-  const alignedKey = side === "current" ? "total_current_rembursement_fee" : "total_previous_rembursement_fee";
-  const dashboard = transactions?.derived_totals ?? {};
-  const dashboardKey = side === "current" ? "current_net_reimbursement" : "previous_net_reimbursement";
-  return number(aligned[alignedKey] ?? dashboard[dashboardKey] ?? transactions?.[dashboardKey]);
+function skuwiseTotalRow(rows: unknown) {
+  if (!Array.isArray(rows)) return undefined;
+  return rows.find((row: Record<string, any>) => ["GRAND_TOTAL", "TOTAL"].includes(String(row?.sku ?? "").toUpperCase()))
+    ?? rows.find((row: Record<string, any>) => ["grand total", "total"].includes(String(row?.product_name ?? "").toLowerCase()))
+    ?? rows.find((row: Record<string, any>) => row?.isTotal);
 }
 
 export function mapMtdDashboard(
@@ -164,8 +161,43 @@ export function mapMtdDashboard(
   const netSalesCard = cards.find((card) => card.label === "Net Sales");
   const mtdSales = number(netSalesCard?.current ?? netSales.current);
   const salesTrendPct = number(netSalesCard?.deltaPct ?? netSales.change_percentage);
-  const reimbursementCurrent = reimbursementValue(response.liveBi, response.transactions, "current");
-  const reimbursementPrevious = reimbursementValue(response.liveBi, response.transactions, "previous");
+  const currentSkuwiseTotal = skuwiseTotalRow(
+    response.transactions?.[`skuwise_items_${view}`] ?? response.transactions?.skuwise_items,
+  );
+  const previousSkuwiseData = response.previousSkuwiseGlobalData;
+  const previousSkuwiseTotal = skuwiseTotalRow(previousSkuwiseData?.[`skuwise_items_${view}`]);
+  const previousDashboardTotals = previousSkuwiseData?.[`dashboard_totals_${view}`] ?? {};
+  const previousMonthHistory = Array.isArray(response.transactions?.previous_months_skuwise)
+    ? response.transactions.previous_months_skuwise.find((entry: Record<string, any>) => Array.isArray(entry?.items) && entry.items.length > 0)
+    : null;
+  const previousHistoryTotal = skuwiseTotalRow(previousMonthHistory?.items);
+  const alignedCurrentReimbursement = aligned.total_current_rembursement_fee
+    ?? aligned.total_current_reimbursement_fee;
+  const alignedPreviousReimbursement = aligned.total_previous_rembursement_fee
+    ?? aligned.total_previous_reimbursement_fee;
+  const previousCountryAligned = previousSkuwiseData?.[`aligned_totals_${view}`] ?? {};
+  const reimbursementCurrent = number(
+    currentSkuwiseTotal?.current_net_reimbursement
+      ?? response.liveBi?.reimbursement_current_home
+      ?? response.transactions?.derived_totals?.current_net_reimbursement
+      ?? response.transactions?.current_net_reimbursement
+      ?? alignedCurrentReimbursement,
+  );
+  const reimbursementPrevious = number(
+    previousDashboardTotals.previous_net_reimbursement
+      ?? previousDashboardTotals.current_net_reimbursement
+      ?? previousDashboardTotals.net_reimbursement
+      ?? previousSkuwiseTotal?.current_net_reimbursement
+      ?? previousHistoryTotal?.current_net_reimbursement
+      ?? response.liveBi?.reimbursement_previous_home
+      ?? previousCountryAligned.total_previous_rembursement_fee
+      ?? previousCountryAligned.total_previous_reimbursement_fee
+      ?? alignedPreviousReimbursement
+      ?? response.transactions?.derived_totals?.total_previous_rembursement_fee
+      ?? response.transactions?.derived_totals?.total_previous_reimbursement_fee
+      ?? response.transactions?.derived_totals?.previous_net_reimbursement
+      ?? response.transactions?.previous_net_reimbursement,
+  );
 
   return {
     cards,
@@ -173,6 +205,12 @@ export function mapMtdDashboard(
       today: number(todayPoint?.net_sales),
       mtd: mtdSales,
       lastMonthToDate: number(netSalesCard?.previous ?? netSales.previous),
+      lastMonthTotal: number(
+        netSales.previous_full_month
+          ?? aligned.total_previous_net_sales_full_month
+          ?? previousDashboardTotals.net_sales
+          ?? previousHistoryTotal?.net_sales,
+      ),
       target,
       salesTrendPct,
       targetTrendPct: target > 0 ? (mtdSales / target) * 100 - completedPct : 0,
@@ -204,6 +242,7 @@ export function emptyMtdDashboard(view: MtdView, monthLabel: string): MtdDashboa
       today: 0,
       mtd: 0,
       lastMonthToDate: 0,
+      lastMonthTotal: 0,
       target: 0,
       salesTrendPct: 0,
       targetTrendPct: 0,
