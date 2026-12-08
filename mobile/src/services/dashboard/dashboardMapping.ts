@@ -182,22 +182,28 @@ export function mapMtdDashboard(
     year: response.year,
   };
   const globalSnapshot = response.snapshotView === "global";
-  const globalRefreshTimestamp = response.snapshotView === "global" && response.lastUpdatedAt
+  const refreshTimestamp = response.lastUpdatedAt
     ? new Date(response.lastUpdatedAt)
     : null;
-  const globalRefreshParts = globalRefreshTimestamp && Number.isFinite(globalRefreshTimestamp.getTime())
+  const refreshTimeZone = globalSnapshot ? "America/Los_Angeles" : ({
+    uk: "Europe/London",
+    us: "America/Los_Angeles",
+    ca: "America/Toronto",
+    global: "America/Los_Angeles",
+  } satisfies Record<MtdView, string>)[view];
+  const refreshParts = refreshTimestamp && Number.isFinite(refreshTimestamp.getTime())
     ? new Intl.DateTimeFormat("en-CA", {
-      timeZone: "America/Los_Angeles",
+      timeZone: refreshTimeZone,
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
-    }).formatToParts(globalRefreshTimestamp)
+    }).formatToParts(refreshTimestamp)
     : [];
-  const globalRefreshDate = globalRefreshParts.length
-    ? `${globalRefreshParts.find((part) => part.type === "year")?.value ?? "0000"}-${globalRefreshParts.find((part) => part.type === "month")?.value ?? "00"}-${globalRefreshParts.find((part) => part.type === "day")?.value ?? "00"}`
+  const refreshDate = refreshParts.length
+    ? `${refreshParts.find((part) => part.type === "year")?.value ?? "0000"}-${refreshParts.find((part) => part.type === "month")?.value ?? "00"}-${refreshParts.find((part) => part.type === "day")?.value ?? "00"}`
     : null;
-  const chartAsOf = globalRefreshDate?.slice(0, 7) === period.asOf.slice(0, 7)
-    ? (globalRefreshDate < period.asOf ? globalRefreshDate : period.asOf)
+  const chartAsOf = refreshDate?.slice(0, 7) === period.asOf.slice(0, 7)
+    ? (refreshDate < period.asOf ? refreshDate : period.asOf)
     : period.asOf;
   const metrics = cardMetricsFor(view, response);
   const aligned = response.liveBi?.[`aligned_totals_${view}`]

@@ -476,24 +476,14 @@ function DailySalesChart({
         <View style={styles.chartCard}>
             <View style={styles.chartHeader}>
                 <Text style={styles.chartTitle}>Performance Trend</Text>
-                <View style={styles.chartMetricToggle}>
-                    <TouchableOpacity
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: metric === "net_sales" }}
-                        onPress={() => setMetric("net_sales")}
-                        style={[styles.chartMetricOption, metric === "net_sales" && styles.chartMetricOptionActive]}
-                    >
-                        <Text style={[styles.chartMetricText, metric === "net_sales" && styles.chartMetricTextActive]}>Net Sales</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: metric === "quantity" }}
-                        onPress={() => setMetric("quantity")}
-                        style={[styles.chartMetricOption, metric === "quantity" && styles.chartMetricOptionActive]}
-                    >
-                        <Text style={[styles.chartMetricText, metric === "quantity" && styles.chartMetricTextActive]}>Units</Text>
-                    </TouchableOpacity>
-                </View>
+                <SegmentedToggle
+                    value={metric}
+                    options={[
+                        { value: "net_sales", label: "Net Sales" },
+                        { value: "quantity", label: "Units" },
+                    ]}
+                    onChange={setMetric}
+                />
             </View>
 
             <View style={styles.chartLegend}>
@@ -1143,11 +1133,6 @@ const styles = StyleSheet.create({
         marginBottom: 7,
     },
     chartTitle: { fontSize: 15, fontWeight: "700", color: COLORS.darkText, flexShrink: 1 },
-    chartMetricToggle: { flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 8, padding: 2 },
-    chartMetricOption: { minHeight: 27, justifyContent: "center", paddingHorizontal: 7, borderRadius: 6 },
-    chartMetricOptionActive: { backgroundColor: COLORS.green },
-    chartMetricText: { color: COLORS.darkText, fontSize: 9 },
-    chartMetricTextActive: { color: COLORS.white, fontWeight: "700" },
     chartLegend: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 12, marginBottom: 4 },
     chartLegendOption: { flexDirection: "row", alignItems: "center", gap: 4, maxWidth: "50%" },
     chartLegendBox: { width: 13, height: 13, alignItems: "center", justifyContent: "center", borderWidth: 1, borderRadius: 4 },
