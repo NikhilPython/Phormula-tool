@@ -1,5 +1,5 @@
 // src/app/(tabs)/dashboard.tsx
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
     View,
     StyleSheet,
@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import { Text } from "../../components/typography";
 import AmazonStatCard from "../../components/dashboard/AmazonStatCard";
+import PnlBreakdown from "../../components/dashboard/PnlBreakdown";
 import SegmentedToggle from "../../components/ui/SegmentedToggle";
 import { Ionicons } from "@expo/vector-icons";
 import DashboardHeader from "../../components/navigation/DashboardHeader";
@@ -44,6 +45,7 @@ import {
     type MtdDashboardData,
     type TargetData,
 } from "../../services/dashboard/dashboardMapping";
+import { mapPnlDashboard } from "../../services/dashboard/pnlMapping";
 
 /* =========================================================
    FORMATTERS
@@ -670,6 +672,8 @@ export default function DashboardScreen() {
     const [selectedStartDay, setSelectedStartDay] = useState<number | null>(null);
     const [selectedEndDay, setSelectedEndDay] = useState<number | null>(null);
     const [globalMtdView, setGlobalMtdView] = useState<"global" | "uk" | "us">("global");
+    const [activeDashboardTab, setActiveDashboardTab] = useState<"MTD Sales" | "P&L Breakdown">("MTD Sales");
+    const [pnlComparisonPeriod, setPnlComparisonPeriod] = useState<"mtd" | "last30">("mtd");
 
     const loadDashboard = useCallback(async (signal?: AbortSignal) => {
         if (!token) {
@@ -755,6 +759,7 @@ export default function DashboardScreen() {
         setGlobalMtdView("global");
         setSelectedStartDay(null);
         setSelectedEndDay(null);
+        setPnlComparisonPeriod("mtd");
     }, [view]);
 
     useEffect(() => {
@@ -787,6 +792,14 @@ export default function DashboardScreen() {
         ? mapMtdDashboardRange(sourceDashboardData, selectedStartDay, selectedEndDay)
         : sourceDashboardData;
     const dashboardData = countrySelectedData ?? rangeDashboardData;
+    const pnlScope = view === "global" ? globalMtdView : view;
+    const pnlLast30Available = Boolean(savedResponse?.last30Bi?.aligned_totals);
+    const pnlDashboardData = useMemo(
+        () => savedResponse && dataView === view
+            ? mapPnlDashboard(savedResponse, view, pnlScope, pnlComparisonPeriod)
+            : null,
+        [savedResponse, dataView, view, pnlScope, pnlComparisonPeriod],
+    );
     const displayedCards = dashboardData.cards;
     const cardsCurrency = dashboardData.currency;
     const asOfDay = Number(sourceDashboardData.asOf.slice(8, 10)) || new Date().getDate();
@@ -834,8 +847,9 @@ export default function DashboardScreen() {
                     selectedCountry={view}
                     onCountryChange={setView}
                     userName={userName}
-                    activeItem="MTD Sales"
+                    activeItem={activeDashboardTab}
                     activeSection="LIVE DASHBOARD"
+                    onDashboardTabChange={setActiveDashboardTab}
                 />
 
                 {/* ---------- Dashboard title and refresh ---------- */}
@@ -870,6 +884,19 @@ export default function DashboardScreen() {
                     </View>
                 </View>
 
+                <View style={styles.dashboardTabSelector}>
+                    <SegmentedToggle
+                        value={activeDashboardTab}
+                        options={[
+                            { value: "MTD Sales", label: "MTD Sales" },
+                            { value: "P&L Breakdown", label: "P&L Breakdown" },
+                        ]}
+                        onChange={setActiveDashboardTab}
+                    />
+                </View>
+
+                {activeDashboardTab === "MTD Sales" ? (
+                    <>
                 {/* ---------- MTD Sales card group ---------- */}
                 <View style={styles.mtdSalesContainer}>
                     <View style={styles.mtdSalesHeader}>
@@ -963,6 +990,41 @@ export default function DashboardScreen() {
                     previousMonthLabel={dashboardData.previousMonthLabel}
                     currentMonthLabel={periodTitle}
                 />
+                    </>
+                ) : (
+                    <>
+                        <View style={styles.pnlScopeControls}>
+                            {view === "global" && (
+                                <SegmentedToggle
+                                    value={globalMtdView}
+                                    options={[
+                                        { value: "global", label: "Global" },
+                                        { value: "uk", label: "UK" },
+                                        { value: "us", label: "US" },
+                                    ]}
+                                    onChange={setGlobalMtdView}
+                                />
+                            )}
+                            {pnlLast30Available && (
+                                <SegmentedToggle
+                                    value={pnlComparisonPeriod}
+                                    options={[
+                                        { value: "mtd", label: "MTD" },
+                                        { value: "last30", label: "Last 30 days" },
+                                    ]}
+                                    onChange={setPnlComparisonPeriod}
+                                />
+                            )}
+                        </View>
+                        {pnlDashboardData ? (
+                            <PnlBreakdown data={pnlDashboardData} loading={loading} countryLabel={pnlScope === "global" ? "Global" : pnlScope.toUpperCase()} />
+                        ) : (
+                            <View style={styles.pnlLoadingCard}>
+                                {loading ? <ActivityIndicator color={COLORS.green} size="large" /> : <Text style={styles.warningText}>P&L data is unavailable in the saved dashboard.</Text>}
+                            </View>
+                        )}
+                    </>
+                )}
             </ScrollView>
 
         </View>
@@ -997,6 +1059,9 @@ const styles = StyleSheet.create({
     refreshButtonText: { color: COLORS.white, fontSize: 12, fontWeight: "700" },
     lastUpdated: { flexShrink: 1, textAlign: "right", color: COLORS.mutedText, fontSize: 10 },
     /* view selector */
+    dashboardTabSelector: { marginBottom: 12, alignItems: "flex-start" },
+    pnlScopeControls: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 10 },
+    pnlLoadingCard: { minHeight: 190, alignItems: "center", justifyContent: "center", padding: 16, borderRadius: 14, backgroundColor: COLORS.bgCard, borderWidth: 1, borderColor: COLORS.lightGray },
     /* stat cards grid (2 columns) */
     cardsGrid: {
         flexDirection: "row",

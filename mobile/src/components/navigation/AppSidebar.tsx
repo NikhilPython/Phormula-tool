@@ -23,6 +23,7 @@ type AppSidebarProps = {
   onCountryChange: (country: MtdView) => void;
   activeItem?: string;
   activeSection?: string;
+  onDashboardTabChange?: (tab: "MTD Sales" | "P&L Breakdown") => void;
 };
 
 const COUNTRY_LABEL: Record<MtdView, string> = {
@@ -58,6 +59,7 @@ export default function AppSidebar({
   onCountryChange,
   activeItem = "MTD Sales",
   activeSection = "LIVE DASHBOARD",
+  onDashboardTabChange,
 }: AppSidebarProps) {
   const { token } = useAuth();
   const { isOpen, open, close } = useSidebarDrawer();
@@ -212,7 +214,12 @@ export default function AppSidebar({
                         key={itemKey}
                         accessibilityRole="button"
                         accessibilityState={{ selected: isCurrent }}
-                        onPress={() => undefined}
+                        onPress={() => {
+                          if (section.title === "LIVE DASHBOARD" && (item === "MTD Sales" || item === "P&L Breakdown")) {
+                            close();
+                            onDashboardTabChange?.(item);
+                          }
+                        }}
                         onHoverIn={() => setHoveredItem(itemKey)}
                         onHoverOut={() => setHoveredItem(null)}
                         style={({ pressed }) => [

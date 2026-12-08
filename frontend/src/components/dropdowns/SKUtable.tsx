@@ -3559,9 +3559,9 @@ const SKUtable: React.FC<SKUtableProps> = ({
   const TOTAL_ROW_HEIGHT = 52;
   const SUMMARY_ROW_HEIGHT = 48;
   const COLLAPSED_SUMMARY_ROW_COUNT = isUsCountry && !isUkCountry ? 12 : 11;
-  const MONTH_WISE_TABLE_HEIGHT = 436;
-
-  const scrollViewportHeight = isMonthWiseView && !noDataFound ? MONTH_WISE_TABLE_HEIGHT : undefined;
+  // Month-wise tables grow to fit their rows, avoiding a nested vertical
+  // scrollbar inside the P&L section.
+  const scrollViewportHeight = undefined;
   const shouldScrollProductTable = !isMonthWiseView && dataRowCount > COLLAPSED_VISIBLE_ROWS;
 
   const productTableMaxHeight =

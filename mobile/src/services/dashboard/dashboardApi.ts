@@ -7,6 +7,7 @@ export type MtdDashboardApiResponse = {
   lastUpdatedAt?: string | null;
   transactions: Record<string, any>;
   liveBi: Record<string, any> | null;
+  last30Bi?: Record<string, any> | null;
   previousSkuwiseGlobalData?: Record<string, any> | null;
   targetSummary: Record<string, any> | null;
   liveBiError: string | null;
@@ -147,6 +148,7 @@ async function fetchSavedSnapshot(
       lastUpdatedAt: refreshTimestamp,
       transactions,
       liveBi,
+      last30Bi: payload.last30BiPayload ?? null,
       previousSkuwiseGlobalData: payload.previousSkuwiseGlobalData ?? null,
       targetSummary: targetSummary ? { data: targetSummary } : null,
       liveBiError: liveBi ? null : "Saved dashboard has no MTD trend data.",

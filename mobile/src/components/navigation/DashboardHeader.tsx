@@ -12,6 +12,7 @@ type DashboardHeaderProps = {
   userName: string;
   activeItem?: string;
   activeSection?: string;
+  onDashboardTabChange?: (tab: "MTD Sales" | "P&L Breakdown") => void;
 };
 
 export default function DashboardHeader({
@@ -20,6 +21,7 @@ export default function DashboardHeader({
   userName,
   activeItem = "MTD Sales",
   activeSection = "LIVE DASHBOARD",
+  onDashboardTabChange,
 }: DashboardHeaderProps) {
   const displayName = userName.trim() || "there";
   const initials = displayName
@@ -53,6 +55,7 @@ export default function DashboardHeader({
             onCountryChange={onCountryChange}
             activeItem={activeItem}
             activeSection={activeSection}
+            onDashboardTabChange={onDashboardTabChange}
           />
         </View>
       </View>
