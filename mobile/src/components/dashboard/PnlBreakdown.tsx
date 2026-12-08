@@ -207,34 +207,69 @@ function makeOthers(rows: PnlRow[]): PnlRow {
   return { ...row, sku: "OTHERS", product_name: "Others", isTotal: false, isOthers: true };
 }
 
-function DonutChart({ rows, previousRows, mode, currency }: { rows: PnlRow[]; previousRows: PnlRow[]; mode: PieMode; currency: PnlDashboardData["currency"] }) {
+function PieChart({ rows, previousRows, mode, currency, pieRowsByMode, globalView }: {
+  rows: PnlRow[];
+  previousRows: PnlRow[];
+  mode: PieMode;
+  currency: PnlDashboardData["currency"];
+  pieRowsByMode?: PnlDashboardData["pieRowsByMode"];
+  globalView: boolean;
+}) {
   const colors = ["#FDD36F", "#B75A5A", "#ED9F50", "#C49466", "#3A8EA4", "#B8C78C"];
+  const chartRows = pieRowsByMode?.[mode] ?? rows;
   const valueKey: keyof PnlRow = mode === "net_sales" ? "net_sales" : mode === "cm1" ? "profit" : "cm2_profit";
   const slices = useMemo(() => {
     const previousBySku = new Map<string, PnlRow>(previousRows
       .filter((row) => !row.isTotal && row.sku)
       .map((row) => [row.sku.trim().toUpperCase(), row] as const));
-    const valid = rows
-      .filter((row) => !row.isTotal && !row.isOthers && row.product_name)
+    const nameKey = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ");
+    const previousByName = new Map<string, PnlRow>(previousRows
+      .filter((row) => !row.isTotal && row.product_name && !["total", "grand total"].includes(nameKey(row.product_name)) && !["TOTAL", "GRAND_TOTAL", "TOTAL_SEGMENT"].includes(row.sku.trim().toUpperCase()))
+      .map((row) => [nameKey(row.product_name), row] as const));
+    const valid = chartRows
+      .filter((row) => !row.isTotal && row.product_name && !["total", "grand total"].includes(nameKey(row.product_name)) && !["TOTAL", "GRAND_TOTAL", "TOTAL_SEGMENT"].includes(row.sku.trim().toUpperCase()))
       .map((row) => {
-        const previous = previousBySku.get(row.sku.trim().toUpperCase());
+        const previous = previousBySku.get(row.sku.trim().toUpperCase()) ?? previousByName.get(nameKey(row.product_name));
         const currentValue = Number(row[valueKey]) || 0;
-        const previousValue = Number(previous?.[valueKey] ?? (mode === "net_sales" ? row.previous_net_sales : 0)) || 0;
+        let previousValue: number;
+        if (mode === "cm2" && row.previous_cm2_profit != null) {
+          previousValue = row.previous_cm2_profit;
+        } else if (globalView && mode === "net_sales" && row.previous_net_sales != null) {
+          previousValue = row.previous_net_sales;
+        } else if (!globalView && mode === "cm2" && row.previous_profit != null) {
+          previousValue = row.previous_profit;
+        } else if (previous) {
+          previousValue = Number(previous[valueKey]) || 0;
+          if (globalView && mode === "cm2" && previousValue === 0) previousValue = Number(previous.profit) || 0;
+        } else {
+          previousValue = mode === "net_sales"
+            ? Number(row.previous_net_sales) || 0
+            : mode === "cm1"
+              ? Number(row.previous_profit) || 0
+              : Number(row.previous_cm2_profit) || (globalView ? Number(row.previous_profit) || 0 : 0);
+        }
         return { row, currentValue, previousValue, chartValue: Math.abs(currentValue) };
       })
       .filter((item) => item.currentValue !== 0 || item.previousValue !== 0);
-    const sorted = [...valid].sort((a, b) => b.chartValue - a.chartValue);
-    const totalChartValue = sorted.reduce((sum, item) => sum + item.chartValue, 0);
-    if (!sorted.length) return [];
+    if (!valid.length) return [];
+    const existingOthers = valid.filter((item) => item.row.isOthers || nameKey(item.row.product_name) === "others");
+    const products = valid.filter((item) => !item.row.isOthers && nameKey(item.row.product_name) !== "others");
+    const rankValue = (item: typeof valid[number]) => mode === "cm2"
+      ? item.currentValue > 0 ? item.currentValue : 0
+      : Math.abs(item.currentValue);
+    const sorted = [...products].sort((a, b) => rankValue(b) - rankValue(a) || b.chartValue - a.chartValue);
+    const totalRankValue = sorted.reduce((sum, item) => sum + rankValue(item), 0) || 1;
+    const totalChartValue = valid.reduce((sum, item) => sum + item.chartValue, 0);
     let cumulative = 0;
-    const visible: typeof sorted = [];
-    const otherRows: typeof sorted = [];
-    sorted.forEach((item, index) => {
-      if (index < 5 || cumulative < totalChartValue * 0.8) {
-        visible.push(item);
-        cumulative += item.chartValue;
-      } else otherRows.push(item);
-    });
+    let cutoff = 0;
+    for (let index = 0; index < sorted.length; index += 1) {
+      cumulative += rankValue(sorted[index]);
+      cutoff = index + 1;
+      if (cumulative / totalRankValue >= 0.8) break;
+    }
+    const keepCount = Math.min(sorted.length, Math.max(5, cutoff));
+    const visible = sorted.slice(0, keepCount);
+    const otherRows = [...sorted.slice(keepCount), ...existingOthers];
     const result = visible.map((item) => ({
       row: item.row,
       value: item.currentValue,
@@ -255,11 +290,10 @@ function DonutChart({ rows, previousRows, mode, currency }: { rows: PnlRow[]; pr
       });
     }
     return result;
-  }, [rows, previousRows, valueKey, mode]);
+  }, [chartRows, previousRows, valueKey, mode, globalView]);
   const cx = 90;
   const cy = 90;
   const radius = 64;
-  const inner = 39;
   let angle = -Math.PI / 2;
   const paths = slices.map((slice, index) => {
     const sweep = (slice.pct / 100) * Math.PI * 2;
@@ -269,45 +303,47 @@ function DonutChart({ rows, previousRows, mode, currency }: { rows: PnlRow[]; pr
     const y1 = cy + radius * Math.sin(angle);
     const x2 = cx + radius * Math.cos(end);
     const y2 = cy + radius * Math.sin(end);
-    const ix2 = cx + inner * Math.cos(end);
-    const iy2 = cy + inner * Math.sin(end);
-    const ix1 = cx + inner * Math.cos(angle);
-    const iy1 = cy + inner * Math.sin(angle);
     const large = sweep > Math.PI ? 1 : 0;
-    const path = `M ${x1} ${y1} A ${radius} ${radius} 0 ${large} 1 ${x2} ${y2} L ${ix2} ${iy2} A ${inner} ${inner} 0 ${large} 0 ${ix1} ${iy1} Z`;
+    const path = `M ${cx} ${cy} L ${x1} ${y1} A ${radius} ${radius} 0 ${large} 1 ${x2} ${y2} Z`;
     angle = end;
     return <Path key={`${slice.row.sku}-${index}`} d={path} fill={colors[index % colors.length]} />;
   });
+  const contributionRows = [slices.slice(0, 2), slices.slice(2, 4), slices.slice(4, 6)].filter((row) => row.length > 0);
   const total = slices.reduce((sum, slice) => sum + slice.chartValue, 0);
   return (
     <View style={styles.contributionBody}>
-      <View style={styles.contributionDonut}>
-        <Svg width={180} height={180} viewBox="0 0 180 180">
+      <View style={styles.contributionPie}>
+        <Svg width={200} height={200} viewBox="0 0 180 180">
           {paths}
           {!total && <Circle cx={cx} cy={cy} r={radius} fill="#E8ECEA" />}
-          <Circle cx={cx} cy={cy} r={inner - 1} fill="#FFFFFF" />
-          <SvgText x={cx} y={cy - 2} textAnchor="middle" fontSize={10} fill="#7B8580">{total ? "Total" : "No data"}</SvgText>
-          {total > 0 && <SvgText x={cx} y={cy + 14} textAnchor="middle" fontSize={12} fontWeight="700" fill="#25332E">{moneyText(total, currency)}</SvgText>}
         </Svg>
       </View>
       <View style={styles.contributionGrid}>
-        {slices.map((slice, index) => {
-          const delta = slice.previousValue === 0 ? null : ((slice.value - slice.previousValue) / Math.abs(slice.previousValue)) * 100;
-          const deltaLabel = delta == null ? "—" : `${delta > 0 ? "▲ " : delta < 0 ? "▼ " : "■ "}${Math.abs(delta).toFixed(2)}%`;
-          return (
-            <View style={styles.contributionTileCell} key={`${slice.row.sku}-${index}`}>
-              <View style={styles.contributionTile}>
-                <View style={styles.contributionTileNameRow}>
-                  <View style={[styles.legendDot, { backgroundColor: colors[index % colors.length] }]} />
-                  <Text style={styles.contributionTileName} numberOfLines={2}>{slice.row.product_name}</Text>
+        {contributionRows.map((row, rowIndex) => (
+          <View key={`contribution-row-${rowIndex}`} style={styles.contributionGridRow}>
+            {row.map((slice, columnIndex) => {
+              const index = rowIndex * 2 + columnIndex;
+              const apiDelta = mode === "net_sales" && pieRowsByMode?.net_sales
+                ? slice.row.net_sales_delta_percentage
+                : null;
+              const delta = apiDelta != null ? apiDelta : slice.previousValue === 0 ? null : ((slice.value - slice.previousValue) / Math.abs(slice.previousValue)) * 100;
+              const deltaLabel = delta == null ? "—" : `${delta > 0 ? "▲ " : delta < 0 ? "▼ " : "■ "}${Math.abs(delta).toFixed(2)}%`;
+              return (
+                <View style={styles.contributionTileCell} key={`${slice.row.sku}-${index}`}>
+                  <View style={styles.contributionTile}>
+                    <View style={styles.contributionTileNameRow}>
+                      <View style={[styles.legendDot, { backgroundColor: colors[index % colors.length] }]} />
+                      <Text style={styles.contributionTileName} numberOfLines={2}>{slice.row.product_name}</Text>
+                    </View>
+                    <Text style={styles.contributionTileValues} numberOfLines={1} adjustsFontSizeToFit>
+                      {moneyText(Math.abs(slice.value), currency)} ({Math.round(slice.pct)}%) (<Text style={{ color: delta == null ? COLORS.mutedText : delta >= 0 ? COLORS.green : COLORS.red }}>{deltaLabel}</Text>)
+                    </Text>
+                  </View>
                 </View>
-                <Text style={styles.contributionTileValues} numberOfLines={1} adjustsFontSizeToFit>
-                  {moneyText(Math.abs(slice.value), currency)} ({Math.round(slice.pct)}%) (<Text style={{ color: delta == null ? COLORS.mutedText : delta >= 0 ? COLORS.green : COLORS.red }}>{deltaLabel}</Text>)
-                </Text>
-              </View>
-            </View>
-          );
-        })}
+              );
+            })}
+          </View>
+        ))}
         {!slices.length && <Text style={styles.emptyText}>No product contribution data for this metric.</Text>}
       </View>
     </View>
@@ -488,14 +524,21 @@ export default function PnlBreakdown({ data, loading, countryLabel }: Props) {
 
       <View style={styles.sectionCard}>
         <View style={styles.sectionHeading}>
-          <View style={{ flex: 1, minWidth: 0 }}><Text style={styles.sectionTitle} numberOfLines={1}>Product Contribution</Text><Text style={styles.sectionSubtitle}>Sales and profit mix by product</Text></View>
+          <View style={{ flex: 1, minWidth: 0 }}><Text style={styles.sectionTitle} numberOfLines={1}>{pieMode === "net_sales" ? "Sales Breakdown" : pieMode === "cm1" ? "CM1 Breakdown" : "CM2 Breakdown"}</Text></View>
           <SegmentedToggle compact value={pieMode} options={[
             { value: "net_sales", label: "Net Sales" },
             { value: "cm1", label: "CM1" },
             { value: "cm2", label: "CM2" },
           ]} onChange={setPieMode} />
         </View>
-        <DonutChart rows={allRows} previousRows={data.previousRows} mode={pieMode} currency={data.currency} />
+        <PieChart
+          rows={allRows}
+          previousRows={data.previousRows}
+          mode={pieMode}
+          currency={data.currency}
+          pieRowsByMode={data.pieRowsByMode}
+          globalView={countryLabel.toLowerCase() === "global"}
+        />
       </View>
 
       <View style={styles.sectionCard}>
@@ -559,13 +602,14 @@ const styles = StyleSheet.create({
   chartLegendSwatch: { width: 9, height: 9, borderRadius: 2 },
   chartLegendText: { color: COLORS.mutedText, fontSize: 9 },
   contributionBody: { width: "100%", alignItems: "center" },
-  contributionDonut: { width: 180, height: 180, alignItems: "center", justifyContent: "center", marginBottom: 8 },
-  contributionGrid: { width: "100%", flexDirection: "row", flexWrap: "wrap", marginHorizontal: -4 },
-  contributionTileCell: { width: "33.3333%", padding: 4 },
-  contributionTile: { minHeight: 58, justifyContent: "center", alignItems: "stretch", paddingHorizontal: 3, paddingVertical: 5 },
-  contributionTileNameRow: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 26, alignSelf: "stretch" },
-  contributionTileName: { flex: 1, minWidth: 0, color: COLORS.charcoal, fontSize: 10, lineHeight: 13, fontWeight: "600" },
-  contributionTileValues: { marginTop: 2, paddingLeft: 13, color: COLORS.darkText, fontSize: 8, lineHeight: 11, fontWeight: "600", textAlign: "left", alignSelf: "stretch" },
+  contributionPie: { width: 200, height: 200, alignItems: "center", justifyContent: "center", marginBottom: 8 },
+  contributionGrid: { width: "100%", gap: 4 },
+  contributionGridRow: { width: "100%", flexDirection: "row", alignItems: "flex-start" },
+  contributionTileCell: { width: "50%", paddingHorizontal: 4 },
+  contributionTile: { minHeight: 48, justifyContent: "center", alignItems: "center", paddingHorizontal: 3, paddingVertical: 3 },
+  contributionTileNameRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, minHeight: 20, alignSelf: "stretch" },
+  contributionTileName: { flexShrink: 1, minWidth: 0, color: COLORS.charcoal, fontSize: 10, lineHeight: 13, fontWeight: "600", textAlign: "center" },
+  contributionTileValues: { marginTop: 0, color: COLORS.darkText, fontSize: 8, lineHeight: 11, fontWeight: "600", textAlign: "center", alignSelf: "stretch" },
   legendDot: { width: 7, height: 7, borderRadius: 4, flexShrink: 0 },
                           tableHeading: { flexDirection: "row", alignItems: "center", gap: 8 },
   expandButton: { width: 34, height: 34, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 8 },

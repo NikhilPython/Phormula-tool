@@ -40,11 +40,15 @@ export type PnlRow = {
   isTotal?: boolean;
   isOthers?: boolean;
   previous_net_sales?: number;
+  previous_profit?: number;
+  previous_cm2_profit?: number;
+  net_sales_delta_percentage?: number | null;
 };
 
 export type PnlDashboardData = {
   rows: PnlRow[];
   previousRows: PnlRow[];
+  pieRowsByMode?: Partial<Record<"net_sales" | "cm1" | "cm2", PnlRow[]>>;
   chartCurrentValues?: Record<string, number>;
   chartPreviousValues?: Record<string, number>;
   currency: "USD" | "GBP" | "CAD";
@@ -77,6 +81,12 @@ function rawRows(response: MtdDashboardApiResponse, view: MtdView, scope: MtdVie
     }
     const previousData = response.previousSkuwiseGlobalData ?? {};
     const transactionPrevious = transactions.previous_period?.sku_metrics;
+    if (view !== "global") {
+      return transactionPrevious
+        ?? previousData[`skuwise_items_${view}`]
+        ?? liveBi[`previous_skuwise_items_${view}`]
+        ?? [];
+    }
     return scope === "global"
       ? previousData.skuwise_items_global ?? liveBi.previous_skuwise_items_global ?? []
       : scope === "uk" || scope === "us"
@@ -110,7 +120,7 @@ function normalizeRow(raw: any, multiplier: number, uk = false): PnlRow {
   const taxAndCredits = money(raw?.tax_and_credits ?? raw?.taxes_and_credits ?? raw?.tex_and_credits ?? tax + credits);
   const quantity = num(raw?.quantity);
   const returns = num(raw?.return_quantity ?? raw?.returns_quantity ?? raw?.return_qty ?? raw?.refund_quantity);
-  const netSales = money(raw?.net_sales ?? raw?.sales);
+  const netSales = money(raw?.current_net_sales ?? raw?.net_sales_curr ?? raw?.net_sales ?? raw?.sales);
   const productSpend = money(raw?.product_spend ?? raw?.sponsored_product ?? raw?.Sponsored_Product);
   const displaySpend = money(raw?.display_spend ?? raw?.sponsored_display ?? raw?.Sponsored_Display);
   const brandSpend = money(raw?.brand_spend ?? raw?.sponsored_brand ?? raw?.display_brand ?? raw?.Sponsored_Brand ?? raw?.Display_brand);
@@ -119,11 +129,11 @@ function normalizeRow(raw: any, multiplier: number, uk = false): PnlRow {
   const fbaFees = money(raw?.fba_fees);
   const sellingFees = money(raw?.selling_fees);
   const marketplaceFees = Math.abs(money(raw?.amazon_fees ?? raw?.marketplace_fees ?? (num(raw?.fba_fees) + num(raw?.selling_fees))));
-  const profit = money(raw?.profit ?? raw?.cm1_profit);
-  const cm2 = money(raw?.total_cm2_profit ?? raw?.cm2_profit);
+  const profit = money(raw?.profit ?? raw?.cm1_profit ?? raw?.profit_curr);
+  const cm2 = money(raw?.cm2_profit_curr ?? raw?.cm2_profit ?? raw?.total_cm2_profit);
   return {
     sku: String(raw?.sku ?? "").trim(),
-    product_name: String(raw?.product_name ?? raw?.name ?? raw?.sku ?? "Product").trim(),
+    product_name: String(raw?.product_name ?? raw?.product ?? raw?.name ?? raw?.sku ?? "Product").trim(),
     quantity,
     return_quantity: returns,
     total_quantity: num(raw?.total_quantity ?? raw?.net_quantity ?? quantity - returns),
@@ -159,6 +169,18 @@ function normalizeRow(raw: any, multiplier: number, uk = false): PnlRow {
     debt_payment: money(raw?.debt_payment),
     disbursement: money(raw?.disbursement),
     isTotal: raw?.isTotal || ["TOTAL", "GRAND_TOTAL"].includes(String(raw?.sku ?? "").trim().toUpperCase()),
+    previous_net_sales: raw?.previous_net_sales != null || raw?.net_sales_prev != null
+      ? money(raw?.previous_net_sales ?? raw?.net_sales_prev)
+      : undefined,
+    previous_profit: raw?.profit_prev != null || raw?.cm1_profit_prev != null
+      ? money(raw?.profit_prev ?? raw?.cm1_profit_prev)
+      : undefined,
+    previous_cm2_profit: raw?.cm2_profit_prev != null || raw?.previous_cm2_profit != null
+      ? money(raw?.cm2_profit_prev ?? raw?.previous_cm2_profit)
+      : undefined,
+    net_sales_delta_percentage: raw?.net_sales_delta_percentage != null || raw?.deltaPct != null || raw?.delta_pct != null
+      ? num(raw?.net_sales_delta_percentage ?? raw?.deltaPct ?? raw?.delta_pct)
+      : null,
   };
 }
 
@@ -174,6 +196,26 @@ export function mapPnlDashboard(response: MtdDashboardApiResponse, view: MtdView
   const safePrevious = Array.isArray(previous) ? previous : [];
   const normalized = safeSource.map((row: any) => normalizeRow(row, multiplier, scope === "uk"));
   const normalizedPrevious = safePrevious.map((row: any) => normalizeRow(row, multiplier, scope === "uk"));
+  const globalNetSalesRows = comparisonPeriod === "mtd" && Array.isArray(response.liveBi?.compare_top5_net_sales)
+    ? response.liveBi.compare_top5_net_sales.map((row: any) => normalizeRow(row, multiplier, scope === "uk"))
+    : [];
+  const globalCm2RawRows = comparisonPeriod === "mtd"
+    ? (Array.isArray(response.liveBi?.all_action_rows) && response.liveBi.all_action_rows.length
+      ? response.liveBi.all_action_rows
+      : Array.isArray(response.liveBi?.focus_sku_rows) && response.liveBi.focus_sku_rows.length
+        ? response.liveBi.focus_sku_rows
+        : [])
+    : [];
+  const standaloneCountryCm1Rows = view !== "global" && comparisonPeriod === "mtd" && Array.isArray(response.transactions?.skuwise_items)
+    ? response.transactions.skuwise_items.map((row: any) => normalizeRow(row, multiplier, scope === "uk"))
+    : normalized;
+  const pieRowsByMode = comparisonPeriod === "mtd" && (view !== "global" || scope === "global")
+    ? {
+      ...(globalNetSalesRows.length ? { net_sales: globalNetSalesRows } : {}),
+      cm1: view !== "global" ? standaloneCountryCm1Rows : normalized,
+      ...(globalCm2RawRows.length ? { cm2: globalCm2RawRows.map((row: any) => normalizeRow(row, multiplier, scope === "uk")) } : {}),
+    }
+    : undefined;
   const currentTotalsRow = totalRow(safeSource) ?? safeSource[safeSource.length - 1] ?? {};
   const previousTotals = response.transactions?.previous_period?.totals;
   const summaryTotals = response.transactions?.totals ?? {};
@@ -236,6 +278,7 @@ export function mapPnlDashboard(response: MtdDashboardApiResponse, view: MtdView
   return {
     rows: currentTotal ? [...bodyRows, currentTotal] : bodyRows,
     previousRows: normalizedPrevious,
+    pieRowsByMode,
     chartCurrentValues,
     chartPreviousValues,
     currency: view === "global" ? "USD" : view === "ca" ? "CAD" : view === "us" ? "USD" : "GBP",
