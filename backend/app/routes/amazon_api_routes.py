@@ -4539,6 +4539,20 @@ def finances_mtd_transactions():
             float(dealsvouchar_ads_total or 0.0) + unsku_product_display_spend,
             2,
         )
+        if ui_country in {"us", "uk", "gb"}:
+            # Include any reported advertising expense not covered by
+            # Product/Display, Brand and the existing deals/voucher costs.
+            # Recompute from this request's totals so refreshes do not compound.
+            accounted_ads = (
+                abs(float(total_row["ads_spend"] or 0.0))
+                + abs(float(total_row["brand_spend"] or 0.0))
+                + abs(float(total_row["dealsvouchar_ads"] or 0.0))
+            )
+            remaining_ads = max(abs(advertising_fee_total) - accounted_ads, 0.0)
+            total_row["dealsvouchar_ads"] = round(
+                abs(float(total_row["dealsvouchar_ads"] or 0.0)) + remaining_ads,
+                2,
+            )
 
         # Other Transactions:
         # Misc Transactions (+) + Reimbursement for lost Inventory (+)

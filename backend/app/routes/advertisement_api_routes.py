@@ -1631,6 +1631,29 @@ def monthly_sp_sd_to_db(
                 # still come from the ads table because those rows may be
                 # account-level and not SKU-attributed.
                 if total_conditions:
+                    deals_total_expr = (
+                        "ABS(COALESCE(dealsvouchar_ads, 0.0)) "
+                        "+ u.product_spend + u.display_spend"
+                    )
+                    if country in ("US", "UK", "GB") and "advertising_total" in skuwise_columns:
+                        # Reconcile the reported advertising expense with the
+                        # SKU Product/Display and account Brand spend. Set the
+                        # residual instead of repeatedly adding it on refresh.
+                        # Keep existing deal fees when the components already
+                        # cover (or exceed) the reported expense.
+                        deals_total_expr = """
+                            CASE WHEN ABS(COALESCE(advertising_total, 0.0)) > 0
+                            THEN GREATEST(
+                                ABS(COALESCE(dealsvouchar_ads, 0.0)),
+                                ABS(COALESCE(advertising_total, 0.0))
+                                - ABS(s.product_spend)
+                                - ABS(s.display_spend)
+                                - ABS(t.brand_spend)
+                            )
+                            ELSE ABS(COALESCE(dealsvouchar_ads, 0.0))
+                                 + u.product_spend + u.display_spend
+                            END
+                        """
                     db.session.execute(text(f"""
                         WITH sku_ad_totals AS (
                             SELECT
@@ -1686,11 +1709,7 @@ def monthly_sp_sd_to_db(
                             product_spend = s.product_spend,
                             display_spend = s.display_spend,
                             brand_spend = t.brand_spend,
-                            dealsvouchar_ads = ROUND((
-                                ABS(COALESCE(dealsvouchar_ads, 0.0))
-                                + u.product_spend
-                                + u.display_spend
-                            )::numeric, 2),
+                            dealsvouchar_ads = ROUND(({deals_total_expr})::numeric, 2),
                             ad_type = CASE
                                 WHEN s.product_spend <> 0
                                  AND s.display_spend <> 0
