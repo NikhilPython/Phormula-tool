@@ -278,6 +278,7 @@ function DonutChart({ rows, previousRows, mode, currency }: { rows: PnlRow[]; pr
     angle = end;
     return <Path key={`${slice.row.sku}-${index}`} d={path} fill={colors[index % colors.length]} />;
   });
+  const contributionRows = [slices.slice(0, 2), slices.slice(2, 4), slices.slice(4, 6)].filter((row) => row.length > 0);
   const total = slices.reduce((sum, slice) => sum + slice.chartValue, 0);
   return (
     <View style={styles.contributionBody}>
@@ -291,23 +292,28 @@ function DonutChart({ rows, previousRows, mode, currency }: { rows: PnlRow[]; pr
         </Svg>
       </View>
       <View style={styles.contributionGrid}>
-        {slices.map((slice, index) => {
-          const delta = slice.previousValue === 0 ? null : ((slice.value - slice.previousValue) / Math.abs(slice.previousValue)) * 100;
-          const deltaLabel = delta == null ? "—" : `${delta > 0 ? "▲ " : delta < 0 ? "▼ " : "■ "}${Math.abs(delta).toFixed(2)}%`;
-          return (
-            <View style={styles.contributionTileCell} key={`${slice.row.sku}-${index}`}>
-              <View style={styles.contributionTile}>
-                <View style={styles.contributionTileNameRow}>
-                  <View style={[styles.legendDot, { backgroundColor: colors[index % colors.length] }]} />
-                  <Text style={styles.contributionTileName} numberOfLines={2}>{slice.row.product_name}</Text>
+        {contributionRows.map((row, rowIndex) => (
+          <View key={`contribution-row-${rowIndex}`} style={styles.contributionGridRow}>
+            {row.map((slice, columnIndex) => {
+              const index = rowIndex * 2 + columnIndex;
+              const delta = slice.previousValue === 0 ? null : ((slice.value - slice.previousValue) / Math.abs(slice.previousValue)) * 100;
+              const deltaLabel = delta == null ? "—" : `${delta > 0 ? "▲ " : delta < 0 ? "▼ " : "■ "}${Math.abs(delta).toFixed(2)}%`;
+              return (
+                <View style={styles.contributionTileCell} key={`${slice.row.sku}-${index}`}>
+                  <View style={styles.contributionTile}>
+                    <View style={styles.contributionTileNameRow}>
+                      <View style={[styles.legendDot, { backgroundColor: colors[index % colors.length] }]} />
+                      <Text style={styles.contributionTileName} numberOfLines={2}>{slice.row.product_name}</Text>
+                    </View>
+                    <Text style={styles.contributionTileValues} numberOfLines={1} adjustsFontSizeToFit>
+                      {moneyText(Math.abs(slice.value), currency)} ({Math.round(slice.pct)}%) (<Text style={{ color: delta == null ? COLORS.mutedText : delta >= 0 ? COLORS.green : COLORS.red }}>{deltaLabel}</Text>)
+                    </Text>
+                  </View>
                 </View>
-                <Text style={styles.contributionTileValues} numberOfLines={1} adjustsFontSizeToFit>
-                  {moneyText(Math.abs(slice.value), currency)} ({Math.round(slice.pct)}%) (<Text style={{ color: delta == null ? COLORS.mutedText : delta >= 0 ? COLORS.green : COLORS.red }}>{deltaLabel}</Text>)
-                </Text>
-              </View>
-            </View>
-          );
-        })}
+              );
+            })}
+          </View>
+        ))}
         {!slices.length && <Text style={styles.emptyText}>No product contribution data for this metric.</Text>}
       </View>
     </View>
@@ -560,12 +566,13 @@ const styles = StyleSheet.create({
   chartLegendText: { color: COLORS.mutedText, fontSize: 9 },
   contributionBody: { width: "100%", alignItems: "center" },
   contributionDonut: { width: 180, height: 180, alignItems: "center", justifyContent: "center", marginBottom: 8 },
-  contributionGrid: { width: "100%", flexDirection: "row", flexWrap: "wrap", marginHorizontal: -4 },
-  contributionTileCell: { width: "33.3333%", padding: 4 },
-  contributionTile: { minHeight: 58, justifyContent: "center", alignItems: "stretch", paddingHorizontal: 3, paddingVertical: 5 },
-  contributionTileNameRow: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 26, alignSelf: "stretch" },
-  contributionTileName: { flex: 1, minWidth: 0, color: COLORS.charcoal, fontSize: 10, lineHeight: 13, fontWeight: "600" },
-  contributionTileValues: { marginTop: 2, paddingLeft: 13, color: COLORS.darkText, fontSize: 8, lineHeight: 11, fontWeight: "600", textAlign: "left", alignSelf: "stretch" },
+  contributionGrid: { width: "100%", gap: 4 },
+  contributionGridRow: { width: "100%", flexDirection: "row", alignItems: "flex-start" },
+  contributionTileCell: { width: "50%", paddingHorizontal: 4 },
+  contributionTile: { minHeight: 48, justifyContent: "center", alignItems: "center", paddingHorizontal: 3, paddingVertical: 3 },
+  contributionTileNameRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, minHeight: 20, alignSelf: "stretch" },
+  contributionTileName: { flexShrink: 1, minWidth: 0, color: COLORS.charcoal, fontSize: 10, lineHeight: 13, fontWeight: "600", textAlign: "center" },
+  contributionTileValues: { marginTop: 0, color: COLORS.darkText, fontSize: 8, lineHeight: 11, fontWeight: "600", textAlign: "center", alignSelf: "stretch" },
   legendDot: { width: 7, height: 7, borderRadius: 4, flexShrink: 0 },
                           tableHeading: { flexDirection: "row", alignItems: "center", gap: 8 },
   expandButton: { width: 34, height: 34, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 8 },
