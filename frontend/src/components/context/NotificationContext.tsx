@@ -4,7 +4,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import type { DashboardActionItem } from "@/components/dashboard/DashboardActionItemsTab";
-import { getActionItemsHref, loadDashboardActionItems } from "@/lib/dashboard/actionItems";
+import { decodeJwtUserId, getActionItemsHref, loadDashboardActionItems } from "@/lib/dashboard/actionItems";
+import { displayActionHistory, markActionTaken, reconcileActionHistory, type ActionHistory } from "@/lib/dashboard/actionLifecycle";
 
 type ActionSnapshot = {
   items: DashboardActionItem[];
@@ -14,12 +15,21 @@ type ActionSnapshot = {
 };
 
 type NotificationContextType = ActionSnapshot & {
+  resolvedItems: DashboardActionItem[];
+  setActionTaken: (item: DashboardActionItem, taken: boolean) => void;
+  verifyDashboardActions: (href: string, items: DashboardActionItem[], checks: string[], checkedAt: number) => void;
   publishDashboardActions: (snapshot: ActionSnapshot) => void;
   refreshNotifications: () => Promise<void>;
 };
 
 const NotificationContext = createContext<NotificationContextType | undefined>(undefined);
 const EMPTY_ITEMS: DashboardActionItem[] = [];
+const EMPTY_HISTORY: ActionHistory = {};
+
+function actionHistoryKey(href: string) {
+  const userId = decodeJwtUserId(localStorage.getItem("jwtToken") ?? "");
+  return userId ? `dashboard-action-status:v1:${userId}:${href.toLowerCase()}` : null;
+}
 const MARKETPLACES: Record<string, { country: string; timeZone: string }> = {
   uk: { country: "uk", timeZone: "Europe/London" },
   us: { country: "us", timeZone: "America/Los_Angeles" },
@@ -47,6 +57,8 @@ export function NotificationProvider({
   const [dashboard, setDashboard] = useState<(ActionSnapshot & { pathname: string }) | null>(null);
   const [standalone, setStandalone] = useState<(ActionSnapshot & { scope: string }) | null>(null);
   const requestRef = useRef<AbortController | null>(null);
+  const historyCache = useRef<Record<string, ActionHistory>>({});
+  const [storedHistory, setStoredHistory] = useState<{ href: string; history: ActionHistory } | null>(null);
   const { country, timeZone } = MARKETPLACES[countryName?.toLowerCase() ?? ""] ?? MARKETPLACES.uk;
   const currentDate = useMemo(() => new Intl.DateTimeFormat("en-US", {
     timeZone, month: "long", day: "numeric", year: "numeric",
@@ -56,6 +68,28 @@ export function NotificationProvider({
   const currentDay = currentDate.find((part) => part.type === "day")?.value ?? "";
   const scope = `${country}:${month}:${year}:${homeCurrency ?? "USD"}`;
   const viewAllHref = getActionItemsHref(country, month, year);
+
+  const updateHistory = useCallback((href: string, update?: (history: ActionHistory) => ActionHistory) => {
+    const key = actionHistoryKey(href);
+    if (!key) return;
+    let history = historyCache.current[key] ?? EMPTY_HISTORY;
+    try {
+      const saved = localStorage.getItem(key);
+      if (saved) history = JSON.parse(saved) ?? EMPTY_HISTORY;
+    } catch {
+      // Keep the current browser session usable when storage is unavailable.
+    }
+    const next = update ? update(history) : history;
+    historyCache.current[key] = next;
+    if (next !== history) {
+      try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* use the session copy */ }
+    }
+    setStoredHistory({ href, history: next });
+  }, []);
+
+  const verifyDashboardActions = useCallback((href: string, items: DashboardActionItem[], checks: string[], checkedAt: number) => {
+    updateHistory(href, (history) => reconcileActionHistory(history, items, checks, checkedAt, Date.now()));
+  }, [updateHistory]);
 
   const publishDashboardActions = useCallback((snapshot: ActionSnapshot) => {
     if (pathname) setDashboard({ ...snapshot, pathname });
@@ -74,9 +108,13 @@ export function NotificationProvider({
       items: previous?.scope === scope ? previous.items : EMPTY_ITEMS,
     }));
     const params = new URLSearchParams({ country_key: country, month_name: month, year, start_day: "1", end_day: currentDay });
+    const checkedAt = Date.now();
     try {
-      const { items } = await loadDashboardActionItems({ params, token, signal: controller.signal, homeCurrency });
-      if (!controller.signal.aborted) setStandalone({ scope, items, viewAllHref, loading: false });
+      const { items, verified_action_ids } = await loadDashboardActionItems({ params, token, signal: controller.signal, homeCurrency });
+      if (!controller.signal.aborted) {
+        verifyDashboardActions(viewAllHref, items, verified_action_ids, checkedAt);
+        setStandalone({ scope, items, viewAllHref, loading: false });
+      }
     } catch {
       if (!controller.signal.aborted) {
         setStandalone((previous) => ({
@@ -86,7 +124,7 @@ export function NotificationProvider({
         }));
       }
     }
-  }, [isDashboard, isPreview, country, month, year, currentDay, scope, viewAllHref, homeCurrency]);
+  }, [isDashboard, isPreview, country, month, year, currentDay, scope, viewAllHref, homeCurrency, verifyDashboardActions]);
 
   useEffect(() => {
     void refreshNotifications();
@@ -98,14 +136,26 @@ export function NotificationProvider({
     : isDashboard
       ? dashboard?.pathname === pathname ? dashboard : null
       : standalone?.scope === scope ? standalone : null;
+  const activeHref = snapshot?.viewAllHref ?? viewAllHref;
+  useEffect(() => {
+    if (!isPreview) updateHistory(activeHref);
+  }, [activeHref, isPreview, updateHistory]);
+
+  const history = !isPreview && storedHistory?.href === activeHref ? storedHistory.history : EMPTY_HISTORY;
+  const setActionTaken = useCallback((item: DashboardActionItem, taken: boolean) => {
+    updateHistory(activeHref, (previous) => markActionTaken(previous, item, taken, Date.now()));
+  }, [activeHref, updateHistory]);
+
   const value = useMemo(() => ({
-    items: snapshot?.items ?? EMPTY_ITEMS,
-    viewAllHref: snapshot?.viewAllHref ?? viewAllHref,
+    ...displayActionHistory(snapshot?.items ?? EMPTY_ITEMS, history),
+    viewAllHref: activeHref,
     loading: snapshot?.loading ?? false,
     error: snapshot?.error,
     publishDashboardActions,
+    verifyDashboardActions,
+    setActionTaken,
     refreshNotifications,
-  }), [snapshot, viewAllHref, publishDashboardActions, refreshNotifications]);
+  }), [snapshot, history, activeHref, publishDashboardActions, verifyDashboardActions, setActionTaken, refreshNotifications]);
 
   return <NotificationContext.Provider value={value}>{children}</NotificationContext.Provider>;
 }

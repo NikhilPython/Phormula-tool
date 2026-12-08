@@ -7,6 +7,7 @@ from hashlib import sha256
 from io import BytesIO
 import json
 import logging
+from math import isfinite
 from typing import Any, Iterable
 
 import pandas as pd
@@ -78,6 +79,18 @@ def _first_number(row: dict[str, Any], *keys: str) -> float:
             return value
         zero = value
     return zero
+
+
+def _has_reported_metric(rows, *keys):
+    for row in rows:
+        for key in keys:
+            value = row.get(key)
+            try:
+                if isfinite(float(str(value).replace(",", "").replace("%", ""))):
+                    return True
+            except (TypeError, ValueError):
+                continue
+    return False
 
 
 def _money(value: float, symbol: str) -> str:
@@ -246,6 +259,8 @@ def _load_inventory_facts(
     in_transit_sku_count = 0
     loaded_countries: list[str] = []
     age_loaded_countries: list[str] = []
+    current_countries: list[str] = []
+    stock_checked_countries: list[str] = []
     errors: list[str] = []
 
     for child_country in countries:
@@ -532,6 +547,12 @@ def _load_inventory_facts(
                 liquidate_items.append(enriched)
 
             loaded_countries.append(child_country)
+            if selected_month == month:
+                current_countries.append(child_country)
+                if source.get("source_type") == "currentinventory_table" and any(
+                    str(column).lower() == "total_stock" for column in source.get("columns") or []
+                ):
+                    stock_checked_countries.append(child_country)
 
             # Reuse the same service function that powers
             # /inventory_current_age_summary, then retain only selected totals.
@@ -555,6 +576,8 @@ def _load_inventory_facts(
         "loaded": bool(loaded_countries),
         "age_loaded": bool(age_loaded_countries),
         "countries": loaded_countries,
+        "current_countries": current_countries,
+        "stock_checked_countries": stock_checked_countries,
         "errors": errors,
         "high_alert_items": high_alert_items,
         "high_alert_sku_count": high_alert_sku_count,
@@ -819,6 +842,9 @@ def _load_dispatch_facts(
 
     return {
         "loaded": bool(loaded_files),
+        "complete": bool(loaded_files) and not errors and (
+            country != "global" or bool(global_file) or len(loaded_files) == len(GLOBAL_COUNTRIES)
+        ),
         "files": loaded_files,
         "air_dispatch": air_dispatch,
         "sea_dispatch": sea_dispatch,
@@ -1469,7 +1495,7 @@ def _load_new_sku_actions(user_id, country, month, year, live_rows):
         pending = detect_stocked_amazon_skus(db.engine, user_id, month, year, include_stock=True)
     except SQLAlchemyError:
         logging.exception("Could not load pending SKUs for Action Items")
-        return []
+        return None
 
     grouped: dict[str, dict[str, float]] = {}
     for row in pending:
@@ -1559,7 +1585,39 @@ def get_dashboard_action_items(
         live=live,
         dispatch=dispatch,
     )
-    items.extend(new_sku_actions)
+    items.extend(new_sku_actions or [])
+    verified_action_ids = []
+    country_count = len(GLOBAL_COUNTRIES) if normalized_country == "global" else 1
+    inventory_complete = len(inventory.get("current_countries") or []) == country_count
+    if dispatch.get("complete"):
+        verified_action_ids.append("dispatch-required")
+    if inventory_complete:
+        verified_action_ids.append("inventory-coverage-risk")
+        if inventory.get("age_loaded") and inventory.get("age_totals") and not inventory.get("errors"):
+            verified_action_ids.append("aged-inventory")
+    if not inventory_summary_only and new_sku_actions is not None:
+        verified_action_ids.extend(f"new-skus-{market}" for market in inventory.get("stock_checked_countries") or [])
+    if live.get("loaded") and not live.get("errors"):
+        rows = live.get("rows") or []
+        totals = live.get("totals") or {}
+        portfolio = [totals, live.get("aligned_totals") or {}, live.get("fee_totals") or {}]
+        if _has_reported_metric([totals], "tacos_total_advertising_cost_of_sale", "tacos") and (
+            _has_reported_metric(portfolio, "total_ads", "ads_spend", "advertising")
+            or _has_reported_metric(rows, "total_ads", "ads_spend", "advertising")
+        ):
+            verified_action_ids.append("ads-efficiency")
+        if _has_reported_metric(portfolio, "promotional_rebates") or _has_reported_metric(
+            rows, "promotional_rebates", "promotional_rebates_percentage"
+        ):
+            verified_action_ids.append("promotional-rebates")
+        if rows and all(_has_reported_metric([row], "cm2_profit") for row in rows):
+            verified_action_ids.append("negative-profit-skus")
+        if rows and all(
+            _has_reported_metric([row], "return_quantity", "returned_quantity")
+            and _has_reported_metric([row], "return_rate_base_quantity", "quantity", "total_quantity")
+            for row in rows
+        ):
+            verified_action_ids.append("high-return-rate")
     if not inventory_summary_only:
         period = date(int(year), _month_number(normalized_month), 1)
         previous_period = period - timedelta(days=1)
@@ -1569,6 +1627,10 @@ def get_dashboard_action_items(
             items.extend(_build_charge_actions(
                 current_charges, previous_charges, (live.get("currency") or {}).get("symbol", "$"), previous_period
             ))
+            verified_action_ids.extend(
+                f"{key}-increase" for key in MONTHLY_CHARGES
+                if key in current_charges and previous_charges.get(key, 0) > 0
+            )
         except SQLAlchemyError:
             logging.exception("Could not load monthly charges for Action Items")
     items.sort(key=lambda item: PRIORITY_ORDER.get(item.get("priority"), 99))
@@ -1592,6 +1654,7 @@ def get_dashboard_action_items(
         "source_metrics": source_metrics,
         "inventory_summary_overview": inventory_summary_overview,
         "items": items,
+        "verified_action_ids": verified_action_ids,
         "total_items": len(items),
         "partial": not (inventory.get("loaded") and live.get("loaded")),
         "source_status": {

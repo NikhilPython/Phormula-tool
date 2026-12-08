@@ -1430,7 +1430,7 @@ export default function DashboardPage() {
     const router = useRouter();
     const params = useParams();
     const shownInventoryToastIdsRef = useRef<Set<string>>(new Set());
-    const { publishDashboardActions } = useHeaderNotifications();
+    const { publishDashboardActions, verifyDashboardActions, items: activeActionItems, resolvedItems, setActionTaken } = useHeaderNotifications();
 
     const urlMonthParam = Array.isArray(params?.month)
         ? params.month[0]
@@ -3361,7 +3361,10 @@ export default function DashboardPage() {
         };
     }, [inventoryInsightsRequestKey]);
 
-    const fetchDashboardActionItems = useCallback(async (signal: AbortSignal) => {
+    const fetchDashboardActionItems = useCallback(async (
+        signal: AbortSignal,
+        onVerified?: (items: DashboardActionItem[], checks: string[]) => void,
+    ) => {
         const token = localStorage.getItem("jwtToken");
         if (!token) throw new Error("Authorization token is missing");
 
@@ -3421,6 +3424,7 @@ export default function DashboardPage() {
             countrySummaryRequest,
         ]);
         const sourceMetrics = payload.source_metrics;
+        if (!signal.aborted) onVerified?.(payload.items, payload.verified_action_ids);
         return {
             dashboardActionItems: payload.items,
             backendInventorySummaryOverview: payload?.inventory_summary_overview ?? null,
@@ -5448,7 +5452,9 @@ export default function DashboardPage() {
         setGlobalCountryPayloads(parsed?.globalCountryPayloads ?? {});
         setDashboardActionItems(
             Array.isArray(parsed?.dashboardActionItems)
-                ? parsed.dashboardActionItems.filter((item: DashboardActionItem) => item.id !== "referral-fee-variance")
+                ? parsed.dashboardActionItems.filter((item: DashboardActionItem) =>
+                    item.id !== "referral-fee-variance" && item.id !== "fee-variance"
+                )
                 : []
         );
         setBackendInventorySummaryOverview(
@@ -5628,7 +5634,10 @@ export default function DashboardPage() {
         if (!canLoadDashboardActions) return;
         const controller = new AbortController();
         setDashboardActionItemsLoading(true);
-        void fetchDashboardActionItems(controller.signal).then((result) => {
+        const checkedAt = Date.now();
+        void fetchDashboardActionItems(controller.signal, hasSelectedDayRange ? undefined : (items, checks) => {
+            verifyDashboardActions(actionItemsHref, items, checks, checkedAt);
+        }).then((result) => {
             if (controller.signal.aborted || !result) return;
             setDashboardActionItems(result.dashboardActionItems);
             setBackendInventorySummaryOverview(result.backendInventorySummaryOverview);
@@ -5644,7 +5653,8 @@ export default function DashboardPage() {
             controller.abort();
             setDashboardActionItemsLoading(false);
         };
-    }, [canLoadDashboardActions, cacheState, dashboardActionItemsRefreshKey, fetchDashboardActionItems, lastRefreshAt]);
+    }, [canLoadDashboardActions, cacheState, dashboardActionItemsRefreshKey, fetchDashboardActionItems, lastRefreshAt,
+        hasSelectedDayRange, actionItemsHref, verifyDashboardActions]);
 
     useEffect(() => {
         publishDashboardActions({
@@ -15506,7 +15516,9 @@ export default function DashboardPage() {
                             <section aria-label="Action Items" className="space-y-3">
                                 <PageBreadcrumb pageTitle="Action Items" variant="page" align="left" textSize="2xl" />
                                 <DashboardActionItemsTab
-                                    actionItems={dashboardActionItems}
+                                    actionItems={activeActionItems}
+                                    resolvedItems={resolvedItems}
+                                    onActionTaken={setActionTaken}
                                     loading={dashboardActionItemsLoading}
                                     error={dashboardActionItemsError}
                                     onRetry={() => setDashboardActionItemsRefreshKey((value) => value + 1)}
@@ -15521,7 +15533,7 @@ export default function DashboardPage() {
                             onNavigate={navigateFromOverview}
                             hideSkuColumns={platform === "global"}
                             actionItems={canLoadDashboardActions ? {
-                                items: dashboardActionItems,
+                                items: activeActionItems,
                                 loading: dashboardActionItemsLoading,
                                 error: dashboardActionItemsError,
                                 viewAllHref: actionItemsHref,
@@ -15590,7 +15602,9 @@ export default function DashboardPage() {
                                             </div>
 
                                             <DashboardActionItemsTab
-                                                actionItems={dashboardActionItems}
+                                                actionItems={activeActionItems}
+                                                resolvedItems={resolvedItems}
+                                                onActionTaken={setActionTaken}
 
                                                 loading={dashboardActionItemsLoading}
                                                 error={dashboardActionItemsError}

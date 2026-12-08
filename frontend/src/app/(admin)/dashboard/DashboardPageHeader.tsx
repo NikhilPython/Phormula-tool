@@ -4,7 +4,7 @@ import React from "react";
 import PageBreadcrumb from "@/components/common/PageBreadCrumb";
 import SegmentedToggle from "@/components/ui/SegmentedToggle";
 import { AiButton } from "@/components/ui/button/AiButton";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
 
 type DashboardPageHeaderProps<TTab extends string = string> = {
     brandName: React.ReactNode;
@@ -66,6 +66,16 @@ export default function DashboardPageHeader<TTab extends string = string>({
     comparisonPeriodLoading = false,
 }: DashboardPageHeaderProps<TTab>) {
     const stickyHeaderRef = React.useRef<HTMLDivElement | null>(null);
+    const toolbarRef = React.useRef<HTMLDivElement | null>(null);
+    const tabsContentRef = React.useRef<HTMLDivElement | null>(null);
+    const periodRef = React.useRef<HTMLDivElement | null>(null);
+    const backRef = React.useRef<HTMLButtonElement | null>(null);
+    const [toolbarLayout, setToolbarLayout] = React.useState<"full" | "carousel" | "stacked">("full");
+    const [showBackControl, setShowBackControl] = React.useState(false);
+    const showPeriodControl = Boolean(onComparisonPeriodChange) && activeTab !== "inventory" && activeTab !== "reviews";
+    const hasBackControl = Boolean(onBackToOverview);
+    const compactControls = toolbarLayout === "carousel";
+    const stackControls = toolbarLayout === "stacked";
 
     React.useEffect(() => {
         const header = stickyHeaderRef.current;
@@ -87,6 +97,52 @@ export default function DashboardPageHeader<TTab extends string = string>({
             document.documentElement.style.removeProperty("--table-sticky-top");
         };
     }, []);
+
+    React.useEffect(() => {
+        const toolbar = toolbarRef.current;
+        const tabs = tabsContentRef.current;
+        const period = periodRef.current;
+        const back = backRef.current;
+        if (!toolbar || !tabs) return;
+
+        const desktop = window.matchMedia("(min-width: 64rem)");
+        const updateLayout = () => {
+            if (!desktop.matches) {
+                setToolbarLayout("full");
+                return;
+            }
+
+            const gap = parseFloat(getComputedStyle(toolbar).columnGap) || 0;
+            const tabsWidth = tabs.getBoundingClientRect().width;
+            const periodWidth = period?.getBoundingClientRect().width ?? 0;
+            const backWidth = back?.getBoundingClientRect().width ?? 0;
+            const fullWidth = tabsWidth + periodWidth + backWidth + gap * (Number(Boolean(period)) + Number(Boolean(back)));
+            if (fullWidth <= toolbar.clientWidth) {
+                setToolbarLayout("full");
+                return;
+            }
+
+            // The carousel overlays the controls and adds one w-8 switch button.
+            const arrowWidth = 2 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+            const carouselWidth = tabsWidth + Math.max(periodWidth, backWidth) + arrowWidth + 2 * gap;
+            setToolbarLayout(period && back && carouselWidth <= toolbar.clientWidth ? "carousel" : "stacked");
+        };
+
+        updateLayout();
+        const observer = new ResizeObserver(updateLayout);
+        for (const element of [toolbar, tabs, period, back]) {
+            if (element) observer.observe(element);
+        }
+        desktop.addEventListener("change", updateLayout);
+        return () => {
+            observer.disconnect();
+            desktop.removeEventListener("change", updateLayout);
+        };
+    }, [showTabs, showPeriodControl, hasBackControl]);
+
+    React.useEffect(() => {
+        if (!compactControls) setShowBackControl(false);
+    }, [compactControls]);
 
     return (
         <div ref={stickyHeaderRef} className="sticky top-0 z-40 bg-[#F7F7F7]">
@@ -160,59 +216,78 @@ export default function DashboardPageHeader<TTab extends string = string>({
 
             {showTabs && (
                 <div className="border-b border-gray-200 bg-[#F7F7F7] py-2">
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 lg:flex-nowrap">
+                    <div ref={toolbarRef} className={`flex flex-wrap items-center gap-x-3 gap-y-2 ${stackControls ? "" : "lg:flex-nowrap"}`}>
 
-                        {/* TABS: flexible, scrolls horizontally if space runs out */}
-                        <div className="order-1 min-w-0 basis-full overflow-x-auto lg:basis-0 lg:flex-1">
-                            <SegmentedToggle<TTab>
-                                value={activeTab}
-                                options={TOP_TABS.map((t) => ({ value: t.id, label: t.label }))}
-                                onChange={(tab) => {
-                                    shouldScrollTabTopRef.current = true;
-                                    setActiveTab(tab);
-                                    syncTabToHash(tab);
-                                }}
-                                className="w-full"
-                                compact
-                                textSizeClass="text-[10px] sm:text-xs 2xl:text-sm"
-                            />
-                        </div>
-
-                        {/* PERIOD TOGGLE: fixed width, divider on desktop */}
-                        {onComparisonPeriodChange && activeTab !== "inventory" && activeTab !== "reviews" && (
-                            <div className="order-2 flex shrink-0 items-center gap-3 lg:self-stretch">
-                                <span
-                                    aria-hidden="true"
-                                    className="hidden w-px self-stretch bg-gray-300 lg:block"
-                                />
-                                <SegmentedToggle<Period>
-                                    value={comparisonPeriod}
-                                    options={PERIOD_OPTIONS}
-                                    onChange={onComparisonPeriodChange}
-                                    disabled={comparisonPeriodLoading}
+                        <div className={`order-1 min-w-0 basis-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${stackControls ? "" : "lg:basis-0 lg:flex-1"}`}>
+                            <div ref={tabsContentRef} className="w-max">
+                                <SegmentedToggle<TTab>
+                                    value={activeTab}
+                                    options={TOP_TABS.map((t) => ({ value: t.id, label: t.label }))}
+                                    onChange={(tab) => {
+                                        shouldScrollTabTopRef.current = true;
+                                        setActiveTab(tab);
+                                        syncTabToHash(tab);
+                                    }}
                                     compact
                                     textSizeClass="text-[10px] sm:text-xs 2xl:text-sm"
                                 />
                             </div>
-                        )}
+                        </div>
 
-                        {/* BACK: far right */}
-                        {onBackToOverview && (
-                            <button
-                                type="button"
-                                onClick={onBackToOverview}
-                                title="Back to overview"
-                                aria-label="Back to overview"
-                                className="order-3 ml-auto inline-flex shrink-0 items-center gap-2 rounded-lg bg-[#37455F]
-                        px-3 py-2 text-[10px] font-semibold text-[#F8EDCE] shadow-sm transition
-                        hover:bg-[#2F3B52] focus:outline-none focus:ring-2 focus:ring-[#5EA68E]
-                        focus:ring-offset-2 sm:text-sm lg:ml-0"
-                            >
-                                <ArrowLeft size={15} />
-                                <span className="hidden xl:inline">Back to overview</span>
-                                <span className="xl:hidden">Overview</span>
-                            </button>
-                        )}
+                        <div className={compactControls ? "order-2 flex shrink-0 items-center gap-3" : "contents"}>
+                            <div className={compactControls ? "grid items-center" : "contents"}>
+                                    {showPeriodControl && onComparisonPeriodChange && (
+                                        <div
+                                            ref={periodRef}
+                                            inert={compactControls && showBackControl}
+                                            className={`order-2 flex shrink-0 items-center gap-3 lg:self-stretch ${compactControls ? "col-start-1 row-start-1 justify-self-start" : ""} ${compactControls && showBackControl ? "invisible" : ""}`}
+                                        >
+                                            <span
+                                                aria-hidden="true"
+                                                className="hidden w-px self-stretch bg-gray-300 lg:block"
+                                            />
+                                            <SegmentedToggle<Period>
+                                                value={comparisonPeriod}
+                                                options={PERIOD_OPTIONS}
+                                                onChange={onComparisonPeriodChange}
+                                                disabled={comparisonPeriodLoading}
+                                                compact
+                                                textSizeClass="text-[10px] sm:text-xs 2xl:text-sm"
+                                            />
+                                        </div>
+                                    )}
+
+                                    {onBackToOverview && (
+                                        <button
+                                            ref={backRef}
+                                            type="button"
+                                            onClick={onBackToOverview}
+                                            inert={compactControls && !showBackControl}
+                                            title="Back to overview"
+                                            aria-label="Back to overview"
+                                            className={`order-3 ml-auto inline-flex shrink-0 items-center gap-2 rounded-lg bg-[#37455F]
+                                    px-3 py-2 text-[10px] font-semibold text-[#F8EDCE] shadow-sm transition
+                                    hover:bg-[#2F3B52] focus:outline-none focus:ring-2 focus:ring-[#5EA68E]
+                                    focus:ring-offset-2 sm:text-sm lg:ml-0 ${compactControls ? "col-start-1 row-start-1 justify-self-start" : ""} ${compactControls && !showBackControl ? "invisible" : ""}`}
+                                        >
+                                            <ArrowLeft size={15} />
+                                            <span className="hidden xl:inline">Back to overview</span>
+                                            <span className="xl:hidden">Overview</span>
+                                        </button>
+                                    )}
+                            </div>
+                            {compactControls && (
+                                <button
+                                    type="button"
+                                    onClick={() => setShowBackControl((previous) => !previous)}
+                                    aria-label={showBackControl ? "Show MTD and Last 30 days" : "Show Back to overview"}
+                                    title={showBackControl ? "Show MTD and Last 30 days" : "Show Back to overview"}
+                                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-gray-300 bg-white text-[#37455F] transition hover:border-[#5EA68E] focus-visible:outline-2 focus-visible:outline-[#5EA68E]"
+                                >
+                                    {showBackControl ? <ChevronLeft size={16} /> : <ChevronRight size={16} />}
+                                </button>
+                            )}
+                        </div>
                     </div>
                 </div>
             )}

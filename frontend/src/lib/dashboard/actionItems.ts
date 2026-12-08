@@ -5,6 +5,7 @@ const MONTH_NAMES = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December",
 ];
+const MARKETPLACE_CURRENCIES: Record<string, string> = { uk: "GBP", ca: "CAD", canada: "CAD" };
 
 export function decodeJwtUserId(jwt: string): string | null {
   try {
@@ -51,6 +52,7 @@ export function openActionItemsOnCurrentPage(event: {
 
 type ActionItemsPayload<Inventory> = {
   items: DashboardActionItem[];
+  verified_action_ids: string[];
   inventory_summary_overview?: Inventory;
   source_metrics?: { tacos?: unknown; ads_spend?: unknown; net_sales?: unknown };
 };
@@ -74,7 +76,10 @@ export async function loadDashboardActionItems<Inventory = unknown>({
     throw new Error(payload?.message || payload?.error || `Action items failed: ${response.status}`);
   }
 
-  const items: DashboardActionItem[] = payload.items.filter((item: DashboardActionItem) => item.id !== "referral-fee-variance");
+  const items: DashboardActionItem[] = payload.items.filter((item: DashboardActionItem) =>
+    item.id !== "referral-fee-variance" && item.id !== "fee-variance"
+  );
+  const verified = Array.isArray(payload.verified_action_ids) ? [...payload.verified_action_ids] : [];
   const userId = decodeJwtUserId(token);
   const country = params.get("country_key");
   const month = params.get("month_name")?.toLowerCase();
@@ -90,17 +95,24 @@ export async function loadDashboardActionItems<Inventory = unknown>({
     const filename = `user_${userId}_${country}_${previousMonth}${previousYear}_data`.toLowerCase();
     try {
       const result = await fetch(`${API_BASE}/get_table_data/${filename}?${feeParams}`, options);
-      const item = result.ok ? (await result.json())?.fee_variance_action : null;
-      if (item?.id === "fee-variance") {
-        items.push({
-          ...item,
-          reason: `${previousMonthName} ${previousYear}. ${item.reason}`,
-          actionHref: `/expense-reconciliation/${encodeURIComponent(country)}/${MONTH_NAMES[monthIndex]}/${year}`,
-        });
+      const report = result.ok ? await result.json() : null;
+      if (report && report.success !== false) {
+        const { buildReconciledFeeAction } = await import("./reconciledFeeAction");
+        if (signal.aborted) return { ...payload, items, verified_action_ids: verified };
+        const currency = country === "global" ? homeCurrency : MARKETPLACE_CURRENCIES[country] ?? "USD";
+        const { item, checks } = buildReconciledFeeAction(report, currency);
+        verified.push(...checks);
+        if (item) {
+          items.push({
+            ...item,
+            reason: `${previousMonthName} ${previousYear}. ${item.reason}`,
+            actionHref: `/expense-reconciliation/${encodeURIComponent(country)}/${MONTH_NAMES[monthIndex]}/${year}`,
+          });
+        }
       }
     } catch {
       // The reconciliation comparison is optional when the previous report is unavailable.
     }
   }
-  return { ...payload, items };
+  return { ...payload, items, verified_action_ids: verified };
 }

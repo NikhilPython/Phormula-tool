@@ -1560,6 +1560,21 @@ def _fee_percentage_metrics(
     }
 
 
+def _verified_fee_variance_checks(referral_charged, referral_applicable, fba_charged, fba_applicable):
+    return [
+        f"fee-variance:{label} variance"
+        for label, charged, applicable in (
+            ("Referral fees", referral_charged, referral_applicable),
+            ("FBA fees", fba_charged, fba_applicable),
+        )
+        if fba_number(charged) is not None
+        and (fba_number(applicable) or Decimal(0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) > 0
+    ]
+
+
+_EXPENSE_FEE_VARIANCE_THRESHOLD_PERCENT = 5
+
+
 def _expense_fee_variance_action(
     referral_charged, referral_applicable, fba_charged, fba_applicable, *, currency_code="USD"
 ):
@@ -1576,7 +1591,7 @@ def _expense_fee_variance_action(
         charged_amount = abs(charged_amount).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         applicable_amount = applicable_amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         difference = charged_amount - applicable_amount
-        if applicable_amount <= 0 or abs(difference) < applicable_amount * Decimal("0.05"):
+        if applicable_amount <= 0 or abs(difference) * 100 < applicable_amount * _EXPENSE_FEE_VARIANCE_THRESHOLD_PERCENT:
             continue
         variance = difference / applicable_amount * 100
         if label == "FBA fees":
@@ -1970,11 +1985,11 @@ def _expense_reconciliation_api_response(
         )
         for record in fba_data
     )
-    fee_variance_action = _expense_fee_variance_action(
+    fee_variance_inputs = (
         grand_record.get("selling_fees"), grand_record.get("answer"),
         grand_record.get("fba_fees"), None if incomplete_fba_estimates else grand_record.get("fbaanswer"),
-        currency_code=currency_code,
     )
+    fee_variance_action = _expense_fee_variance_action(*fee_variance_inputs, currency_code=currency_code)
     referral_fee_insight = _referral_fee_insight_metrics(
         overcharged_amount=status_summaries["Overcharged"].get("difference", 0),
         overcharged_units=status_summaries["Overcharged"].get("quantity", 0),
@@ -2004,6 +2019,8 @@ def _expense_reconciliation_api_response(
         "other_total": other_fee_total,
         "fee_percentages": fee_percentages,
         "fee_variance_action": fee_variance_action,
+        "fee_variance_threshold_percent": _EXPENSE_FEE_VARIANCE_THRESHOLD_PERCENT,
+        "verified_fee_variance_checks": _verified_fee_variance_checks(*fee_variance_inputs),
         "referral_fee_insight": referral_fee_insight,
         "advertising_total": 0,
         "sku_monthly_summary": grand_record if range_ == "monthly" else {},
@@ -5699,6 +5716,11 @@ def get_table_data(file_name):
                 fallback_referral_charged, fallback_grand.get("answer"),
                 fallback_fba_charged, _nullable_fee(fallback_grand.get("fbaanswer")),
                 currency_code=currency_code,
+            ),
+            "fee_variance_threshold_percent": _EXPENSE_FEE_VARIANCE_THRESHOLD_PERCENT,
+            "verified_fee_variance_checks": _verified_fee_variance_checks(
+                fallback_referral_charged, fallback_grand.get("answer"),
+                fallback_fba_charged, _nullable_fee(fallback_grand.get("fbaanswer")),
             ),
             "referral_fee_insight": referral_fee_insight,
             "sku_monthly_summary": sku_monthly_summary,

@@ -119,7 +119,7 @@ export default function UserDropdown() {
   const showIntegrationButton =
     !!month && !!year && month !== "NA" && year !== "NA" && !isMember;
 
-  const { items, loading, error, viewAllHref } = useHeaderNotifications();
+  const { items, resolvedItems, loading, error, viewAllHref } = useHeaderNotifications();
 
   return (
     <div ref={wrapperRef} className="relative z-99999">
@@ -150,6 +150,7 @@ export default function UserDropdown() {
 
             <NotificationDropdown
               items={items}
+              resolvedItems={resolvedItems}
               loading={loading}
               error={error}
               viewAllHref={viewAllHref}

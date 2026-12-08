@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import Loader from "@/components/loader/Loader";
 import PageBreadcrumb from "../common/PageBreadCrumb";
+import type { ActionStatus } from "@/lib/dashboard/actionLifecycle";
+import { actionItemPriorityStyles } from "./actionItemPriorityStyles";
 
 export type ActionItemPriority = "Critical" | "High" | "Medium" | "Opportunity";
 export type ActionItemCategory = "Inventory & Dispatch" | "Ads" | "Finance" | "Returns";
@@ -17,6 +19,8 @@ export type DashboardActionItem = {
   reason: string;
   metrics: { value: string; label: string }[];
   action: string;
+  status?: ActionStatus;
+  statusUpdatedAt?: number;
   actionHref?: string;
   affected_skus?: string[];
   affected_products?: string[];
@@ -24,7 +28,6 @@ export type DashboardActionItem = {
   sea_dispatch_sku_count?: number;
 };
 
-type Priority = ActionItemPriority;
 type Category = ActionItemCategory;
 type ActionItem = DashboardActionItem;
 
@@ -63,14 +66,7 @@ function Icon({ name, className = "h-4 w-4" }: { name: IconName; className?: str
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">{iconPaths[name]}</svg>;
 }
 
-const categoryIcon: Record<Category, IconName> = { "Inventory & Dispatch": "box", Ads: "megaphone", Finance: "coin", Returns: "box" };
 
-const priorityClass: Record<Priority, string> = {
-  Critical: "border-[#FFB8B8] bg-[#FFF2F2] text-[#E83D3D]",
-  High: "border-[#FFD0B5] bg-[#FFF6EF] text-[#E56A25]",
-  Medium: "border-[#F3D99B] bg-[#FFF9EA] text-[#D59000]",
-  Opportunity: "border-[#A9DDCF] bg-[#EFFAF6] text-[#168A70]",
-};
 
 export type MonthlyMetricRow = Record<string, string | number | null | undefined> & {
   sku?: string;
@@ -1622,12 +1618,16 @@ function MetricFlipCard({
 
 function ActionItemsView({
   items,
+  resolvedItems,
+  onActionTaken,
 }: {
   items: DashboardActionItem[];
+  resolvedItems: DashboardActionItem[];
+  onActionTaken?: (item: DashboardActionItem, taken: boolean) => void;
 }) {
   const router = useRouter();
   const params = useParams();
-  const [category, setCategory] = useState<"All" | Category | "Completed">("All");
+  const [category, setCategory] = useState<"All" | Category | ActionStatus>("All");
   const getRouteParam = (value: string | string[] | undefined) =>
     Array.isArray(value) ? value[0] ?? "" : value ?? "";
 
@@ -1751,28 +1751,24 @@ function ActionItemsView({
     event.preventDefault();
     handleActionClick(item);
   };
-  const [completed, setCompleted] = useState<Set<string>>(new Set());
   const actionItems = useMemo(
     () => items.filter((item) => item.id !== "amazon-fee-pressure"),
     [items]
   );
-  const completedCount = useMemo(
-    () => actionItems.filter((item) => completed.has(item.id)).length,
-    [actionItems, completed]
-  );
-
   const visible = useMemo(() => {
-    if (category === "Completed") return actionItems.filter((item) => completed.has(item.id));
-    return actionItems.filter((item) => !completed.has(item.id) && (category === "All" || item.category === category));
-  }, [actionItems, category, completed]);
+    if (category === "Action Resolved") return resolvedItems;
+    if (category === "Action Taken") return actionItems.filter((item) => item.status === category);
+    return actionItems.filter((item) => category === "All" || item.category === category);
+  }, [actionItems, category, resolvedItems]);
 
-  const filters: { label: "All" | Category | "Completed"; icon: IconName }[] = [
+  const filters: { label: "All" | Category | ActionStatus; icon: IconName }[] = [
     { label: "All", icon: "clipboard" },
     { label: "Inventory & Dispatch", icon: "box" },
     { label: "Ads", icon: "megaphone" },
     { label: "Finance", icon: "coin" },
     { label: "Returns", icon: "box" },
-    { label: "Completed", icon: "check" },
+    { label: "Action Taken", icon: "check" },
+    { label: "Action Resolved", icon: "check" },
   ];
 
   return <div className="w-full space-y-3">
@@ -1787,7 +1783,11 @@ function ActionItemsView({
         </button>)}
       </div>
       <div className="flex items-center gap-2 text-[11px] font-medium text-[#6B7A90]">
-        <span>{actionItems.length - completedCount} open action{actionItems.length - completedCount === 1 ? "" : "s"}</span>
+        {category === "Action Resolved" ? (
+          <span>{resolvedItems.length} resolved</span>
+        ) : (
+          <span>{actionItems.length} active · {actionItems.filter((item) => item.status === "Action Taken").length} taken</span>
+        )}
       </div>
     </div>
 
@@ -1798,17 +1798,17 @@ function ActionItemsView({
     </div> : <div className="overflow-hidden rounded-xl border border-[#DDE5E8] bg-white shadow-[0_1px_2px_rgba(16,35,58,0.03)]">
       <div className="divide-y divide-[#E7ECEF]">
         {visible.map((item) => <div key={item.id} className="grid items-center gap-3 px-4 py-3 text-[12px] lg:grid-cols-[92px_minmax(240px,1fr)_minmax(260px,320px)_145px_28px]">
-          <span className={`inline-flex w-fit min-w-[78px] justify-center rounded border px-2 py-1 text-[10px] font-semibold ${priorityClass[item.priority]}`}>{item.priority}</span>
+          <span className={`inline-flex w-fit min-w-[78px] justify-center rounded border px-2 py-1 text-[10px] font-semibold ${actionItemPriorityStyles[item.priority].badge}`}>{item.priority}</span>
 
           <div className="min-w-0">
-            <div className="flex items-center gap-2.5">
-              <span className="shrink-0 text-[#38506F]"><Icon name={categoryIcon[item.category]} className="h-4 w-4" /></span>
+            <div className="flex flex-wrap items-center gap-2.5">
               <span className="font-semibold text-[#1B2D49]">{item.title}</span>
-              <span className="rounded-full bg-[#F3F6F8] px-2 py-0.5 text-[9px] font-medium text-[#66768C]">{item.category}</span>
+              {item.status && <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${item.status === "Action Resolved" ? "bg-emerald-50 text-emerald-700" : "bg-sky-50 text-sky-700"}`}>{item.status}</span>}
             </div>
-            <p className="mt-1 line-clamp-2 pl-[26px] text-[11px] leading-4 text-[#65758B]">{item.reason}</p>
+            <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-[#65758B]">{item.status === "Action Resolved" ? "Latest data confirms the issue is cleared." : item.reason}</p>
           </div>
 
+          {item.status !== "Action Resolved" && <>
           <div className={`grid gap-2 rounded-lg bg-[#FAFBFC] px-2 py-2 ${item.metrics.length > 3 ? "grid-cols-4" : "grid-cols-3"}`}>
             {item.metrics.map((metric) => <div key={metric.label} className="min-w-0 text-center">
               <div className="truncate font-semibold text-[#1B2D49]" title={metric.value}>{metric.value}</div>
@@ -1836,20 +1836,13 @@ function ActionItemsView({
           })()}
 
           <input
-            aria-label={`Complete ${item.title}`}
+            aria-label={`Mark action taken for ${item.title}`}
             type="checkbox"
-            checked={completed.has(item.id)}
-            onChange={() => setCompleted((prev) => {
-              const next = new Set(prev);
-              if (next.has(item.id)) {
-                next.delete(item.id);
-              } else {
-                next.add(item.id);
-              }
-              return next;
-            })}
+            checked={item.status === "Action Taken"}
+            onChange={(event) => onActionTaken?.(item, event.target.checked)}
             className="h-4 w-4 rounded border-[#BFCBD5] accent-green-500"
           />
+          </>}
         </div>)}
       </div>
     </div>}
@@ -1925,16 +1918,21 @@ export function BusinessAnalysisView({
 
 export default function DashboardActionItemsTab({
   actionItems = [],
+  resolvedItems = [],
+  onActionTaken,
   loading = false,
   error,
   onRetry,
 }: {
   actionItems?: DashboardActionItem[];
+  resolvedItems?: DashboardActionItem[];
+  onActionTaken?: (item: DashboardActionItem, taken: boolean) => void;
   loading?: boolean;
   error?: string | null;
   onRetry?: () => void;
 }) {
-  if (loading) {
+  const hasItems = actionItems.length > 0 || resolvedItems.length > 0;
+  if (loading && !hasItems) {
     return (
       <Loader
         fullscreen
@@ -1944,7 +1942,7 @@ export default function DashboardActionItemsTab({
     );
   }
 
-  if (error) {
+  if (error && !hasItems) {
     return <div className="my-4 rounded-xl border border-[#FFD0C7] bg-[#FFF7F5] px-6 py-10 text-center">
       <p className="font-semibold text-[#9F2D20]">Action items could not be loaded</p>
       <p className="mt-1 text-sm text-[#7B514B]">{error}</p>
@@ -1953,6 +1951,9 @@ export default function DashboardActionItemsTab({
   }
 
   return <div className="w-full px-0 py-4">
-    <ActionItemsView items={actionItems} />
+    {error && <p role="status" className="mb-3 text-xs text-[#7B514B]">
+      Could not refresh action items. {onRetry && <button type="button" onClick={onRetry} className="underline">Try again</button>}
+    </p>}
+    <ActionItemsView items={actionItems} resolvedItems={resolvedItems} onActionTaken={onActionTaken} />
   </div>;
 }

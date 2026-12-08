@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Bell, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { MouseEvent } from "react";
 import type { DashboardActionItem } from "@/components/dashboard/DashboardActionItemsTab";
 import { openActionItemsOnCurrentPage } from "@/lib/dashboard/actionItems";
@@ -10,6 +10,7 @@ import { Dropdown } from "../ui/dropdown/Dropdown";
 
 export default function NotificationDropdown({
   items,
+  resolvedItems,
   loading,
   error,
   viewAllHref,
@@ -18,6 +19,7 @@ export default function NotificationDropdown({
   onClose,
 }: {
   items: DashboardActionItem[];
+  resolvedItems: DashboardActionItem[];
   loading: boolean;
   error?: string | null;
   viewAllHref: string;
@@ -26,14 +28,20 @@ export default function NotificationDropdown({
   onClose: () => void;
 }) {
   const [seenIds, setSeenIds] = useState<Set<string>>(new Set());
+  const statusKey = (item: DashboardActionItem) => `${viewAllHref}:${item.id}:${item.status ?? "open"}:${item.statusUpdatedAt ?? 0}`;
+  const notifications = useMemo(() => [...resolvedItems, ...items].sort(
+    (a, b) => (b.statusUpdatedAt ?? 0) - (a.statusUpdatedAt ?? 0)
+  ), [items, resolvedItems]);
+  const total = items.length + resolvedItems.filter((item) => !seenIds.has(statusKey(item))).length;
+  const preview = useMemo(() => notifications.slice(0, Math.ceil(notifications.length / 2)), [notifications]);
 
   useEffect(() => {
-    if (isOpen) setSeenIds(new Set(items.map((item) => item.id)));
-  }, [isOpen, items]);
+    if (isOpen) setSeenIds((previous) => new Set([
+      ...previous, ...preview.map((item) => `${viewAllHref}:${item.id}:${item.status ?? "open"}:${item.statusUpdatedAt ?? 0}`),
+    ]));
+  }, [isOpen, preview, viewAllHref]);
 
-  const total = items.length;
-  const preview = items.slice(0, Math.ceil(total / 2));
-  const unread = !isOpen && items.some((item) => !seenIds.has(item.id));
+  const unread = !isOpen ? preview.map(statusKey).filter((key) => !seenIds.has(key)).join("|") : "";
 
   return (
     <div className="relative">
@@ -48,7 +56,7 @@ export default function NotificationDropdown({
         {total > 0 && (
           <span aria-hidden="true" className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4">
             {unread && (
-              <span className="absolute inset-0 rounded-full bg-[#B75A5A] motion-safe:animate-ping motion-safe:[animation-iteration-count:3]" />
+              <span key={unread} className="absolute inset-0 rounded-full bg-[#B75A5A] motion-safe:animate-ping motion-safe:[animation-iteration-count:3]" />
             )}
             <span className="relative flex min-w-4 items-center justify-center rounded-full bg-[#B75A5A] px-1 text-[10px] font-bold leading-none text-white ring-1 ring-white">
               {total}
@@ -72,10 +80,10 @@ export default function NotificationDropdown({
         {preview.length > 0 ? (
           <ul className="divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
             {preview.map((item) => (
-              <li key={item.id} className="px-4 py-3">
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">{item.priority}</p>
+              <li key={statusKey(item)} className="px-4 py-3">
+                <p className={`text-xs font-medium ${item.status === "Action Resolved" ? "text-emerald-700 dark:text-emerald-300" : item.status === "Action Taken" ? "text-sky-700 dark:text-sky-300" : "text-slate-500 dark:text-slate-400"}`}>{item.status ?? item.priority}</p>
                 <p className="mt-0.5 text-sm font-semibold text-slate-900 dark:text-white">{item.title}</p>
-                <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{item.reason}</p>
+                <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{item.status === "Action Resolved" ? "Latest data confirms the issue is cleared." : item.reason}</p>
               </li>
             ))}
           </ul>
@@ -88,6 +96,7 @@ export default function NotificationDropdown({
         <Link
           href={viewAllHref}
           onClick={(event) => {
+            setSeenIds((previous) => new Set([...previous, ...notifications.map(statusKey)]));
             openActionItemsOnCurrentPage(event, viewAllHref);
             onClose();
           }}
