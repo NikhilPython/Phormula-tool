@@ -84,22 +84,20 @@ function number(value: unknown) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function cardMetricsFor(view: MtdView, payload: Record<string, any>) {
-  return view === "global"
-    ? payload?.dashboard_card_metrics ?? {}
-    : payload?.dashboard_card_metrics_by_country?.[view] ?? payload?.dashboard_card_metrics ?? {};
-}
-
-function pointsFor(view: MtdView, liveBi: Record<string, any> | null, key: "current" | "previous") {
+function pointsFor(
+  view: MtdView,
+  liveBi: Record<string, any> | null,
+  key: "current" | "previous",
+  globalSnapshot = false,
+) {
   const series = liveBi?.daily_series ?? {};
-  const candidates = key === "current"
-    ? view === "global"
-      ? [series.current_mtd_global, series.current_mtd]
-      : [series[`current_mtd_${view}`], series.current_mtd]
-    : view === "global"
-      ? [series.previous_global, series.previous]
-      : [series[`previous_${view}`], series.previous];
-  return (candidates.find(Array.isArray) ?? []) as DailyPoint[];
+  const countrySeries = key === "current" ? series[`current_mtd_${view}`] : series[`previous_${view}`];
+  if (Array.isArray(countrySeries)) return countrySeries as DailyPoint[];
+  const generic = (key === "current" ? series.current_mtd : series.previous) as DailyPoint[] | undefined;
+  if (view === "global" || !globalSnapshot) return Array.isArray(generic) ? generic : [];
+  return (generic ?? []).filter((point) =>
+    String(point?.source_country ?? point?.country ?? "").trim().toLowerCase() === view
+  );
 }
 
 function skuwiseTotalRow(rows: unknown) {
@@ -107,6 +105,71 @@ function skuwiseTotalRow(rows: unknown) {
   return rows.find((row: Record<string, any>) => ["GRAND_TOTAL", "TOTAL"].includes(String(row?.sku ?? "").toUpperCase()))
     ?? rows.find((row: Record<string, any>) => ["grand total", "total"].includes(String(row?.product_name ?? "").toLowerCase()))
     ?? rows.find((row: Record<string, any>) => row?.isTotal);
+}
+
+function rowMetricValue(row: Record<string, any> | undefined, ...keys: string[]) {
+  for (const key of keys) {
+    if (row?.[key] !== undefined && row?.[key] !== null && row?.[key] !== "") return number(row[key]);
+  }
+  return 0;
+}
+
+/** Rebuild country metrics from the same country SKU totals used by DashboardClient. */
+function countryCardMetricsFromRows(view: "uk" | "us", response: MtdDashboardApiResponse) {
+  const current = skuwiseTotalRow(response.transactions?.[`skuwise_items_${view}`]);
+  const previous = skuwiseTotalRow(response.previousSkuwiseGlobalData?.[`skuwise_items_${view}`]);
+  if (!current || !previous) return null;
+
+  const units = rowMetricValue(current, "total_quantity", "quantity", "net_quantity");
+  const previousUnits = rowMetricValue(previous, "total_quantity", "quantity", "net_quantity");
+  const currentValues = {
+    units,
+    asp: rowMetricValue(current, "asp"),
+    gross_sales: rowMetricValue(current, "gross_sales"),
+    net_sales: rowMetricValue(current, "net_sales"),
+    cost_of_ads: rowMetricValue(current, "total_advertising_cost", "advertising_total_final", "total_ads", "advertising_fees", "ads_spend"),
+    tacos: rowMetricValue(current, "tacos_total_advertising_cost_of_sale", "tacos", "acos"),
+    cm2_profit: rowMetricValue(current, "total_cm2_profit", "cm2_profit"),
+    promotions: Math.abs(rowMetricValue(current, "promotional_rebates", "total_promotional_rebates")),
+  };
+  const previousValues = {
+    units: previousUnits,
+    asp: rowMetricValue(previous, "asp"),
+    gross_sales: rowMetricValue(previous, "gross_sales"),
+    net_sales: rowMetricValue(previous, "net_sales"),
+    cost_of_ads: rowMetricValue(previous, "total_advertising_cost", "advertising_total_final", "total_ads", "advertising_fees", "ads_spend"),
+    tacos: rowMetricValue(previous, "tacos_total_advertising_cost_of_sale", "tacos", "acos"),
+    cm2_profit: rowMetricValue(previous, "total_cm2_profit", "cm2_profit"),
+    promotions: Math.abs(rowMetricValue(previous, "promotional_rebates", "total_promotional_rebates")),
+  };
+  const metrics: Record<string, Record<string, number | null>> = {};
+  for (const key of Object.keys(currentValues) as (keyof typeof currentValues)[]) {
+    const currentValue = currentValues[key];
+    const previousValue = previousValues[key];
+    metrics[key] = {
+      current: currentValue,
+      previous: previousValue,
+      change_percentage: previousValue ? ((currentValue - previousValue) / Math.abs(previousValue)) * 100 : null,
+      current_per_unit: units ? currentValue / units : 0,
+      previous_per_unit: previousUnits ? previousValue / previousUnits : 0,
+    };
+  }
+  metrics.cm2_profit.current_percentage = rowMetricValue(current, "total_cm2_profit_percentage", "cm2_profit_per", "cm2_margins", "cm2_profit_percentage");
+  metrics.cm2_profit.previous_percentage = rowMetricValue(previous, "total_cm2_profit_percentage", "cm2_profit_per", "cm2_margins", "cm2_profit_percentage");
+  metrics.promotions.current_percentage = rowMetricValue(current, "total_promotional_rebates_percentage", "promotional_rebates_percentage");
+  metrics.promotions.previous_percentage = rowMetricValue(previous, "total_promotional_rebates_percentage", "promotional_rebates_percentage");
+  return metrics;
+}
+
+function cardMetricsFor(view: MtdView, response: MtdDashboardApiResponse) {
+  const payload = response.transactions;
+  if (view === "global") return payload?.dashboard_card_metrics ?? {};
+  if (response.snapshotView === "global" && (view === "uk" || view === "us")) {
+    return countryCardMetricsFromRows(view, response)
+      ?? payload?.dashboard_card_metrics_by_country?.[view]
+      ?? {};
+  }
+  return payload?.dashboard_card_metrics ?? {};
 }
 
 export function mapMtdDashboard(
@@ -118,6 +181,7 @@ export function mapMtdDashboard(
     monthName: response.monthName,
     year: response.year,
   };
+  const globalSnapshot = response.snapshotView === "global";
   const globalRefreshTimestamp = response.snapshotView === "global" && response.lastUpdatedAt
     ? new Date(response.lastUpdatedAt)
     : null;
@@ -135,9 +199,9 @@ export function mapMtdDashboard(
   const chartAsOf = globalRefreshDate?.slice(0, 7) === period.asOf.slice(0, 7)
     ? (globalRefreshDate < period.asOf ? globalRefreshDate : period.asOf)
     : period.asOf;
-  const metrics = cardMetricsFor(view, response.transactions);
+  const metrics = cardMetricsFor(view, response);
   const aligned = response.liveBi?.[`aligned_totals_${view}`]
-    ?? response.liveBi?.aligned_totals
+    ?? (globalSnapshot && view !== "global" ? {} : response.liveBi?.aligned_totals)
     ?? {};
   const alignedFallback: Record<string, Record<string, unknown>> = {
     units: { current: "total_current_quantity", previous: "total_previous_quantity", delta: "units_change_percentage" },
@@ -177,9 +241,9 @@ export function mapMtdDashboard(
   });
 
   const netSales = metrics.net_sales ?? {};
-  const currentPoints = pointsFor(view, response.liveBi, "current")
+  const currentPoints = pointsFor(view, response.liveBi, "current", globalSnapshot)
     .filter((point) => !point.date || point.date <= chartAsOf);
-  const previousPoints = pointsFor(view, response.liveBi, "previous")
+  const previousPoints = pointsFor(view, response.liveBi, "previous", globalSnapshot)
     .filter((point) => !point.date || Number(point.date.slice(8, 10)) <= Number(chartAsOf.slice(8, 10)));
   const todayPoint = [...currentPoints].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
   const currentTargetSummary = response.targetSummaries?.[view]
@@ -207,17 +271,20 @@ export function mapMtdDashboard(
   const previousSkuwiseData = response.previousSkuwiseGlobalData;
   const previousSkuwiseTotal = skuwiseTotalRow(previousSkuwiseData?.[`skuwise_items_${view}`]);
   const previousDashboardTotals = previousSkuwiseData?.[`dashboard_totals_${view}`] ?? {};
+  const ukPreviousFullMonth = targetInDisplayCurrency(previousTargetSummary?.net_sales_total);
   const previousMonthHistory = Array.isArray(response.transactions?.previous_months_skuwise)
     ? response.transactions.previous_months_skuwise.find((entry: Record<string, any>) => Array.isArray(entry?.items) && entry.items.length > 0)
     : null;
   const previousHistoryTotal = skuwiseTotalRow(previousMonthHistory?.items);
-  const lastMonthTotal = number(
-    netSales.previous_full_month
+  // DashboardClient resolves UK full-month sales from the previous UK target summary first.
+  // Keep that order here so a generic history fallback cannot substitute the US/global total.
+  const lastMonthTotal = number(view === "uk" && ukPreviousFullMonth > 0
+    ? ukPreviousFullMonth
+    : netSales.previous_full_month
       ?? aligned.total_previous_net_sales_full_month
       ?? previousDashboardTotals.net_sales
       ?? previousHistoryTotal?.net_sales
-      ?? targetInDisplayCurrency(previousTargetSummary?.net_sales_total),
-  );
+      ?? ukPreviousFullMonth);
   const target = targetInDisplayCurrency(currentTargetSummary?.target_sales) || lastMonthTotal;
   const alignedCurrentReimbursement = aligned.total_current_rembursement_fee
     ?? aligned.total_current_reimbursement_fee;
