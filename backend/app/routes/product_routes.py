@@ -2615,7 +2615,22 @@ def _sync_total_advertising_components(rows):
             or number(row.get("advertising_fees"))
             or number(row.get("advertising_total"))
         )
-        if component_spend:
+        legacy_visibility_cost = visibility_ads + deals_ads
+        has_duplicate_legacy_expense = (
+            not has_campaign_components
+            and visibility_ads > 0
+            and any(
+                abs(abs(number(row.get(key))) - legacy_visibility_cost) <= 0.01
+                for key in ("ads_spend", "advertising_total")
+                if row.get(key) not in (None, "")
+            )
+        )
+        if has_duplicate_legacy_expense:
+            # Older UK TOTALs store the same visibility/deals expense twice in
+            # total_ads. Normalize each source month before annual aggregation.
+            ads_spend = 0.0
+            total_ads = legacy_visibility_cost
+        elif component_spend:
             ads_spend = component_spend
         elif total_ads and (not has_campaign_components or not ads_spend):
             ads_spend = max(total_ads - visibility_ads - deals_ads, 0.0)
