@@ -45,6 +45,7 @@ export type PnlRow = {
 export type PnlDashboardData = {
   rows: PnlRow[];
   previousRows: PnlRow[];
+  chartPreviousValues?: Record<string, number>;
   currency: "USD" | "GBP" | "CAD";
   monthLabel: string;
   comparisonPeriod: "mtd" | "last30";
@@ -172,6 +173,21 @@ export function mapPnlDashboard(response: MtdDashboardApiResponse, view: MtdView
   const safePrevious = Array.isArray(previous) ? previous : [];
   const normalized = safeSource.map((row: any) => normalizeRow(row, multiplier, scope === "uk"));
   const normalizedPrevious = safePrevious.map((row: any) => normalizeRow(row, multiplier, scope === "uk"));
+  const previousTotals = response.transactions?.previous_period?.totals;
+  // Match DashboardClient's country chart mapping: previous MTD bars come from
+  // data.previous_period.totals rather than totals rebuilt from SKU rows.
+  const chartPreviousValues = view !== "global" && comparisonPeriod === "mtd" && previousTotals
+    ? {
+      "Net Sales": num(previousTotals.net_sales) * multiplier,
+      COGS: num(previousTotals.cogs) * multiplier,
+      "Marketplace Fees": num(previousTotals.amazon_fees) * multiplier,
+      "Tax & Credits": num(previousTotals.tax_and_credits) * multiplier,
+      Advertisements: num(previousTotals.advertising_fees) * multiplier,
+      Others: num(previousTotals.platform_fee) * multiplier,
+      "CM1 Profit": num(previousTotals.profit) * multiplier,
+      "CM2 Profit": num(previousTotals.cm2_profit) * multiplier,
+    }
+    : undefined;
   const prevBySku = new Map(normalizedPrevious.filter((row) => row.sku).map((row) => [row.sku.toUpperCase(), row]));
   normalized.forEach((row) => {
     const prev = prevBySku.get(row.sku.toUpperCase());
@@ -183,6 +199,7 @@ export function mapPnlDashboard(response: MtdDashboardApiResponse, view: MtdView
   return {
     rows: currentTotal ? [...bodyRows, currentTotal] : bodyRows,
     previousRows: normalizedPrevious,
+    chartPreviousValues,
     currency: view === "global" ? "USD" : view === "ca" ? "CAD" : view === "us" ? "USD" : "GBP",
     monthLabel: comparisonPeriod === "last30" ? "Last 30 days" : response.countryPeriods?.[scope]?.monthName
       ? `${response.countryPeriods[scope].monthName} '${String(response.countryPeriods[scope].year).slice(-2)}`

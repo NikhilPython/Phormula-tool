@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
-import { ScrollView, Share, StyleSheet, TouchableOpacity, View } from "react-native";
-import Svg, { Circle, Path, Text as SvgText } from "react-native-svg";
+import { ScrollView, Share, StyleSheet, TouchableOpacity, View, useWindowDimensions } from "react-native";
+import Svg, { Circle, Line, Path, Rect, Text as SvgText } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
 import { Text } from "../typography";
 import SegmentedToggle from "../ui/SegmentedToggle";
@@ -17,6 +17,128 @@ const moneyText = (value: number, currency: PnlDashboardData["currency"]) => {
 };
 const intText = (value: number) => Math.round(Number(value) || 0).toLocaleString("en-GB");
 const pctText = (value: number) => `${Number(value || 0).toFixed(2)}%`;
+
+const PNL_CHART_COLORS: Record<string, string> = {
+  "Net Sales": "#75BBDA",
+  COGS: "#FDD36F",
+  "Marketplace Fees": "#B75A5A",
+  "Tax & Credits": "#ED9F50",
+  Advertisements: "#C49466",
+  Others: "#3A8EA4",
+  "CM1 Profit": "#7B9A6D",
+  "CM2 Profit": "#B8C78C",
+};
+
+function PnlVerticalChart({ bars, currency, comparePrevious, currentLabel, previousLabel }: {
+  bars: Array<{ label: string; current: number; previous: number }>;
+  currency: PnlDashboardData["currency"];
+  comparePrevious: boolean;
+  currentLabel: string;
+  previousLabel: string;
+}) {
+  const { width: screenWidth } = useWindowDimensions();
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const width = Math.max(270, screenWidth - 68);
+  const height = 245;
+  const pad = { top: 14, right: 4, bottom: 45, left: 50 };
+  const plotWidth = width - pad.left - pad.right;
+  const plotHeight = height - pad.top - pad.bottom;
+  const displayValue = (label: string, value: number) =>
+    ["Tax & Credits", "Others", "Other Charges"].includes(label) ? Math.abs(value) : value;
+  const shownValues = bars.flatMap((bar) => [displayValue(bar.label, bar.current), ...(comparePrevious ? [displayValue(bar.label, bar.previous)] : [])]);
+  const maxPositive = Math.max(0, ...shownValues);
+  const minNegative = Math.min(0, ...shownValues);
+  const rawSpan = Math.max(1, maxPositive - minNegative);
+  const roughStep = rawSpan / 5;
+  const magnitude = 10 ** Math.floor(Math.log10(roughStep));
+  const normalizedStep = roughStep / magnitude;
+  const tickStep = (normalizedStep <= 1 ? 1 : normalizedStep <= 2 ? 2 : normalizedStep <= 5 ? 5 : 10) * magnitude;
+  const domainMax = Math.max(tickStep, Math.ceil(maxPositive / tickStep) * tickStep);
+  const domainMin = Math.floor(minNegative / tickStep) * tickStep;
+  const domainSpan = Math.max(1, domainMax - domainMin);
+  const yFor = (value: number) => pad.top + ((domainMax - value) / domainSpan) * plotHeight;
+  const zeroY = yFor(0);
+  const tickValues: number[] = [];
+  for (let tick = domainMin; tick <= domainMax + tickStep / 2; tick += tickStep) tickValues.push(tick);
+  const currencySymbol = currency === "GBP" ? "£" : currency === "CAD" ? "CA$" : "$";
+  const formatAmount = (value: number) => Math.round(Number(value) || 0).toLocaleString("en-GB");
+  const shortLabels: Record<string, string> = {
+    "Net Sales": "Sales",
+    COGS: "COGS",
+    "Marketplace Fees": "Fees",
+    "Tax & Credits": "Tax",
+    Advertisements: "Ads",
+    Others: "Other",
+    "CM1 Profit": "CM1",
+    "CM2 Profit": "CM2",
+  };
+  const groupWidth = plotWidth / Math.max(1, bars.length);
+  const currentBarWidth = comparePrevious ? Math.min(10, groupWidth * 0.26) : Math.min(18, groupWidth * 0.48);
+  const previousBarWidth = Math.min(9, groupWidth * 0.24);
+  const barRect = (value: number, x: number, barWidth: number, key: string, color: string, opacity = 1) => {
+    const valueY = yFor(value);
+    const y = value >= 0 ? valueY : zeroY;
+    const rectHeight = Math.max(1, Math.abs(zeroY - valueY));
+    return <Rect key={key} x={x} y={y} width={barWidth} height={rectHeight} rx={2} fill={color} fillOpacity={opacity} />;
+  };
+  const selected = selectedIndex == null ? null : bars[selectedIndex];
+  const selectedCenter = selectedIndex == null ? 0 : pad.left + groupWidth * (selectedIndex + 0.5);
+  const tooltipWidth = Math.min(236, width - 12);
+  const tooltipLeft = Math.max(6, Math.min(width - tooltipWidth - 6, selectedCenter - tooltipWidth / 2));
+  const tooltipTop = selected ? Math.max(6, Math.min(height - 88, yFor(selected.current) - 82)) : 0;
+  const selectedCurrent = selected ? displayValue(selected.label, selected.current) : 0;
+  const selectedPrevious = selected ? displayValue(selected.label, selected.previous) : 0;
+  const delta = selectedPrevious ? ((selectedCurrent - selectedPrevious) / selectedPrevious) * 100 : null;
+  const inverseDelta = selected ? ["Marketplace Fees", "Advertisements"].includes(selected.label) : false;
+  const deltaColor = delta == null ? COLORS.mutedText : (inverseDelta ? delta <= 0 : delta >= 0) ? COLORS.green : COLORS.red;
+
+  return (
+    <View style={styles.verticalChartWrap}>
+      <View style={{ width, height, position: "relative" }}>
+      <Svg width={width} height={height}>
+        {tickValues.map((tick, index) => {
+          const y = yFor(tick);
+          return <React.Fragment key={`grid-${index}`}>
+            <Line x1={pad.left} y1={y} x2={width - pad.right} y2={y} stroke={tick === 0 ? "#AEB8B3" : "#E6EBE8"} strokeWidth={tick === 0 ? 1.2 : 1} />
+            <SvgText x={pad.left - 5} y={y + 3} textAnchor="end" fontSize={8} fill="#7B8580">{Math.round(tick).toLocaleString("en-GB")}</SvgText>
+          </React.Fragment>;
+        })}
+        <SvgText x={10} y={pad.top + plotHeight / 2} textAnchor="middle" fontSize={8} fill="#68736E" rotation={-90} originX={10} originY={pad.top + plotHeight / 2}>Amount ({currencySymbol})</SvgText>
+        {bars.map((bar, index) => {
+          const center = pad.left + groupWidth * (index + 0.5);
+          const color = PNL_CHART_COLORS[bar.label] ?? "#75BBDA";
+          return <React.Fragment key={bar.label}>
+            {comparePrevious && barRect(displayValue(bar.label, bar.previous), center - previousBarWidth - 1, previousBarWidth, `${bar.label}-previous`, color, 0.38)}
+            {barRect(displayValue(bar.label, bar.current), center + (comparePrevious ? 1 : -currentBarWidth / 2), currentBarWidth, `${bar.label}-current`, color)}
+            <SvgText x={center} y={height - 25} textAnchor="middle" fontSize={8} fill="#5D6963">{shortLabels[bar.label] ?? bar.label}</SvgText>
+            <Rect x={pad.left + groupWidth * index} y={pad.top} width={groupWidth} height={plotHeight} fill="transparent" onPress={() => setSelectedIndex((active) => active === index ? null : index)} />
+          </React.Fragment>;
+        })}
+      </Svg>
+      {selected && (
+        <View pointerEvents="none" style={[styles.pnlChartTooltip, { width: tooltipWidth, left: tooltipLeft, top: tooltipTop }]}>
+          <Text style={styles.pnlChartTooltipTitle}>{selected.label}</Text>
+          <View style={styles.pnlChartTooltipRow}>
+            <View style={[styles.pnlChartTooltipSwatch, { backgroundColor: `${PNL_CHART_COLORS[selected.label] ?? "#75BBDA"}66`, borderColor: PNL_CHART_COLORS[selected.label] ?? "#75BBDA" }]} />
+            <Text style={styles.pnlChartTooltipText} numberOfLines={1}>{previousLabel} - Amount ({currencySymbol}): {formatAmount(selectedPrevious)}</Text>
+          </View>
+          <View style={styles.pnlChartTooltipRow}>
+            <View style={[styles.pnlChartTooltipSwatch, { backgroundColor: PNL_CHART_COLORS[selected.label] ?? "#75BBDA", borderColor: PNL_CHART_COLORS[selected.label] ?? "#75BBDA" }]} />
+            <Text style={styles.pnlChartTooltipText} numberOfLines={1}>{currentLabel} - Amount ({currencySymbol}): {formatAmount(selectedCurrent)}</Text>
+            {delta != null && <Text style={[styles.pnlChartTooltipDelta, { color: deltaColor }]}>{delta >= 0 ? "▲" : "▼"} {Math.abs(delta).toFixed(2)}%</Text>}
+          </View>
+        </View>
+      )}
+      </View>
+      {comparePrevious && (
+        <View style={styles.chartLegend}>
+          <View style={styles.chartLegendItem}><View style={[styles.chartLegendSwatch, { backgroundColor: "#75BBDA" }]} /><Text style={styles.chartLegendText}>{currentLabel}</Text></View>
+          <View style={styles.chartLegendItem}><View style={[styles.chartLegendSwatch, { backgroundColor: "#AEB8B3" }]} /><Text style={styles.chartLegendText}>Previous period</Text></View>
+        </View>
+      )}
+    </View>
+  );
+}
 
 const addRows = (rows: PnlRow[]): PnlRow => {
   const sum = (key: keyof PnlRow) => rows.reduce((n, row) => n + (Number(row[key]) || 0), 0);
@@ -241,6 +363,7 @@ export default function PnlBreakdown({ data, loading, countryLabel }: Props) {
   const total = getTotal(data.rows);
   const previousTotal = getTotal(data.previousRows);
   const periodLabel = data.comparisonPeriod === "last30" ? "Last 30 days" : `${data.monthLabel} MTD`;
+  const previousChartValue = (label: string, fallback: number) => data.chartPreviousValues?.[label] ?? fallback;
   const sorted = [...allRows].sort((a, b) => (Number(b[sort]) - Number(a[sort])) * (sortDirection === "desc" ? 1 : -1));
   const visibleRows = useMemo(() => {
     if (showAll || sorted.length <= 9) return sorted;
@@ -250,25 +373,14 @@ export default function PnlBreakdown({ data, loading, countryLabel }: Props) {
   }, [showAll, sorted]);
   const displayRows = [...visibleRows, total];
   const barValues: Array<{ label: string; current: number; previous: number }> = [
-    { label: "Net Sales", current: total.net_sales, previous: previousTotal.net_sales },
-    { label: "COGS", current: total.cogs, previous: previousTotal.cogs },
-    { label: "Marketplace fees", current: total.marketplace_fees, previous: previousTotal.marketplace_fees },
-    { label: "Tax & credits", current: total.tax_and_credits, previous: previousTotal.tax_and_credits },
-    { label: "Advertising", current: total.ads_spend, previous: previousTotal.ads_spend },
-    { label: "Other transactions", current: total.platform_fee || total.other_transactions, previous: previousTotal.platform_fee || previousTotal.other_transactions },
-    { label: "CM1 Profit", current: total.profit, previous: previousTotal.profit },
-    { label: "CM2 Profit", current: total.cm2_profit, previous: previousTotal.cm2_profit },
-  ];
-  const maxBar = Math.max(1, ...barValues.flatMap((item) => [Math.abs(item.current), Math.abs(item.previous)]));
-  const metrics: Array<{ label: string; value: string; previous: string; currentRaw: number; previousRaw: number }> = [
-    { label: "Net Sales", value: moneyText(total.net_sales, data.currency), previous: moneyText(previousTotal.net_sales, data.currency), currentRaw: total.net_sales, previousRaw: previousTotal.net_sales },
-    { label: "COGS", value: moneyText(total.cogs, data.currency), previous: moneyText(previousTotal.cogs, data.currency), currentRaw: total.cogs, previousRaw: previousTotal.cogs },
-    { label: "Ads Spend", value: moneyText(total.ads_spend, data.currency), previous: moneyText(previousTotal.ads_spend, data.currency), currentRaw: total.ads_spend, previousRaw: previousTotal.ads_spend },
-    { label: "CM1 Profit", value: moneyText(total.profit, data.currency), previous: moneyText(previousTotal.profit, data.currency), currentRaw: total.profit, previousRaw: previousTotal.profit },
-    { label: "Marketplace Fees", value: moneyText(total.marketplace_fees, data.currency), previous: moneyText(previousTotal.marketplace_fees, data.currency), currentRaw: total.marketplace_fees, previousRaw: previousTotal.marketplace_fees },
-    { label: "CM2 Profit", value: moneyText(total.cm2_profit, data.currency), previous: moneyText(previousTotal.cm2_profit, data.currency), currentRaw: total.cm2_profit, previousRaw: previousTotal.cm2_profit },
-    { label: "Other Transactions", value: moneyText(total.other_transactions, data.currency), previous: moneyText(previousTotal.other_transactions, data.currency), currentRaw: total.other_transactions, previousRaw: previousTotal.other_transactions },
-    { label: "Net Units Sold", value: intText(total.total_quantity), previous: intText(previousTotal.total_quantity), currentRaw: total.total_quantity, previousRaw: previousTotal.total_quantity },
+    { label: "Net Sales", current: total.net_sales, previous: previousChartValue("Net Sales", previousTotal.net_sales) },
+    { label: "COGS", current: total.cogs, previous: previousChartValue("COGS", previousTotal.cogs) },
+    { label: "Marketplace Fees", current: total.marketplace_fees, previous: previousChartValue("Marketplace Fees", previousTotal.marketplace_fees) },
+    { label: "Tax & Credits", current: total.tax_and_credits, previous: previousChartValue("Tax & Credits", previousTotal.tax_and_credits) },
+    { label: "CM1 Profit", current: total.profit, previous: previousChartValue("CM1 Profit", previousTotal.profit) },
+    { label: "Advertisements", current: total.ads_spend, previous: previousChartValue("Advertisements", previousTotal.ads_spend) },
+    { label: "Others", current: total.platform_fee ?? total.other_transactions, previous: previousChartValue("Others", previousTotal.platform_fee ?? previousTotal.other_transactions) },
+    { label: "CM2 Profit", current: total.cm2_profit, previous: previousChartValue("CM2 Profit", previousTotal.cm2_profit) },
   ];
   const sortOptions: Array<{ value: SortKey; label: string }> = [
     { value: "net_sales", label: "Net Sales" },
@@ -298,48 +410,20 @@ export default function PnlBreakdown({ data, loading, countryLabel }: Props) {
     <>
       <View style={styles.sectionCard}>
         <View style={styles.sectionHeading}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.sectionTitle}>P&L Summary</Text>
-            <Text style={styles.sectionSubtitle}>{countryLabel} · {periodLabel} · {data.currency}</Text>
-          </View>
-          <View style={styles.countPill}><Text style={styles.countText}>{intText(allRows.length)} products</Text></View>
-        </View>
-        <View style={styles.kpiGrid}>
-          {metrics.map((item) => {
-            const delta = item.previousRaw === 0 ? null : ((item.currentRaw - item.previousRaw) / Math.abs(item.previousRaw)) * 100;
-            return <View key={item.label} style={styles.kpiCard}>
-              <Text style={styles.kpiLabel}>{item.label}</Text>
-              <Text style={[styles.kpiValue, item.currentRaw < 0 && styles.negativeValue]} numberOfLines={1}>{item.value}</Text>
-              <View style={styles.kpiComparison}>
-                <Text style={styles.kpiPrevious} numberOfLines={1}>Prev: {item.previous}</Text>
-                {delta != null && <Text style={[styles.kpiDelta, delta >= 0 ? styles.positiveValue : styles.negativeValue]}>{delta >= 0 ? "▲" : "▼"}{Math.abs(delta).toFixed(1)}%</Text>}
-              </View>
-            </View>
-          })}
-        </View>
-      </View>
-
-      <View style={styles.sectionCard}>
-        <View style={styles.sectionHeading}>
-          <View style={{ flex: 1 }}><Text style={styles.sectionTitle}>P&L Breakdown</Text><Text style={styles.sectionSubtitle}>{periodLabel} · {data.currency}</Text></View>
+          <View style={{ flex: 1 }}><Text style={styles.sectionTitle}>{data.comparisonPeriod === "last30" ? "Last 30 Days P&L" : "MTD P&L"}</Text><Text style={styles.sectionSubtitle}>{countryLabel} · {periodLabel} · {data.currency}</Text></View>
           <TouchableOpacity accessibilityRole="button" onPress={() => setComparePrevious((value) => !value)} style={[styles.compareButton, comparePrevious && styles.compareButtonActive]}>
             <Ionicons name={comparePrevious ? "checkmark-circle" : "ellipse-outline"} size={15} color={comparePrevious ? COLORS.green : COLORS.mutedText} />
             <Text style={[styles.compareText, comparePrevious && styles.compareTextActive]}>{data.comparisonPeriod === "last30" ? "Previous 30 days" : "Previous MTD"}</Text>
           </TouchableOpacity>
         </View>
         {loading && !data.rows.length ? <Text style={styles.emptyText}>Loading P&L data…</Text> : (
-          <View style={styles.barList}>
-            {barValues.map((item) => (
-              <View key={item.label} style={styles.barItem}>
-                <View style={styles.barLabelRow}><Text style={styles.barLabel}>{item.label}</Text><Text style={styles.barValue}>{moneyText(item.current, data.currency)}</Text></View>
-              <View style={styles.barTrack}>
-                  <View style={[styles.barFill, { width: `${Math.max(item.current === 0 ? 0 : 2, Math.abs(item.current) / maxBar * 100)}%`, backgroundColor: item.current < 0 ? COLORS.red : COLORS.green }]} />
-                </View>
-                {comparePrevious && <View style={styles.barTrack}><View style={[styles.previousBarFill, { width: `${Math.max(item.previous === 0 ? 0 : 2, Math.abs(item.previous) / maxBar * 100)}%` }]} /></View>}
-                {comparePrevious && <Text style={styles.previousAmount}>{data.comparisonPeriod === "last30" ? "Previous 30 days" : "Previous MTD"}: {moneyText(item.previous, data.currency)}</Text>}
-              </View>
-            ))}
-          </View>
+          <PnlVerticalChart
+            bars={barValues}
+            currency={data.currency}
+            comparePrevious={comparePrevious}
+            currentLabel={data.comparisonPeriod === "last30" ? "Current 30 days" : `${data.monthLabel} MTD`}
+            previousLabel={data.comparisonPeriod === "last30" ? "Previous 30 days" : "Previous MTD"}
+          />
         )}
       </View>
 
@@ -403,30 +487,22 @@ const styles = StyleSheet.create({
   sectionHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 9, marginBottom: 13 },
   sectionTitle: { fontSize: 17, lineHeight: 22, fontWeight: "700", color: COLORS.darkText },
   sectionSubtitle: { marginTop: 2, color: COLORS.mutedText, fontSize: 11 },
-  countPill: { borderRadius: 20, backgroundColor: "#EAF4F0", paddingHorizontal: 9, paddingVertical: 5 },
-  countText: { color: COLORS.green, fontSize: 10, fontWeight: "700" },
-  kpiGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  kpiCard: { width: "47%", minHeight: 64, padding: 10, borderRadius: 11, borderWidth: 1, borderColor: COLORS.lightGray, backgroundColor: "#FCFDFC", justifyContent: "center" },
-  kpiLabel: { color: COLORS.mutedText, fontSize: 10 },
-  kpiValue: { color: COLORS.darkText, marginTop: 5, fontSize: 16, fontWeight: "700" },
-  kpiComparison: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 3, marginTop: 4 },
-  kpiPrevious: { flex: 1, color: COLORS.mutedText, fontSize: 8 },
-  kpiDelta: { fontSize: 8, fontWeight: "700" },
-  positiveValue: { color: COLORS.green },
   negativeValue: { color: COLORS.red },
   compareButton: { flexDirection: "row", alignItems: "center", gap: 5, borderRadius: 8, borderWidth: 1, borderColor: COLORS.lightGray, paddingVertical: 6, paddingHorizontal: 8 },
   compareButtonActive: { backgroundColor: "#EAF4F0", borderColor: "#CFE3DA" },
   compareText: { color: COLORS.mutedText, fontSize: 10 },
   compareTextActive: { color: COLORS.green, fontWeight: "700" },
-  barList: { gap: 12 },
-  barItem: { gap: 5 },
-  barLabelRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  barLabel: { color: COLORS.charcoal, fontSize: 11 },
-  barValue: { color: COLORS.darkText, fontSize: 11, fontWeight: "700" },
-  barTrack: { height: 8, overflow: "hidden", borderRadius: 6, backgroundColor: "#EEF1F3" },
-  barFill: { height: "100%", borderRadius: 6 },
-  previousBarFill: { position: "absolute", top: 2, height: 4, borderRadius: 4, backgroundColor: COLORS.chartPrevLine, opacity: 0.95 },
-  previousAmount: { alignSelf: "flex-end", color: COLORS.mutedText, fontSize: 9 },
+  verticalChartWrap: { alignItems: "center", width: "100%" },
+  pnlChartTooltip: { position: "absolute", zIndex: 2, borderWidth: 1, borderColor: "#E1E6E9", borderRadius: 7, backgroundColor: COLORS.white, paddingHorizontal: 8, paddingVertical: 6, shadowColor: "#0F172A", shadowOpacity: 0.14, shadowRadius: 5, shadowOffset: { width: 0, height: 2 }, elevation: 5 },
+  pnlChartTooltipTitle: { color: "#414042", fontSize: 10, lineHeight: 13, fontWeight: "600", marginBottom: 3 },
+  pnlChartTooltipRow: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 14 },
+  pnlChartTooltipSwatch: { width: 8, height: 8, borderWidth: 1, borderRadius: 1 },
+  pnlChartTooltipText: { color: "#414042", fontSize: 9, lineHeight: 13, flexShrink: 1 },
+  pnlChartTooltipDelta: { flexShrink: 0, fontSize: 9, lineHeight: 13, fontWeight: "600" },
+  chartLegend: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 16, marginTop: -2 },
+  chartLegendItem: { flexDirection: "row", alignItems: "center", gap: 5 },
+  chartLegendSwatch: { width: 9, height: 9, borderRadius: 2 },
+  chartLegendText: { color: COLORS.mutedText, fontSize: 9 },
   mixBody: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 },
   donutWrap: { width: 150, alignItems: "center", justifyContent: "center", marginLeft: -8 },
   mixLegend: { flex: 1, gap: 9 },
