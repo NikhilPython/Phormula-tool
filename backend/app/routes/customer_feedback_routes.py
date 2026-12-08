@@ -327,7 +327,10 @@ def _get_sku_catalog_columns(user_id: int):
         "columns": columns,
         "user_id": "user_id" if "user_id" in columns else None,
         "asin": _first_existing_column(columns, ["asin", "ASIN"]),
-        "product_name": _first_existing_column(columns, ["product_name", "productName", "Product Name"]),
+        "asin_uk": _first_existing_column(columns, ["asin_uk", "asin_UK", "ASIN_UK"]),
+        "asin_us": _first_existing_column(columns, ["asin_us", "asin_US", "ASIN_US"]),
+        "asin_canada": _first_existing_column(columns, ["asin_canada", "asin_ca", "ASIN_Canada"]),
+        "product_name": _first_existing_column(columns, ["product_name", "productName", "Product Name", "product-name"]),
         "product_barcode": _first_existing_column(columns, ["product_barcode", "productBarcode", "barcode"]),
         "sku_uk": _first_existing_column(columns, ["sku_uk", "sku_UK", "SKU_UK"]),
         "sku_us": _first_existing_column(columns, ["sku_us", "sku_US", "SKU_US"]),
@@ -341,6 +344,15 @@ def _sku_column_for_marketplace(marketplace_id: str):
     return SKU_COLUMN_BY_MARKETPLACE.get(marketplace_id, "sku_us")
 
 
+def _catalog_for_marketplace(catalog, marketplace_id: str):
+    if not catalog:
+        return catalog
+    catalog = dict(catalog)
+    asin_key = _sku_column_for_marketplace(marketplace_id).replace("sku_", "asin_")
+    catalog["asin"] = catalog.get(asin_key) or catalog.get("asin")
+    return catalog
+
+
 def _sku_catalog_select_expr(column_name, alias, default="NULL"):
     if not column_name:
         return f"{default} AS {alias}"
@@ -349,6 +361,7 @@ def _sku_catalog_select_expr(column_name, alias, default="NULL"):
 
 def _fetch_sku_catalog_products(user_id: int, marketplace_id: str, search: str = "", limit: int = 50):
     table_name, catalog = _get_sku_catalog_columns(user_id)
+    catalog = _catalog_for_marketplace(catalog, marketplace_id)
     if not catalog or not catalog.get("asin"):
         return []
 
@@ -488,6 +501,76 @@ def _merge_product_sources(sku_item, product):
     return merged
 
 
+def _apply_sku_catalog_names(items: list[dict], user_id: int, marketplace_id: str):
+    """Prefer the country's ASIN mapping; Amazon may return an alternate SKU."""
+    if not items:
+        return items
+
+    table_name, catalog = _get_sku_catalog_columns(user_id)
+    catalog = _catalog_for_marketplace(catalog, marketplace_id)
+    sku_key = _sku_column_for_marketplace(marketplace_id)
+    sku_column = catalog.get(sku_key) if catalog else None
+    name_column = catalog.get("product_name") if catalog else None
+    asin_column = catalog.get("asin") if catalog else None
+    if not name_column or not (sku_column or asin_column):
+        return items
+
+    def item_sku(item):
+        return (_clean_text(item.get(sku_key)) or _clean_text(item.get("sku")) or "").lower()
+
+    skus = sorted({item_sku(item) for item in items if item_sku(item)})
+    asins = sorted({str(item.get("asin") or "").strip().upper() for item in items} - {""})
+    if not skus and not asins:
+        return items
+
+    params = {}
+    match_clauses = []
+    for prefix, column, values in [("sku", sku_column, skus), ("asin", asin_column, asins)]:
+        if not column or not values:
+            continue
+        params.update({f"{prefix}_{index}": value for index, value in enumerate(values)})
+        placeholders = ", ".join(f":{prefix}_{index}" for index in range(len(values)))
+        normalizer = "UPPER" if prefix == "asin" else "LOWER"
+        match_clauses.append(
+            f"{normalizer}(TRIM(CAST({_quote_ident(column)} AS TEXT))) IN ({placeholders})"
+        )
+    if not match_clauses:
+        return items
+    where_clauses = ["(" + " OR ".join(match_clauses) + ")"]
+    if catalog.get("user_id"):
+        where_clauses.append(f"{_quote_ident(catalog['user_id'])} = :user_id")
+        params["user_id"] = user_id
+
+    sql = text(f"""
+        SELECT {_sku_catalog_select_expr(sku_column, "sku")},
+               {_sku_catalog_select_expr(asin_column, "asin")},
+               {_quote_ident(name_column)} AS product_name
+        FROM public.{_quote_ident(table_name)}
+        WHERE {" AND ".join(where_clauses)}
+        ORDER BY {_quote_ident(name_column)} ASC
+    """)
+    with PHORMULA_ENGINE.connect() as conn:
+        rows = conn.execute(sql, params).mappings().all()
+
+    names_by_sku = {}
+    names_by_asin = {}
+    for row in rows:
+        sku = _clean_text(row.get("sku"))
+        asin = _clean_text(row.get("asin"))
+        name = _clean_text(row.get("product_name"))
+        if sku and name:
+            names_by_sku.setdefault(sku.lower(), name)
+        if asin and name:
+            names_by_asin.setdefault(asin.upper(), name)
+
+    for item in items:
+        name = names_by_asin.get(str(item.get("asin") or "").strip().upper()) or names_by_sku.get(item_sku(item))
+        if name:
+            item["product_name"] = name
+            item["title"] = name
+    return items
+
+
 @customer_feedback_bp.route("/amazon_api/customer-feedback/products", methods=["GET"])
 def customer_feedback_products():
     user_id, auth_error = _get_authenticated_user_id()
@@ -560,6 +643,8 @@ def customer_feedback_products():
 
     if include_images:
         items = _merge_catalog_meta(items, marketplace_id)
+
+    items = _apply_sku_catalog_names(items, user_id, marketplace_id)
 
     return jsonify({
         "success": True,
@@ -643,6 +728,9 @@ def customer_feedback_item_reviews():
     if product_meta and not product_meta.get("title"):
         product_meta["title"] = _clean_text((topics or {}).get("itemName"))
         product_meta["product_name"] = product_meta["title"]
+
+    if product_meta:
+        _apply_sku_catalog_names([product_meta], user_id, marketplace_id)
 
     return jsonify({
         "success": True,
