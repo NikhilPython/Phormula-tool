@@ -85,9 +85,10 @@ def aggregate_us_monthly_reports(reports):
     result["profit_percentage"] = ratio(profit, net_sales, 100)
     result["cm2_profit_percentage"] = ratio(cm2, net_sales, 100)
     result["cm2_margins"] = result["cm2_profit_percentage"]
-    result["total_cm2_margins"] = result["cm2_profit_percentage"]
+    result["total_cm2_margins"] = ratio(total_cm2_profit, net_sales, 100)
     result["acos"] = ratio(ads, net_sales, 100)
     result["ads_acos"] = result["acos"]
+    result["tacos_total_advertising_cost_of_sale"] = ratio(num("total_ads"), net_sales, 100)
     result["reimbursement_vs_sales"] = ratio(reimbursement, net_sales, 100).abs()
     result["rembursment_vs_cm2_margins"] = ratio(
         reimbursement, total_cm2_profit, 100

@@ -603,9 +603,16 @@ def _build_global_skuwise_table(user_id, output_table, source_tables, conn):
         product_ads_total = fallback_ads_total
 
     if is_rollup_output_table:
-        product_ads_total = visible_ads_total or product_ads_total
-        cost_ads_total = deals_ads_total
-        total_ads = product_ads_total + cost_ads_total
+        # Preserve the monthly campaign split; settlement visible_ads can
+        # already include Product/Display and must not replace SKU ad spend.
+        cost_ads_total = (
+            abs(float(total_row.get("brand_spend", 0) or 0))
+            + deals_ads_total
+        )
+        total_ads = (
+            abs(float(total_row.get("total_ads", 0) or 0))
+            or product_ads_total + cost_ads_total
+        )
     else:
         cost_ads_total = (
             abs(float(total_row.get("brand_spend", 0) or 0))
@@ -657,6 +664,12 @@ def _build_global_skuwise_table(user_id, output_table, source_tables, conn):
     # reimbursement ratio must always use the full total_cm2_profit denominator.
     total_row["cm2_profit"] = cm2_profit_productwise
     total_row["total_cm2_profit"] = total_cm2
+    if is_rollup_output_table and not source_total_df.empty:
+        # Full report CM2 is additive across finalized monthly TOTAL rows.
+        total_cm2 = pd.to_numeric(
+            source_total_df["total_cm2_profit"], errors="coerce"
+        ).fillna(0).sum()
+        total_row["total_cm2_profit"] = total_cm2
     total_reimbursement = float(total_row["rembursement_fee"] or 0)
 
     total_row["asp"] = total_net_sales / total_quantity if total_quantity else 0
@@ -847,22 +860,15 @@ def process_global_quarterly_skuwise_data(user_id, country, month, year, q, db_u
 
         output_table = f"{quarter_key}_{user_id}_global_{year}_table"
 
-        quarter_source_tables = [
-            f"{quarter_key}_{user_id}_uk_usd_{year}_table",
-            f"{quarter_key}_{user_id}_us_{year}_table",
-        ]
-
-        if all(_table_exists(conn, table_name) for table_name in quarter_source_tables):
-            source_tables = quarter_source_tables
-        else:
-            source_tables = []
-
-            for c in ["uk", "us"]:
-                for m in months_for_quarter:
-                    source_tables.extend([
-                        f"skuwisemonthly_{user_id}_{c}_{m}{year}_table",
-                        f"skuwisemonthly_{user_id}_{c}_{m}{year}",
-                    ])
+        # Match yearly aggregation: use finalized monthly reports rather than
+        # legacy country quarter tables that can omit the advertising split.
+        source_tables = []
+        for c in ["uk", "us"]:
+            for m in months_for_quarter:
+                source_tables.extend([
+                    f"skuwisemonthly_{user_id}_{c}_{m}{year}_table",
+                    f"skuwisemonthly_{user_id}_{c}_{m}{year}",
+                ])
 
         _build_global_skuwise_table(
             user_id=user_id,

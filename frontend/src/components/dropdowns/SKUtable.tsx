@@ -1296,12 +1296,23 @@ const SKUtable: React.FC<SKUtableProps> = ({
   ]);
 
   const visibilityAdsValue = useMemo(() => {
+    if ((range === "yearly" || range === "quarterly") && !isMonthWiseView) {
+      const campaignSpend = Math.abs(toNumber(totals.product_spend))
+        + Math.abs(toNumber(totals.display_spend));
+      // Ads Spend also contains Promotions when moved into advertising.
+      // Include that adjustment in the combined product-wise visibility cost.
+      return Math.max(campaignSpend, Math.abs(toNumber(totals.ads_spend)))
+        + Math.abs(toNumber(totals.visible_ads));
+    }
     return hasCm2Data
       ? toNumber(totals.brand_spend)
       : toNumber(totals.visible_ads);
-  }, [hasCm2Data, totals.brand_spend, totals.visible_ads]);
+  }, [range, isMonthWiseView, hasCm2Data, totals.product_spend, totals.display_spend, totals.ads_spend, totals.brand_spend, totals.visible_ads]);
 
   const costOfAdvertisementValue = useMemo(() => {
+    if ((range === "yearly" || range === "quarterly") && !isMonthWiseView) {
+      return visibilityAdsValue + Math.abs(toNumber(totals.dealsvouchar_ads));
+    }
     return Math.abs(
       toNumber(
         getOptionalNumber(rawTotalRow as Record<string, unknown> | null, [
@@ -1310,6 +1321,10 @@ const SKUtable: React.FC<SKUtableProps> = ({
       )
     );
   }, [
+    range,
+    isMonthWiseView,
+    visibilityAdsValue,
+    totals.dealsvouchar_ads,
     rawTotalRow,
     totals.cost_of_advertisement,
   ]);
@@ -2785,7 +2800,9 @@ const SKUtable: React.FC<SKUtableProps> = ({
       };
 
       const summaryValueColumnKey = showCm2 ? "cm2_profit" : "profit";
-      const summaryVisibilityAds = toNumber(showCm2 ? totals.brand_spend : totals.visible_ads);
+      const summaryVisibilityAds = (range === "yearly" || range === "quarterly") && !monthWise
+        ? visibilityAdsValue
+        : toNumber(showCm2 ? totals.brand_spend : totals.visible_ads);
       const summaryDash = "-";
       const summaryExportValue = (value: number | null) => value === null ? summaryDash : value;
       const positiveSummaryExportValue = (value: number | null) =>
@@ -3039,6 +3056,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
       totals,
       displayTacos,
       costOfAdvertisementValue,
+      visibilityAdsValue,
       countryName,
       hasCm2Data,
       isUsCountry,
