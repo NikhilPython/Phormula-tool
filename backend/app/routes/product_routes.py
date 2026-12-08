@@ -2545,88 +2545,27 @@ def get_previous_year_monthly_aggregated_data(
     user_id,
     country,
     year,
-    month_limit=None
+    month_limit=None,
 ):
+    """Load the prior year using the same source selection as opening it."""
     previous_year = get_previous_year(year)
-
-    current_year_month_tokens = get_month_tokens_present_for_year(
-        conn=conn,
-        user_id=user_id,
-        country=country,
-        year=year
+    rows, used_tables = get_year_monthly_aggregated_data(
+        conn=conn, engine=engine, metadata=metadata,
+        user_id=user_id, country=country, year=previous_year,
+        month_limit=12 if month_limit is None else month_limit,
     )
+    if rows:
+        return rows, used_tables
 
-    month_token_to_num = {
-        "jan": 1,
-        "january": 1,
-        "feb": 2,
-        "february": 2,
-        "mar": 3,
-        "march": 3,
-        "apr": 4,
-        "april": 4,
-        "may": 5,
-        "jun": 6,
-        "june": 6,
-        "jul": 7,
-        "july": 7,
-        "aug": 8,
-        "august": 8,
-        "sep": 9,
-        "sept": 9,
-        "september": 9,
-        "oct": 10,
-        "october": 10,
-        "nov": 11,
-        "november": 11,
-        "dec": 12,
-        "december": 12,
-    }
-
-    if month_limit is not None:
-        month_limit = max(0, min(int(month_limit), 12))
-
-    all_previous_month_rows = []
-    used_previous_tables = []
-
-    for month_token in current_year_month_tokens:
-        month_num = month_token_to_num.get(str(month_token).lower())
-
-        # Example:
-        # if today is July, month_limit = 6
-        # so July and later months will be skipped
-        if month_limit is not None and month_num and month_num > month_limit:
-            continue
-
-        if country == "global":
-            previous_monthly_table_name = (
-                f"skuwisemonthly_{user_id}_{country}_{month_token}{previous_year}_table"
-            )
-        else:
-            previous_monthly_table_name = (
-                f"skuwisemonthly_{user_id}_{country}_{month_token}{previous_year}"
-            )
-
-        try:
-            previous_monthly_table = Table(
-                previous_monthly_table_name,
-                metadata,
-                autoload_with=engine
-            )
-
-            monthly_results = conn.execute(
-                select(*previous_monthly_table.columns)
-            ).mappings().all()
-
-            all_previous_month_rows.extend(monthly_results)
-            used_previous_tables.append(previous_monthly_table_name)
-
-        except Exception:
-            continue
-
-    previous_data = aggregate_monthly_sku_rows(all_previous_month_rows)
-
-    return previous_data, used_previous_tables
+    # Match YearlySKU's annual-table fallback when monthly reports are absent.
+    table_name = f"skuwiseyearly_{user_id}_{country}_{previous_year}_table"
+    try:
+        table = Table(table_name, metadata, autoload_with=engine)
+        results = conn.execute(select(*table.columns)).mappings().all()
+        rows = [_normalize_sku_row(dict(row)) for row in results]
+        return add_per_unit_fields(_sync_total_advertising_components(rows)), [table_name]
+    except Exception:
+        return [], []
 
 
 def _sync_total_advertising_components(rows):
@@ -2991,7 +2930,8 @@ def YearlySKU():
         previous_data = []
 
         try:
-            previous_year_month_limit = max(date.today().month - 1, 0)
+            # Previous-year cards must match opening that completed year.
+            previous_year_month_limit = 12
 
             with engine.connect() as conn:
                 previous_data, used_previous_tables = get_previous_year_monthly_aggregated_data(
@@ -3073,7 +3013,7 @@ def YearlySKU():
                             user_id=user_id,
                             country=country_key,
                             year=year,
-                            month_limit=max(date.today().month - 1, 0),
+                            month_limit=12,
                         )
                 except Exception:
                     country_previous = []
@@ -4795,7 +4735,7 @@ def skutableprofit():
         if previous_data and previous_table_name in existing_tables:
             try:
                 # Opening the previous month directly includes its ads table.
-                # Use that same calculation for this card's comparison only;
+                # Use that same calculation for the advertising comparisons;
                 # retain the existing previous rows and all other card metrics.
                 previous_ad_rows = _fetch_profit_data(
                     previous_table_name, previous_table_name
@@ -4804,7 +4744,7 @@ def skutableprofit():
                     previous_ad_rows, previous_placement
                 )
                 ad_comparison = build_pnl_card_metrics(current_data, previous_ad_rows)
-                for metric in ("cost_of_ads", "cost_of_ads_per_unit"):
+                for metric in ("cost_of_ads", "cost_of_ads_per_unit", "tacos_pct"):
                     response_payload["card_metrics"]["previous"][metric] = ad_comparison["previous"][metric]
                     response_payload["card_metrics"]["deltas"][metric] = ad_comparison["deltas"][metric]
             except Exception:
