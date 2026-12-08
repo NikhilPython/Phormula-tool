@@ -5,7 +5,6 @@ import {
     StyleSheet,
     TouchableOpacity,
     ScrollView,
-    RefreshControl,
     ActivityIndicator,
     useWindowDimensions,
 } from "react-native";
@@ -13,10 +12,12 @@ import { Text } from "../../components/typography";
 import AmazonStatCard from "../../components/dashboard/AmazonStatCard";
 import { Ionicons } from "@expo/vector-icons";
 import DashboardHeader from "../../components/navigation/DashboardHeader";
+import MtdRangePicker from "../../components/dashboard/MtdRangePicker";
 import Svg, {
     Path,
     Line,
     Circle,
+    Rect,
     Text as SvgText,
     G,
 } from "react-native-svg";
@@ -25,12 +26,15 @@ import { useUserProfile } from "../../services/auth/useUserProfile";
 import { COLORS } from "../../constants/colors";
 import {
     fetchSavedMtdDashboard,
+    isMtdDashboardRefreshActive,
+    reconcileMtdDashboardRefresh,
     refreshSavedMtdDashboard,
     type MtdView,
 } from "../../services/dashboard/dashboardApi";
 import {
     emptyMtdDashboard,
     mapMtdDashboard,
+    mapMtdDashboardRange,
     type BiSeries,
     type CurrencyCode,
     type DailyPoint,
@@ -94,12 +98,25 @@ function formatLastUpdated(value: string | null, view: MtdView) {
         year: "numeric",
         timeZone,
     }).format(date);
-    const timeLabel = new Intl.DateTimeFormat("en-US", {
+    const timeParts = new Intl.DateTimeFormat("en-GB", {
         hour: "numeric",
         minute: "2-digit",
-        timeZoneName: "short",
+        hour12: true,
         timeZone,
-    }).format(date);
+    }).formatToParts(date);
+    const getTimePart = (type: string) => timeParts.find((part) => part.type === type)?.value ?? "";
+    const rawTimeZoneAbbr = new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        timeZoneName: "short",
+    }).formatToParts(date).find((part) => part.type === "timeZoneName")?.value ?? "";
+    let timeZoneAbbr = rawTimeZoneAbbr;
+    if (!rawTimeZoneAbbr || rawTimeZoneAbbr.startsWith("GMT")) {
+        const month = Number(new Intl.DateTimeFormat("en-US", { month: "numeric", timeZone }).format(date));
+        if (timeZone === "America/Los_Angeles") timeZoneAbbr = month >= 3 && month <= 11 ? "PDT" : "PST";
+        else if (timeZone === "Europe/London") timeZoneAbbr = month >= 3 && month <= 10 ? "BST" : "GMT";
+        else if (timeZone === "America/Toronto") timeZoneAbbr = month >= 3 && month <= 11 ? "EDT" : "EST";
+    }
+    const timeLabel = `${getTimePart("hour")}:${getTimePart("minute")} ${getTimePart("dayPeriod").toUpperCase()} ${timeZoneAbbr}`;
     return `Last Updated at ${dateLabel}, ${timeLabel}`;
 }
 
@@ -178,6 +195,7 @@ function TargetAchievementCard({
     asOf: string;
 }) {
     const targetPct = data.target > 0 ? (data.mtd / data.target) * 100 : 0;
+    const [showSalesSnapshot, setShowSalesSnapshot] = useState(false);
     const [year = 0, month = 0, day = 0] = asOf.split("-").map(Number);
     const daysInMonth = year && month ? new Date(Date.UTC(year, month, 0)).getUTCDate() : 0;
     const completedPct = daysInMonth ? (Math.max(day - 1, 0) / daysInMonth) * 100 : 0;
@@ -222,21 +240,49 @@ function TargetAchievementCard({
             </View>
 
             <View style={styles.targetGauge}>
-                <Svg width={220} height={120} viewBox="0 0 220 120">
-                    <Path d={arcPath(targetRadius, targetArc)} fill="none" stroke={COLORS.green} strokeWidth={targetStroke} strokeLinecap="round" />
-                    <Path d={arcPath(mtdRadius, mtdArc)} fill="none" stroke={COLORS.orange} strokeWidth={mtdStroke} strokeLinecap="round" />
-                    <Path d={arcPath(previousRadius, previousSalesArc)} fill="none" stroke="#9CA3AF" strokeWidth={previousStroke} strokeLinecap="round" />
-                    {[{ radius: targetRadius, progress: targetArc, color: COLORS.green }, { radius: mtdRadius, progress: mtdArc, color: COLORS.orange }, { radius: previousRadius, progress: previousSalesArc, color: "#9CA3AF" }].map((marker, index) => {
-                        const point = arcEnd(marker.radius, marker.progress);
-                        return marker.progress > 0 ? (
-                            <Circle key={index} cx={point.x} cy={point.y} r={4} fill={marker.color} stroke={COLORS.white} strokeWidth={2} />
-                        ) : null;
-                    })}
-                    {previousMtdArc > 0 && (() => {
-                        const point = arcEnd(previousRadius, previousMtdArc);
-                        return <Circle cx={point.x} cy={point.y} r={3} fill={COLORS.red} stroke={COLORS.white} strokeWidth={1.5} />;
-                    })()}
-                </Svg>
+                <View style={styles.gaugeGraphicWrap}>
+                    <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel="Show sales snapshot"
+                        accessibilityState={{ expanded: showSalesSnapshot }}
+                        activeOpacity={1}
+                        onPress={() => setShowSalesSnapshot((visible) => !visible)}
+                        style={styles.gaugeTouchTarget}
+                    >
+                        <Svg width={220} height={120} viewBox="0 0 220 120">
+                            <Path d={arcPath(targetRadius, targetArc)} fill="none" stroke={COLORS.green} strokeWidth={targetStroke} strokeLinecap="round" />
+                            <Path d={arcPath(mtdRadius, mtdArc)} fill="none" stroke={COLORS.orange} strokeWidth={mtdStroke} strokeLinecap="round" />
+                            <Path d={arcPath(previousRadius, previousSalesArc)} fill="none" stroke="#9CA3AF" strokeWidth={previousStroke} strokeLinecap="round" />
+                            {[{ radius: targetRadius, progress: targetArc, color: COLORS.green }, { radius: mtdRadius, progress: mtdArc, color: COLORS.orange }, { radius: previousRadius, progress: previousSalesArc, color: "#9CA3AF" }].map((marker, index) => {
+                                const point = arcEnd(marker.radius, marker.progress);
+                                return marker.progress > 0 ? (
+                                    <Circle key={index} cx={point.x} cy={point.y} r={4} fill={marker.color} stroke={COLORS.white} strokeWidth={2} />
+                                ) : null;
+                            })}
+                            {previousMtdArc > 0 && (() => {
+                                const point = arcEnd(previousRadius, previousMtdArc);
+                                return <Circle cx={point.x} cy={point.y} r={3} fill={COLORS.red} stroke={COLORS.white} strokeWidth={1.5} />;
+                            })()}
+                        </Svg>
+                    </TouchableOpacity>
+                    {showSalesSnapshot && (
+                        <View pointerEvents="none" style={styles.salesSnapshotTooltip}>
+                            <Text style={styles.salesSnapshotTitle}>Sales Snapshot</Text>
+                            <Text style={styles.salesSnapshotText} numberOfLines={1}>
+                                MTD Sale: <Text style={styles.salesSnapshotValue}>{formatMoneyMetric(data.mtd, currency)} ({targetPct.toFixed(2)}%)</Text>
+                            </Text>
+                            <Text style={styles.salesSnapshotText} numberOfLines={1}>
+                                {currentMonthLabel} Target: <Text style={styles.salesSnapshotValue}>{formatMoneyMetric(data.target, currency)}</Text>
+                            </Text>
+                            <Text style={styles.salesSnapshotText} numberOfLines={1}>
+                                {previousMonthLabel} Sale: <Text style={styles.salesSnapshotValue}>{formatMoneyMetric(data.lastMonthTotal, currency)}</Text>
+                            </Text>
+                            <Text style={styles.salesSnapshotText} numberOfLines={1}>
+                                Last month by today: <Text style={styles.salesSnapshotValue}>{formatMoneyMetric(data.lastMonthToDate, currency)}</Text>
+                            </Text>
+                        </View>
+                    )}
+                </View>
                 <Text style={styles.gaugeValue}>{targetPct.toFixed(2)}%</Text>
                 <Text style={styles.gaugeLabel}>Target Achieved</Text>
                 <Text style={styles.gaugeComparison}>
@@ -371,8 +417,9 @@ function DailySalesChart({
     const currentPath = showCurrent ? pathFor(currentPoints) : "";
     const prevPath = showPrevious ? pathFor(previousPoints) : "";
     const currentEndDay = Math.max(1, ...currentPoints.map(dayFor));
-    const previousLabel = `${previousMonthLabel} 1-${currentEndDay}`;
-    const currentLabel = `${currentMonthLabel} 1-${currentEndDay}`;
+    const currentStartDay = Math.min(currentEndDay, ...currentPoints.map(dayFor));
+    const previousLabel = `${previousMonthLabel} ${currentStartDay}-${currentEndDay}`;
+    const currentLabel = `${currentMonthLabel} ${currentStartDay}-${currentEndDay}`;
     const labelStep = Math.max(1, Math.ceil(maxDay / 5));
     const xLabels = days.filter((day) => day === 1 || (day - 1) % labelStep === 0 || day === maxDay);
     const formatAxisValue = (value: number) => metric === "quantity"
@@ -384,6 +431,12 @@ function DailySalesChart({
     };
     const setPointTooltip = (day: number, x: number, y: number) => {
         setSelectedPoint((current) => current?.day === day ? null : { day, x, y });
+    };
+    const setDayTooltip = (day: number) => {
+        const value = (showCurrent ? valueAtDay(currentPoints, day) : null)
+            ?? (showPrevious ? valueAtDay(previousPoints, day) : null)
+            ?? 0;
+        setPointTooltip(day, xForDay(day), yFor(value));
     };
     const tooltipWidth = 148;
     const tooltipHeight = 72;
@@ -515,20 +568,19 @@ function DailySalesChart({
                     />
                 ))}
 
-                {[
-                    ...(showCurrent ? currentPoints.map((point) => ({ point, key: "current" })) : []),
-                    ...(showPrevious ? previousPoints.map((point) => ({ point, key: "previous" })) : []),
-                ].map(({ point, key }) => {
-                    const day = dayFor(point);
-                    const y = yFor(valueFor(point) ?? 0);
+                {days.map((day) => {
+                    const touchWidth = maxDay <= 1 ? innerW : innerW / (maxDay - 1);
+                    const touchLeft = Math.max(padding.left, xForDay(day) - touchWidth / 2);
+                    const touchRight = Math.min(width - padding.right, xForDay(day) + touchWidth / 2);
                     return (
-                        <Circle
-                            key={`point-hit-${key}-${day}`}
-                            cx={xForDay(day)}
-                            cy={y}
-                            r={15}
-                            fill="transparent"
-                            onPress={() => setPointTooltip(day, xForDay(day), y)}
+                        <Rect
+                            key={`point-hit-${day}`}
+                            x={touchLeft}
+                            y={padding.top}
+                            width={Math.max(1, touchRight - touchLeft)}
+                            height={innerH}
+                            fill="rgba(0,0,0,0.01)"
+                            onPress={() => setDayTooltip(day)}
                         />
                     );
                 })}
@@ -592,11 +644,15 @@ export default function DashboardScreen() {
     const profile = useUserProfile();
     const [view, setView] = useState<MtdView>("uk");
     const [refreshing, setRefreshing] = useState(false);
+    const [remoteRefreshing, setRemoteRefreshing] = useState(false);
+    const isRefreshing = refreshing || remoteRefreshing;
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [data, setData] = useState<MtdDashboardData | null>(null);
     const [dataView, setDataView] = useState<MtdView | null>(null);
     const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+    const [selectedStartDay, setSelectedStartDay] = useState<number | null>(null);
+    const [selectedEndDay, setSelectedEndDay] = useState<number | null>(null);
 
     const loadDashboard = useCallback(async (signal?: AbortSignal) => {
         if (!token) {
@@ -609,11 +665,26 @@ export default function DashboardScreen() {
         setError(null);
         setLastUpdatedAt(null);
         try {
+            // Render the last published snapshot immediately. UK/US background
+            // refreshes can keep running through lengthy Ads steps after publishing
+            // their core snapshot, so waiting for the final status here would leave
+            // the metric cards spinning even though usable data is already saved.
             const saved = await fetchSavedMtdDashboard(view, token, signal);
             if (signal?.aborted) return;
             setData(mapMtdDashboard(view, saved.response));
             setDataView(view);
             setLastUpdatedAt(saved.updatedAt);
+
+            // Match the web app's reload behavior: observe an existing run and
+            // replace the snapshot when it finishes, without starting a refresh.
+            void reconcileMtdDashboardRefresh(view, token, signal).then((completed) => {
+                if (!completed || signal?.aborted) return;
+                setData(mapMtdDashboard(view, completed.response));
+                setDataView(view);
+                setLastUpdatedAt(completed.updatedAt);
+            }).catch(() => {
+                // Keep the last published snapshot visible if status polling fails.
+            });
         } catch (loadError) {
             if (signal?.aborted) return;
             setError(loadError instanceof Error ? loadError.message : "Could not load MTD sales.");
@@ -628,12 +699,47 @@ export default function DashboardScreen() {
         return () => controller.abort();
     }, [loadDashboard]);
 
+    useEffect(() => {
+        setRemoteRefreshing(false);
+        if (!token) return;
+        const controller = new AbortController();
+        let active = true;
+        let polling = false;
+        const pollRefreshState = async () => {
+            if (polling || controller.signal.aborted) return;
+            polling = true;
+            try {
+                const remoteActive = await isMtdDashboardRefreshActive(view, token, controller.signal);
+                if (active && !controller.signal.aborted) setRemoteRefreshing(remoteActive);
+            } catch {
+                if (active && !controller.signal.aborted) setRemoteRefreshing(false);
+            } finally {
+                polling = false;
+            }
+        };
+        void pollRefreshState();
+        const timer = setInterval(() => void pollRefreshState(), 3000);
+        return () => {
+            active = false;
+            controller.abort();
+            clearInterval(timer);
+        };
+    }, [token, view]);
+
     const fallbackMonthLabel = `${new Intl.DateTimeFormat("en-US", { month: "long" }).format(new Date())} '${String(new Date().getFullYear()).slice(-2)}`;
-    const dashboardData = data && dataView === view ? data : emptyMtdDashboard(view, fallbackMonthLabel);
+    const sourceDashboardData = data && dataView === view ? data : emptyMtdDashboard(view, fallbackMonthLabel);
+    const dashboardData = selectedStartDay != null && selectedEndDay != null
+        ? mapMtdDashboardRange(sourceDashboardData, selectedStartDay, selectedEndDay)
+        : sourceDashboardData;
+    const asOfDay = Number(sourceDashboardData.asOf.slice(8, 10)) || new Date().getDate();
+    const maxSelectableDay = Math.max(1, asOfDay - 1);
     const monthTitle = dashboardData.monthLabel.match(/^([A-Za-z]+)/)?.[1]?.slice(0, 3) ?? "MTD";
     const yearTitle = dashboardData.monthLabel.match(/'(\d+)$/)?.[1] ?? "";
     const countryTitle = view === "global" ? "Global" : view.toUpperCase();
     const periodTitle = `${monthTitle}'${yearTitle}`;
+    const previousCardsLabel = selectedStartDay != null && selectedEndDay != null
+        ? `${dashboardData.previousMonthLabel} ${selectedStartDay}-${selectedEndDay}`
+        : dashboardData.previousMonthLabel;
     const userName = profile?.member_name || profile?.name || profile?.email?.split("@")[0] || "there";
     const brandName = profile?.brand_name || profile?.company_name || "Skin Elements";
 
@@ -658,13 +764,6 @@ export default function DashboardScreen() {
             <ScrollView 
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={{ paddingBottom: 140 }}
-                refreshControl={
-                    <RefreshControl
-                        refreshing={refreshing}
-                        onRefresh={handleRefresh}
-                        tintColor={COLORS.green}
-                    />
-                }
             >
                 {/* ---------- Header ---------- */}
                 <DashboardHeader
@@ -691,15 +790,15 @@ export default function DashboardScreen() {
                             accessibilityRole="button"
                             accessibilityLabel="Refresh dashboard"
                             onPress={() => void handleRefresh()}
-                            disabled={refreshing}
-                            style={[styles.refreshButton, refreshing && styles.refreshButtonDisabled]}
+                            disabled={isRefreshing}
+                            style={[styles.refreshButton, isRefreshing && styles.refreshButtonDisabled]}
                         >
-                            {refreshing ? (
+                            {isRefreshing ? (
                                 <ActivityIndicator size="small" color={COLORS.white} />
                             ) : (
                                 <Ionicons name="sparkles" size={15} color={COLORS.white} />
                             )}
-                            <Text style={styles.refreshButtonText}>{refreshing ? "Refreshing…" : "Refresh"}</Text>
+                            <Text style={styles.refreshButtonText}>{isRefreshing ? "Refreshing…" : "Refresh"}</Text>
                         </TouchableOpacity>
                         <Text style={styles.lastUpdated} numberOfLines={1}>
                             {formatLastUpdated(lastUpdatedAt, view)}
@@ -707,32 +806,51 @@ export default function DashboardScreen() {
                     </View>
                 </View>
 
-                {/* ---------- Stat cards ---------- */}
-                <View style={styles.cardsGrid}>
-                    {dashboardData.cards.map((card) => (
-                        <AmazonStatCard
-                            key={card.label}
-                            label={card.label}
-                            current={card.current}
-                            previous={card.previous}
-                            loading={loading}
-                            formatter={(value) => card.isUnits
-                                ? formatInt(value)
-                                : card.isPercent
-                                    ? formatPct(value)
-                                    : formatMoney(value, dashboardData.currency, card.label === "ASP" ? 2 : 0)}
-                            bottomLabel={dashboardData.previousMonthLabel}
-                            deltaPct={card.deltaPct ?? null}
-                            inverseDelta={card.inverseDelta}
-                            currentPerUnit={card.currentPerUnit}
-                            previousPerUnit={card.previousPerUnit}
-                            perUnitFormatter={(value) => formatMoney(value, dashboardData.currency, 0)}
-                            borderColor={card.borderColor}
-                            currentSecondaryPct={card.secondaryPct}
-                            previousSecondaryPct={card.secondaryPrevPct}
-                            secondaryIsAbsolute={card.secondaryIsAbsolute}
+                {/* ---------- MTD Sales card group ---------- */}
+                <View style={styles.mtdSalesContainer}>
+                    <View style={styles.mtdSalesHeader}>
+                        <Text style={styles.mtdSalesTitle}>MTD Sales</Text>
+                        <MtdRangePicker
+                            asOf={sourceDashboardData.asOf}
+                            maxDay={maxSelectableDay}
+                            startDay={selectedStartDay}
+                            endDay={selectedEndDay}
+                            onApply={(start, end) => {
+                                setSelectedStartDay(start);
+                                setSelectedEndDay(end);
+                            }}
+                            onClear={() => {
+                                setSelectedStartDay(null);
+                                setSelectedEndDay(null);
+                            }}
                         />
-                    ))}
+                    </View>
+                    <View style={styles.cardsGrid}>
+                        {dashboardData.cards.map((card) => (
+                            <AmazonStatCard
+                                key={card.label}
+                                label={card.label}
+                                current={card.current}
+                                previous={card.previous}
+                                loading={loading}
+                                formatter={(value) => card.isUnits
+                                    ? formatInt(value)
+                                    : card.isPercent
+                                        ? formatPct(value)
+                                        : formatMoney(value, dashboardData.currency, card.label === "ASP" ? 2 : 0)}
+                                bottomLabel={previousCardsLabel}
+                                deltaPct={card.deltaPct ?? null}
+                                inverseDelta={card.inverseDelta}
+                                currentPerUnit={card.currentPerUnit}
+                                previousPerUnit={card.previousPerUnit}
+                                perUnitFormatter={(value) => formatMoney(value, dashboardData.currency, 0)}
+                                borderColor={card.borderColor}
+                                currentSecondaryPct={card.secondaryPct}
+                                previousSecondaryPct={card.secondaryPrevPct}
+                                secondaryIsAbsolute={card.secondaryIsAbsolute}
+                            />
+                        ))}
+                    </View>
                 </View>
 
                 {error ? (
@@ -809,8 +927,23 @@ const styles = StyleSheet.create({
         flexWrap: "wrap",
         justifyContent: "space-between",
         gap: 12,
-        marginBottom: 16,
+        marginBottom: 0,
     },
+    mtdSalesContainer: {
+        padding: 12,
+        marginBottom: 16,
+        backgroundColor: COLORS.bgCard,
+        borderRadius: 14,
+        borderWidth: 1,
+        borderColor: COLORS.lightGray,
+        shadowColor: COLORS.black,
+        shadowOpacity: 0.08,
+        shadowRadius: 3,
+        shadowOffset: { width: 0, height: 1 },
+        elevation: 2,
+    },
+    mtdSalesHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 12 },
+    mtdSalesTitle: { color: COLORS.darkText, fontSize: 18, fontWeight: "700" },
     /* Sales Metrics card */
     metricsCard: {
         backgroundColor: COLORS.bgCard,
@@ -865,6 +998,29 @@ const styles = StyleSheet.create({
     legendDot: { width: 8, height: 8, borderRadius: 4, flexShrink: 0 },
     legendLabel: { flex: 1, color: COLORS.charcoal, fontSize: 9 },
     targetGauge: { alignItems: "center", marginTop: 14 },
+    gaugeGraphicWrap: { position: "relative", width: 220, height: 120, alignItems: "center" },
+    gaugeTouchTarget: { width: 220, height: 120, alignItems: "center" },
+    salesSnapshotTooltip: {
+        position: "absolute",
+        zIndex: 6,
+        top: 28,
+        left: 25,
+        width: 174,
+        paddingHorizontal: 10,
+        paddingVertical: 7,
+        borderWidth: 1,
+        borderColor: "#D9D9D9",
+        borderRadius: 8,
+        backgroundColor: COLORS.white,
+        shadowColor: COLORS.black,
+        shadowOpacity: 0.16,
+        shadowRadius: 5,
+        shadowOffset: { width: 0, height: 2 },
+        elevation: 6,
+    },
+    salesSnapshotTitle: { color: COLORS.darkText, fontSize: 10, fontWeight: "700", marginBottom: 3 },
+    salesSnapshotText: { color: COLORS.mutedText, fontSize: 9, lineHeight: 14 },
+    salesSnapshotValue: { color: COLORS.darkText, fontWeight: "700" },
     gaugeValue: { color: COLORS.black, fontSize: 28, fontWeight: "700", marginTop: -2 },
     gaugeLabel: { color: COLORS.charcoal, fontSize: 10 },
     gaugeComparison: { color: COLORS.charcoal, fontSize: 10, textAlign: "center", marginTop: 12 },

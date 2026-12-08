@@ -6,6 +6,11 @@ export type DailyPoint = {
   date: string;
   net_sales?: number | null;
   quantity?: number | null;
+  gross_sales?: number | null;
+  advertising?: number | null;
+  profit?: number | null;
+  cm2_profit?: number | null;
+  promotional_rebates?: number | null;
 };
 
 export type BiSeries = {
@@ -223,6 +228,96 @@ export function mapMtdDashboard(
     previousMonthLabel: new Intl.DateTimeFormat("en-US", { month: "short" }).format(previousDate) + `'${String(previousDate.getFullYear()).slice(-2)}`,
     asOf: response.asOf,
     warnings: [response.liveBiError, response.targetError].filter((warning): warning is string => Boolean(warning)),
+  };
+}
+
+/** Applies a selected day range to the already-loaded daily BI snapshot. */
+export function mapMtdDashboardRange(data: MtdDashboardData, startDay: number, endDay: number): MtdDashboardData {
+  const start = Math.min(startDay, endDay);
+  const end = Math.max(startDay, endDay);
+  const selectRange = (points: DailyPoint[]) => points.filter((point) => {
+    const day = Number(point.date?.slice(8, 10));
+    return day >= start && day <= end;
+  });
+  const currentPoints = selectRange(data.series.current_mtd);
+  const previousPoints = selectRange(data.series.previous);
+  const summarize = (points: DailyPoint[]) => {
+    const sum = (key: keyof DailyPoint) => points.reduce((total, point) => total + number(point[key]), 0);
+    const units = sum("quantity");
+    const netSales = sum("net_sales");
+    const grossSales = sum("gross_sales");
+    const advertising = sum("advertising");
+    const cm2Profit = points.reduce((total, point) => total + number(
+      point.cm2_profit ?? (number(point.profit) - number(point.advertising)),
+    ), 0);
+    const promotions = sum("promotional_rebates");
+    return {
+      units,
+      netSales,
+      netSalesPerUnit: units ? netSales / units : 0,
+      grossSales,
+      grossSalesPerUnit: units ? grossSales / units : 0,
+      advertising,
+      advertisingPerUnit: units ? advertising / units : 0,
+      tacos: netSales ? (advertising / netSales) * 100 : 0,
+      cm2Profit,
+      cm2Margin: netSales ? (cm2Profit / netSales) * 100 : 0,
+      promotions,
+      promotionsPct: netSales ? (Math.abs(promotions) / netSales) * 100 : 0,
+    };
+  };
+  const current = summarize(currentPoints);
+  const previous = summarize(previousPoints);
+  const delta = (now: number, before: number) => before ? ((now - before) / Math.abs(before)) * 100 : 0;
+  const currentByLabel: Record<string, { current: number; perUnit?: number; percent?: number }> = {
+    Units: { current: current.units },
+    ASP: { current: current.netSalesPerUnit },
+    "Gross Sales": { current: current.grossSales, perUnit: current.grossSalesPerUnit },
+    "Net Sales": { current: current.netSales, perUnit: current.netSalesPerUnit },
+    "Cost of Ads": { current: current.advertising, perUnit: current.advertisingPerUnit },
+    TACoS: { current: current.tacos },
+    "CM2 Profit": { current: current.cm2Profit, percent: current.cm2Margin },
+    Promotions: { current: Math.abs(current.promotions), percent: current.promotionsPct },
+  };
+  const previousByLabel: Record<string, { current: number; perUnit?: number; percent?: number }> = {
+    Units: { current: previous.units },
+    ASP: { current: previous.netSalesPerUnit },
+    "Gross Sales": { current: previous.grossSales, perUnit: previous.grossSalesPerUnit },
+    "Net Sales": { current: previous.netSales, perUnit: previous.netSalesPerUnit },
+    "Cost of Ads": { current: previous.advertising, perUnit: previous.advertisingPerUnit },
+    TACoS: { current: previous.tacos },
+    "CM2 Profit": { current: previous.cm2Profit, percent: previous.cm2Margin },
+    Promotions: { current: Math.abs(previous.promotions), percent: previous.promotionsPct },
+  };
+  const deltas: Record<string, number> = {
+    Units: delta(current.units, previous.units),
+    ASP: delta(current.netSalesPerUnit, previous.netSalesPerUnit),
+    "Gross Sales": delta(current.grossSales, previous.grossSales),
+    "Net Sales": delta(current.netSales, previous.netSales),
+    "Cost of Ads": delta(current.advertising, previous.advertising),
+    TACoS: delta(current.tacos, previous.tacos),
+    "CM2 Profit": delta(current.cm2Profit, previous.cm2Profit),
+    Promotions: delta(current.promotions, previous.promotions),
+  };
+
+  return {
+    ...data,
+    cards: data.cards.map((card) => {
+      const currentMetric = currentByLabel[card.label];
+      const previousMetric = previousByLabel[card.label];
+      if (!currentMetric || !previousMetric) return card;
+      return {
+        ...card,
+        current: currentMetric.current,
+        previous: previousMetric.current,
+        currentPerUnit: currentMetric.perUnit,
+        previousPerUnit: previousMetric.perUnit,
+        secondaryPct: currentMetric.percent,
+        secondaryPrevPct: previousMetric.percent,
+        deltaPct: deltas[card.label],
+      };
+    }),
+    series: { current_mtd: currentPoints, previous: previousPoints },
   };
 }
 
