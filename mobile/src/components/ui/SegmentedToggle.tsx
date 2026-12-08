@@ -13,6 +13,7 @@ type SegmentedToggleProps<T extends string | number> = {
   options: SegmentedOption<T>[];
   onChange: (value: T) => void;
   disabled?: boolean;
+  compact?: boolean;
 };
 
 /** Mobile equivalent of the web app's compact SegmentedToggle. */
@@ -21,6 +22,7 @@ export default function SegmentedToggle<T extends string | number>({
   options,
   onChange,
   disabled = false,
+  compact = false,
 }: SegmentedToggleProps<T>) {
   return (
     <View style={styles.container}>
@@ -33,9 +35,9 @@ export default function SegmentedToggle<T extends string | number>({
             accessibilityState={{ selected, disabled }}
             disabled={disabled}
             onPress={() => onChange(option.value)}
-            style={[styles.option, selected && styles.optionSelected, disabled && styles.disabled]}
+            style={[styles.option, compact && styles.optionCompact, selected && styles.optionSelected, disabled && styles.disabled]}
           >
-            <Text style={[styles.label, selected && styles.labelSelected]} numberOfLines={1}>
+            <Text style={[styles.label, compact && styles.labelCompact, selected && styles.labelSelected]} numberOfLines={1}>
               {option.label}
             </Text>
           </TouchableOpacity>
@@ -58,8 +60,10 @@ const styles = StyleSheet.create({
     backgroundColor: "#F9FAFB",
   },
   option: { minHeight: 27, justifyContent: "center", paddingHorizontal: 10, borderRadius: 6 },
+  optionCompact: { minHeight: 25, paddingHorizontal: 7 },
   optionSelected: { backgroundColor: COLORS.green, elevation: 1 },
   disabled: { opacity: 0.55 },
   label: { color: COLORS.charcoal, fontSize: 10, fontWeight: "500" },
+  labelCompact: { fontSize: 9 },
   labelSelected: { color: COLORS.white, fontWeight: "700" },
 });

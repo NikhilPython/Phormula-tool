@@ -29,6 +29,17 @@ const PNL_CHART_COLORS: Record<string, string> = {
   "CM2 Profit": "#B8C78C",
 };
 
+const EXPAND_DIAGONAL_PATH = "M21 3H13.5L16.5429 6.04289L13.2929 9.29289L14.7071 10.7071L17.9571 7.45711L21 10.5V3ZM3 21H10.5L7.45711 17.9571L10.7071 14.7071L9.29289 13.2929L6.04289 16.5429L3 13.5V21Z";
+const COLLAPSE_DIAGONAL_PATH = "M20.5 11.0001H13V3.50008L16.0429 6.54297L19.2929 3.29297L20.7071 4.70718L17.4571 7.95718L20.5 11.0001ZM3.50008 13H11.0001V20.5L7.95718 17.4571L4.70718 20.7071L3.29297 19.2929L6.54297 16.0429L3.50008 13Z";
+
+function DiagonalExpandIcon({ expanded, color }: { expanded: boolean; color: string }) {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24">
+      <Path d={expanded ? COLLAPSE_DIAGONAL_PATH : EXPAND_DIAGONAL_PATH} fill={color} />
+    </Svg>
+  );
+}
+
 function PnlVerticalChart({ bars, currency, comparePrevious, currentLabel, previousLabel }: {
   bars: Array<{ label: string; current: number; previous: number }>;
   currency: PnlDashboardData["currency"];
@@ -103,7 +114,7 @@ function PnlVerticalChart({ bars, currency, comparePrevious, currentLabel, previ
             <SvgText x={pad.left - 5} y={y + 3} textAnchor="end" fontSize={8} fill="#7B8580">{Math.round(tick).toLocaleString("en-GB")}</SvgText>
           </React.Fragment>;
         })}
-        <SvgText x={10} y={pad.top + plotHeight / 2} textAnchor="middle" fontSize={8} fill="#68736E" rotation={-90} originX={10} originY={pad.top + plotHeight / 2}>Amount ({currencySymbol})</SvgText>
+        <SvgText x={10} y={pad.top + plotHeight / 2} textAnchor="middle" fontSize={8} letterSpacing={-0.35} fill="#68736E" rotation={-90} originX={10} originY={pad.top + plotHeight / 2}>{`Amount (${currencySymbol})`}</SvgText>
         {bars.map((bar, index) => {
           const center = pad.left + groupWidth * (index + 0.5);
           const color = PNL_CHART_COLORS[bar.label] ?? "#75BBDA";
@@ -130,12 +141,12 @@ function PnlVerticalChart({ bars, currency, comparePrevious, currentLabel, previ
         </View>
       )}
       </View>
-      {comparePrevious && (
+      {/* {comparePrevious && (
         <View style={styles.chartLegend}>
           <View style={styles.chartLegendItem}><View style={[styles.chartLegendSwatch, { backgroundColor: "#75BBDA" }]} /><Text style={styles.chartLegendText}>{currentLabel}</Text></View>
           <View style={styles.chartLegendItem}><View style={[styles.chartLegendSwatch, { backgroundColor: "#AEB8B3" }]} /><Text style={styles.chartLegendText}>Previous period</Text></View>
         </View>
-      )}
+      )} */}
     </View>
   );
 }
@@ -196,26 +207,55 @@ function makeOthers(rows: PnlRow[]): PnlRow {
   return { ...row, sku: "OTHERS", product_name: "Others", isTotal: false, isOthers: true };
 }
 
-function DonutChart({ rows, mode, currency }: { rows: PnlRow[]; mode: PieMode; currency: PnlDashboardData["currency"] }) {
-  const colors = ["#5EA68E", "#ED9F50", "#75BBDA", "#B75A5A", "#C49466", "#B8C78C", "#3A8EA4"];
+function DonutChart({ rows, previousRows, mode, currency }: { rows: PnlRow[]; previousRows: PnlRow[]; mode: PieMode; currency: PnlDashboardData["currency"] }) {
+  const colors = ["#FDD36F", "#B75A5A", "#ED9F50", "#C49466", "#3A8EA4", "#B8C78C"];
   const valueKey: keyof PnlRow = mode === "net_sales" ? "net_sales" : mode === "cm1" ? "profit" : "cm2_profit";
   const slices = useMemo(() => {
-    const valid = rows.filter((row) => !row.isTotal && !row.isOthers && row.product_name && Number(row[valueKey]) !== 0);
-    const sorted = [...valid].sort((a, b) => Math.abs(Number(b[valueKey])) - Math.abs(Number(a[valueKey])));
-    const positiveTotal = sorted.reduce((sum, row) => sum + Math.abs(Number(row[valueKey])), 0);
-    if (!positiveTotal) return [];
+    const previousBySku = new Map<string, PnlRow>(previousRows
+      .filter((row) => !row.isTotal && row.sku)
+      .map((row) => [row.sku.trim().toUpperCase(), row] as const));
+    const valid = rows
+      .filter((row) => !row.isTotal && !row.isOthers && row.product_name)
+      .map((row) => {
+        const previous = previousBySku.get(row.sku.trim().toUpperCase());
+        const currentValue = Number(row[valueKey]) || 0;
+        const previousValue = Number(previous?.[valueKey] ?? (mode === "net_sales" ? row.previous_net_sales : 0)) || 0;
+        return { row, currentValue, previousValue, chartValue: Math.abs(currentValue) };
+      })
+      .filter((item) => item.currentValue !== 0 || item.previousValue !== 0);
+    const sorted = [...valid].sort((a, b) => b.chartValue - a.chartValue);
+    const totalChartValue = sorted.reduce((sum, item) => sum + item.chartValue, 0);
+    if (!sorted.length) return [];
     let cumulative = 0;
-    const visible: PnlRow[] = [];
-    const otherRows: PnlRow[] = [];
-    sorted.forEach((row, index) => {
-      if (index < 5 || cumulative < positiveTotal * 0.8) {
-        visible.push(row);
-        cumulative += Math.abs(Number(row[valueKey]));
-      } else otherRows.push(row);
+    const visible: typeof sorted = [];
+    const otherRows: typeof sorted = [];
+    sorted.forEach((item, index) => {
+      if (index < 5 || cumulative < totalChartValue * 0.8) {
+        visible.push(item);
+        cumulative += item.chartValue;
+      } else otherRows.push(item);
     });
-    if (otherRows.length) visible.push(makeOthers(otherRows));
-    return visible.map((row) => ({ row, value: Math.abs(Number(row[valueKey])), pct: Math.abs(Number(row[valueKey])) / positiveTotal * 100 }));
-  }, [rows, valueKey]);
+    const result = visible.map((item) => ({
+      row: item.row,
+      value: item.currentValue,
+      previousValue: item.previousValue,
+      chartValue: item.chartValue,
+      pct: totalChartValue ? item.chartValue / totalChartValue * 100 : 0,
+    }));
+    if (otherRows.length) {
+      const otherValue = otherRows.reduce((sum, item) => sum + item.currentValue, 0);
+      const otherPreviousValue = otherRows.reduce((sum, item) => sum + item.previousValue, 0);
+      const otherChartValue = otherRows.reduce((sum, item) => sum + item.chartValue, 0);
+      result.push({
+        row: makeOthers(otherRows.map((item) => item.row)),
+        value: otherValue,
+        previousValue: otherPreviousValue,
+        chartValue: otherChartValue,
+        pct: totalChartValue ? otherChartValue / totalChartValue * 100 : 0,
+      });
+    }
+    return result;
+  }, [rows, previousRows, valueKey, mode]);
   const cx = 90;
   const cy = 90;
   const radius = 64;
@@ -238,26 +278,37 @@ function DonutChart({ rows, mode, currency }: { rows: PnlRow[]; mode: PieMode; c
     angle = end;
     return <Path key={`${slice.row.sku}-${index}`} d={path} fill={colors[index % colors.length]} />;
   });
-  const total = slices.reduce((sum, slice) => sum + slice.value, 0);
+  const total = slices.reduce((sum, slice) => sum + slice.chartValue, 0);
   return (
-    <View style={styles.mixBody}>
-      <View style={styles.donutWrap}>
+    <View style={styles.contributionBody}>
+      <View style={styles.contributionDonut}>
         <Svg width={180} height={180} viewBox="0 0 180 180">
           {paths}
-          {!slices.length && <Circle cx={cx} cy={cy} r={radius} fill="#E8ECEA" />}
+          {!total && <Circle cx={cx} cy={cy} r={radius} fill="#E8ECEA" />}
           <Circle cx={cx} cy={cy} r={inner - 1} fill="#FFFFFF" />
-          <SvgText x={cx} y={cy - 2} textAnchor="middle" fontSize={10} fill="#7B8580">{slices.length ? "Total" : "No data"}</SvgText>
-          {slices.length > 0 && <SvgText x={cx} y={cy + 14} textAnchor="middle" fontSize={12} fontWeight="700" fill="#25332E">{moneyText(total, currency)}</SvgText>}
+          <SvgText x={cx} y={cy - 2} textAnchor="middle" fontSize={10} fill="#7B8580">{total ? "Total" : "No data"}</SvgText>
+          {total > 0 && <SvgText x={cx} y={cy + 14} textAnchor="middle" fontSize={12} fontWeight="700" fill="#25332E">{moneyText(total, currency)}</SvgText>}
         </Svg>
       </View>
-      <View style={styles.mixLegend}>
-        {slices.slice(0, 7).map((slice, index) => (
-          <View style={styles.mixLegendRow} key={`${slice.row.sku}-${index}`}>
-            <View style={[styles.legendDot, { backgroundColor: colors[index % colors.length] }]} />
-            <Text style={styles.mixLegendName} numberOfLines={1}>{slice.row.product_name}</Text>
-            <Text style={styles.mixLegendValue}>{pctText(slice.pct)}</Text>
-          </View>
-        ))}
+      <View style={styles.contributionGrid}>
+        {slices.map((slice, index) => {
+          const delta = slice.previousValue === 0 ? null : ((slice.value - slice.previousValue) / Math.abs(slice.previousValue)) * 100;
+          const deltaLabel = delta == null ? "—" : `${delta > 0 ? "▲ " : delta < 0 ? "▼ " : "■ "}${Math.abs(delta).toFixed(2)}%`;
+          return (
+            <View style={styles.contributionTileCell} key={`${slice.row.sku}-${index}`}>
+              <View style={styles.contributionTile}>
+                <View style={styles.contributionTileNameRow}>
+                  <View style={[styles.legendDot, { backgroundColor: colors[index % colors.length] }]} />
+                  <Text style={styles.contributionTileName} numberOfLines={2}>{slice.row.product_name}</Text>
+                </View>
+                <Text style={styles.contributionTileValues} numberOfLines={1} adjustsFontSizeToFit>
+                  {moneyText(Math.abs(slice.value), currency)} ({Math.round(slice.pct)}%) (<Text style={{ color: delta == null ? COLORS.mutedText : delta >= 0 ? COLORS.green : COLORS.red }}>{deltaLabel}</Text>)
+                </Text>
+              </View>
+            </View>
+          );
+        })}
+        {!slices.length && <Text style={styles.emptyText}>No product contribution data for this metric.</Text>}
       </View>
     </View>
   );
@@ -363,6 +414,7 @@ export default function PnlBreakdown({ data, loading, countryLabel }: Props) {
   const total = getTotal(data.rows);
   const previousTotal = getTotal(data.previousRows);
   const periodLabel = data.comparisonPeriod === "last30" ? "Last 30 days" : `${data.monthLabel} MTD`;
+  const currentChartValue = (label: string, fallback: number) => data.chartCurrentValues?.[label] ?? fallback;
   const previousChartValue = (label: string, fallback: number) => data.chartPreviousValues?.[label] ?? fallback;
   const sorted = [...allRows].sort((a, b) => (Number(b[sort]) - Number(a[sort])) * (sortDirection === "desc" ? 1 : -1));
   const visibleRows = useMemo(() => {
@@ -373,14 +425,14 @@ export default function PnlBreakdown({ data, loading, countryLabel }: Props) {
   }, [showAll, sorted]);
   const displayRows = [...visibleRows, total];
   const barValues: Array<{ label: string; current: number; previous: number }> = [
-    { label: "Net Sales", current: total.net_sales, previous: previousChartValue("Net Sales", previousTotal.net_sales) },
-    { label: "COGS", current: total.cogs, previous: previousChartValue("COGS", previousTotal.cogs) },
+    { label: "Net Sales", current: currentChartValue("Net Sales", total.net_sales), previous: previousChartValue("Net Sales", previousTotal.net_sales) },
+    { label: "COGS", current: currentChartValue("COGS", total.cogs), previous: previousChartValue("COGS", previousTotal.cogs) },
     { label: "Marketplace Fees", current: total.marketplace_fees, previous: previousChartValue("Marketplace Fees", previousTotal.marketplace_fees) },
-    { label: "Tax & Credits", current: total.tax_and_credits, previous: previousChartValue("Tax & Credits", previousTotal.tax_and_credits) },
-    { label: "CM1 Profit", current: total.profit, previous: previousChartValue("CM1 Profit", previousTotal.profit) },
-    { label: "Advertisements", current: total.ads_spend, previous: previousChartValue("Advertisements", previousTotal.ads_spend) },
-    { label: "Others", current: total.platform_fee ?? total.other_transactions, previous: previousChartValue("Others", previousTotal.platform_fee ?? previousTotal.other_transactions) },
-    { label: "CM2 Profit", current: total.cm2_profit, previous: previousChartValue("CM2 Profit", previousTotal.cm2_profit) },
+    { label: "Tax & Credits", current: currentChartValue("Tax & Credits", total.tax_and_credits), previous: previousChartValue("Tax & Credits", previousTotal.tax_and_credits) },
+    { label: "CM1 Profit", current: currentChartValue("CM1 Profit", total.profit), previous: previousChartValue("CM1 Profit", previousTotal.profit) },
+    { label: "Advertisements", current: currentChartValue("Advertisements", total.ads_spend), previous: previousChartValue("Advertisements", previousTotal.ads_spend) },
+    { label: "Others", current: currentChartValue("Others", total.platform_fee ?? total.other_transactions), previous: previousChartValue("Others", previousTotal.platform_fee ?? previousTotal.other_transactions) },
+    { label: "CM2 Profit", current: currentChartValue("CM2 Profit", total.cm2_profit), previous: previousChartValue("CM2 Profit", previousTotal.cm2_profit) },
   ];
   const sortOptions: Array<{ value: SortKey; label: string }> = [
     { value: "net_sales", label: "Net Sales" },
@@ -410,10 +462,17 @@ export default function PnlBreakdown({ data, loading, countryLabel }: Props) {
     <>
       <View style={styles.sectionCard}>
         <View style={styles.sectionHeading}>
-          <View style={{ flex: 1 }}><Text style={styles.sectionTitle}>{data.comparisonPeriod === "last30" ? "Last 30 Days P&L" : "MTD P&L"}</Text><Text style={styles.sectionSubtitle}>{countryLabel} · {periodLabel} · {data.currency}</Text></View>
-          <TouchableOpacity accessibilityRole="button" onPress={() => setComparePrevious((value) => !value)} style={[styles.compareButton, comparePrevious && styles.compareButtonActive]}>
-            <Ionicons name={comparePrevious ? "checkmark-circle" : "ellipse-outline"} size={15} color={comparePrevious ? COLORS.green : COLORS.mutedText} />
-            <Text style={[styles.compareText, comparePrevious && styles.compareTextActive]}>{data.comparisonPeriod === "last30" ? "Previous 30 days" : "Previous MTD"}</Text>
+          <View style={{ flex: 1 }}><Text style={styles.sectionTitle}>{data.comparisonPeriod === "last30" ? "Last 30 Days P&L" : "MTD P&L"}</Text>
+          {/* <Text style={styles.sectionSubtitle}>{countryLabel} · {periodLabel} · {data.currency}</Text> */}
+          </View>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={comparePrevious ? "Collapse P&L graph" : "Expand P&L graph to show previous period"}
+            accessibilityState={{ expanded: comparePrevious }}
+            onPress={() => setComparePrevious((value) => !value)}
+            style={styles.expandButton}
+          >
+            <DiagonalExpandIcon expanded={comparePrevious} color={comparePrevious ? COLORS.green : COLORS.charcoal} />
           </TouchableOpacity>
         </View>
         {loading && !data.rows.length ? <Text style={styles.emptyText}>Loading P&L data…</Text> : (
@@ -429,14 +488,14 @@ export default function PnlBreakdown({ data, loading, countryLabel }: Props) {
 
       <View style={styles.sectionCard}>
         <View style={styles.sectionHeading}>
-          <View style={{ flex: 1 }}><Text style={styles.sectionTitle}>Product Contribution</Text><Text style={styles.sectionSubtitle}>Sales and profit mix by product</Text></View>
+          <View style={{ flex: 1, minWidth: 0 }}><Text style={styles.sectionTitle} numberOfLines={1}>Product Contribution</Text><Text style={styles.sectionSubtitle}>Sales and profit mix by product</Text></View>
+          <SegmentedToggle compact value={pieMode} options={[
+            { value: "net_sales", label: "Net Sales" },
+            { value: "cm1", label: "CM1" },
+            { value: "cm2", label: "CM2" },
+          ]} onChange={setPieMode} />
         </View>
-        <SegmentedToggle value={pieMode} options={[
-          { value: "net_sales", label: "Net Sales" },
-          { value: "cm1", label: "CM1" },
-          { value: "cm2", label: "CM2" },
-        ]} onChange={setPieMode} />
-        <DonutChart rows={allRows} mode={pieMode} currency={data.currency} />
+        <DonutChart rows={allRows} previousRows={data.previousRows} mode={pieMode} currency={data.currency} />
       </View>
 
       <View style={styles.sectionCard}>
@@ -488,10 +547,6 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: 17, lineHeight: 22, fontWeight: "700", color: COLORS.darkText },
   sectionSubtitle: { marginTop: 2, color: COLORS.mutedText, fontSize: 11 },
   negativeValue: { color: COLORS.red },
-  compareButton: { flexDirection: "row", alignItems: "center", gap: 5, borderRadius: 8, borderWidth: 1, borderColor: COLORS.lightGray, paddingVertical: 6, paddingHorizontal: 8 },
-  compareButtonActive: { backgroundColor: "#EAF4F0", borderColor: "#CFE3DA" },
-  compareText: { color: COLORS.mutedText, fontSize: 10 },
-  compareTextActive: { color: COLORS.green, fontWeight: "700" },
   verticalChartWrap: { alignItems: "center", width: "100%" },
   pnlChartTooltip: { position: "absolute", zIndex: 2, borderWidth: 1, borderColor: "#E1E6E9", borderRadius: 7, backgroundColor: COLORS.white, paddingHorizontal: 8, paddingVertical: 6, shadowColor: "#0F172A", shadowOpacity: 0.14, shadowRadius: 5, shadowOffset: { width: 0, height: 2 }, elevation: 5 },
   pnlChartTooltipTitle: { color: "#414042", fontSize: 10, lineHeight: 13, fontWeight: "600", marginBottom: 3 },
@@ -503,14 +558,16 @@ const styles = StyleSheet.create({
   chartLegendItem: { flexDirection: "row", alignItems: "center", gap: 5 },
   chartLegendSwatch: { width: 9, height: 9, borderRadius: 2 },
   chartLegendText: { color: COLORS.mutedText, fontSize: 9 },
-  mixBody: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 },
-  donutWrap: { width: 150, alignItems: "center", justifyContent: "center", marginLeft: -8 },
-  mixLegend: { flex: 1, gap: 9 },
-  mixLegendRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  legendDot: { width: 8, height: 8, borderRadius: 4 },
-  mixLegendName: { flex: 1, color: COLORS.charcoal, fontSize: 10 },
-  mixLegendValue: { color: COLORS.darkText, fontSize: 10, fontWeight: "700" },
-  tableHeading: { flexDirection: "row", alignItems: "center", gap: 8 },
+  contributionBody: { width: "100%", alignItems: "center" },
+  contributionDonut: { width: 180, height: 180, alignItems: "center", justifyContent: "center", marginBottom: 8 },
+  contributionGrid: { width: "100%", flexDirection: "row", flexWrap: "wrap", marginHorizontal: -4 },
+  contributionTileCell: { width: "33.3333%", padding: 4 },
+  contributionTile: { minHeight: 58, justifyContent: "center", alignItems: "stretch", paddingHorizontal: 3, paddingVertical: 5 },
+  contributionTileNameRow: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 26, alignSelf: "stretch" },
+  contributionTileName: { flex: 1, minWidth: 0, color: COLORS.charcoal, fontSize: 10, lineHeight: 13, fontWeight: "600" },
+  contributionTileValues: { marginTop: 2, paddingLeft: 13, color: COLORS.darkText, fontSize: 8, lineHeight: 11, fontWeight: "600", textAlign: "left", alignSelf: "stretch" },
+  legendDot: { width: 7, height: 7, borderRadius: 4, flexShrink: 0 },
+                          tableHeading: { flexDirection: "row", alignItems: "center", gap: 8 },
   expandButton: { width: 34, height: 34, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 8 },
   tableTools: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 12, marginBottom: 11 },
   sortToggleList: { flexDirection: "row", gap: 5, paddingRight: 2 },
