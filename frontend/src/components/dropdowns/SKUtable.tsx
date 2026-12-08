@@ -1094,8 +1094,9 @@ const SKUtable: React.FC<SKUtableProps> = ({
       return {
         ...normalizedRow,
 
-        // Prefer monthly total_ads, but fall back when that field is empty/zero.
+        // Use the corrected monthly P&L expense before legacy stored totals.
         ads_spend: firstNonZeroNumber(
+          sourceRow.total_advertising_cost,
           sourceRow.total_ads,
           sourceRow.ads_spend,
           sourceRow.advertising_total_final,
@@ -3272,6 +3273,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
             : sourceRow.month ?? sourceRow.month_name_short ?? row.product_name),
         // Keep the Excel Month-wise values aligned with the Month-wise UI.
         ads_spend: firstNonZeroNumber(
+          sourceRow.total_advertising_cost,
           sourceRow.total_ads,
           sourceRow.ads_spend,
           sourceRow.advertising_total_final,
