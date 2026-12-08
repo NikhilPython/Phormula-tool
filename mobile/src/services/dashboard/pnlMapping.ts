@@ -45,6 +45,7 @@ export type PnlRow = {
 export type PnlDashboardData = {
   rows: PnlRow[];
   previousRows: PnlRow[];
+  chartCurrentValues?: Record<string, number>;
   chartPreviousValues?: Record<string, number>;
   currency: "USD" | "GBP" | "CAD";
   monthLabel: string;
@@ -173,7 +174,43 @@ export function mapPnlDashboard(response: MtdDashboardApiResponse, view: MtdView
   const safePrevious = Array.isArray(previous) ? previous : [];
   const normalized = safeSource.map((row: any) => normalizeRow(row, multiplier, scope === "uk"));
   const normalizedPrevious = safePrevious.map((row: any) => normalizeRow(row, multiplier, scope === "uk"));
+  const currentTotalsRow = totalRow(safeSource) ?? safeSource[safeSource.length - 1] ?? {};
   const previousTotals = response.transactions?.previous_period?.totals;
+  const summaryTotals = response.transactions?.totals ?? {};
+  const rawAdsSpend = num(
+    currentTotalsRow.ads_spend ?? currentTotalsRow.total_ads ?? currentTotalsRow.advertising_total
+      ?? currentTotalsRow.advertising_fees ?? summaryTotals.advertising_total,
+  );
+  const rawAdsPrimary = num(
+    currentTotalsRow.total_ads ?? currentTotalsRow.advertising_total ?? currentTotalsRow.advertising_fees
+      ?? summaryTotals.advertising_total,
+  );
+  const adsCostAdjustments = Math.abs(num(currentTotalsRow.brand_spend)) + Math.abs(num(currentTotalsRow.dealsvouchar_ads));
+  const rawAdsSpendTotal = Math.abs(rawAdsPrimary || rawAdsSpend + adsCostAdjustments);
+  const rawPlatformFee = num(
+    currentTotalsRow.platform_fee ?? currentTotalsRow.platformfeenew ?? summaryTotals.platform_fee,
+  );
+  const rawProfit = num(currentTotalsRow.profit ?? summaryTotals.profit);
+  const rawCm2Profit = num(
+    currentTotalsRow.total_cm2_profit ?? currentTotalsRow.cm2_profit ?? summaryTotals.total_cm2_profit ?? summaryTotals.cm2_profit,
+  ) || (rawProfit - rawAdsSpendTotal - Math.abs(rawPlatformFee));
+  // DashboardClient patches these chart metrics from the selected grand-total
+  // row and its P&L totals before passing them to SimpleBarChart.
+  const chartCurrentValues = view !== "global" && comparisonPeriod === "mtd"
+    ? {
+      "Net Sales": num(currentTotalsRow.net_sales) * multiplier,
+      COGS: Math.abs(num(currentTotalsRow.cogs)) * multiplier,
+      "Tax & Credits": Math.abs(num(
+        currentTotalsRow.other_transactions ?? currentTotalsRow.other_transaction_fees
+          ?? currentTotalsRow.tax_and_credits ?? currentTotalsRow.taxes_and_credits
+          ?? (num(currentTotalsRow.net_taxes ?? currentTotalsRow.tax) + num(currentTotalsRow.credits ?? currentTotalsRow.net_credits)),
+      )) * multiplier,
+      Advertisements: rawAdsSpendTotal * multiplier,
+      Others: Math.abs(rawPlatformFee) * multiplier,
+      "CM1 Profit": rawProfit * multiplier,
+      "CM2 Profit": rawCm2Profit * multiplier,
+    }
+    : undefined;
   // Match DashboardClient's country chart mapping: previous MTD bars come from
   // data.previous_period.totals rather than totals rebuilt from SKU rows.
   const chartPreviousValues = view !== "global" && comparisonPeriod === "mtd" && previousTotals
@@ -199,6 +236,7 @@ export function mapPnlDashboard(response: MtdDashboardApiResponse, view: MtdView
   return {
     rows: currentTotal ? [...bodyRows, currentTotal] : bodyRows,
     previousRows: normalizedPrevious,
+    chartCurrentValues,
     chartPreviousValues,
     currency: view === "global" ? "USD" : view === "ca" ? "CAD" : view === "us" ? "USD" : "GBP",
     monthLabel: comparisonPeriod === "last30" ? "Last 30 days" : response.countryPeriods?.[scope]?.monthName
