@@ -227,7 +227,7 @@ function PieChart({ rows, previousRows, mode, currency, pieRowsByMode, globalVie
       .filter((row) => !row.isTotal && row.product_name && !["total", "grand total"].includes(nameKey(row.product_name)) && !["TOTAL", "GRAND_TOTAL", "TOTAL_SEGMENT"].includes(row.sku.trim().toUpperCase()))
       .map((row) => [nameKey(row.product_name), row] as const));
     const valid = chartRows
-      .filter((row) => !row.isTotal && !row.isOthers && row.product_name && !["total", "grand total"].includes(nameKey(row.product_name)) && !["TOTAL", "GRAND_TOTAL", "TOTAL_SEGMENT"].includes(row.sku.trim().toUpperCase()))
+      .filter((row) => !row.isTotal && row.product_name && !["total", "grand total"].includes(nameKey(row.product_name)) && !["TOTAL", "GRAND_TOTAL", "TOTAL_SEGMENT"].includes(row.sku.trim().toUpperCase()))
       .map((row) => {
         const previous = previousBySku.get(row.sku.trim().toUpperCase()) ?? previousByName.get(nameKey(row.product_name));
         const currentValue = Number(row[valueKey]) || 0;
@@ -251,18 +251,25 @@ function PieChart({ rows, previousRows, mode, currency, pieRowsByMode, globalVie
         return { row, currentValue, previousValue, chartValue: Math.abs(currentValue) };
       })
       .filter((item) => item.currentValue !== 0 || item.previousValue !== 0);
-    const sorted = [...valid].sort((a, b) => b.chartValue - a.chartValue);
-    const totalChartValue = sorted.reduce((sum, item) => sum + item.chartValue, 0);
-    if (!sorted.length) return [];
+    if (!valid.length) return [];
+    const existingOthers = valid.filter((item) => item.row.isOthers || nameKey(item.row.product_name) === "others");
+    const products = valid.filter((item) => !item.row.isOthers && nameKey(item.row.product_name) !== "others");
+    const rankValue = (item: typeof valid[number]) => mode === "cm2"
+      ? item.currentValue > 0 ? item.currentValue : 0
+      : Math.abs(item.currentValue);
+    const sorted = [...products].sort((a, b) => rankValue(b) - rankValue(a) || b.chartValue - a.chartValue);
+    const totalRankValue = sorted.reduce((sum, item) => sum + rankValue(item), 0) || 1;
+    const totalChartValue = valid.reduce((sum, item) => sum + item.chartValue, 0);
     let cumulative = 0;
-    const visible: typeof sorted = [];
-    const otherRows: typeof sorted = [];
-    sorted.forEach((item, index) => {
-      if (index < 5 || cumulative < totalChartValue * 0.8) {
-        visible.push(item);
-        cumulative += item.chartValue;
-      } else otherRows.push(item);
-    });
+    let cutoff = 0;
+    for (let index = 0; index < sorted.length; index += 1) {
+      cumulative += rankValue(sorted[index]);
+      cutoff = index + 1;
+      if (cumulative / totalRankValue >= 0.8) break;
+    }
+    const keepCount = Math.min(sorted.length, Math.max(5, cutoff));
+    const visible = sorted.slice(0, keepCount);
+    const otherRows = [...sorted.slice(keepCount), ...existingOthers];
     const result = visible.map((item) => ({
       row: item.row,
       value: item.currentValue,
