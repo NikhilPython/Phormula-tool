@@ -224,10 +224,12 @@ export function mapMtdDashboard(
     const metric = metrics[definition.key] ?? {};
     const fallback = alignedFallback[definition.key] ?? {};
     const alignedValue = (key: unknown) => key == null ? undefined : aligned[String(key)];
+    const current = number(metric.current ?? alignedValue(fallback.current));
+    const previous = number(metric.previous ?? alignedValue(fallback.previous));
     return {
       label: definition.label,
-      current: number(metric.current ?? alignedValue(fallback.current)),
-      previous: number(metric.previous ?? alignedValue(fallback.previous)),
+      current: definition.key === "promotions" ? Math.abs(current) : current,
+      previous: definition.key === "promotions" ? Math.abs(previous) : previous,
       deltaPct: metric.change_percentage == null && alignedValue(fallback.delta) == null
         ? null
         : number(metric.change_percentage ?? alignedValue(fallback.delta)),
