@@ -342,6 +342,91 @@ export function mapMtdDashboard(
   };
 }
 
+/** Matches DashboardClient's Last 30 Days card precedence: current totals use
+ * the Last 30 Days SKU grand total, while comparison values prefer aligned totals. */
+export function mapLast30SalesDashboard(view: MtdView, response: MtdDashboardApiResponse, scope: MtdView = view): MtdDashboardData {
+  const liveBi = response.last30Bi;
+  if (!liveBi) return mapMtdDashboard(view, response);
+  const alignedSource = liveBi[`aligned_totals_${scope}`] ?? liveBi.aligned_totals ?? {};
+  const findTotal = (rows: unknown) => Array.isArray(rows)
+    ? rows.find((row: Record<string, any>) => {
+      const sku = String(row?.sku ?? "").trim().toUpperCase();
+      const name = String(row?.product_name ?? "").trim().toLowerCase();
+      return ["TOTAL", "GRAND_TOTAL"].includes(sku) || name === "total" || name === "grand total";
+    }) as Record<string, any> | undefined
+    : undefined;
+  const current = findTotal(scope === "global"
+    ? liveBi.skuwise_items_global ?? liveBi.skuwise_items
+    : liveBi[`skuwise_items_${scope}`] ?? (view === "global" ? undefined : liveBi.skuwise_items));
+  const previous = findTotal(scope === "global"
+    ? liveBi.previous_skuwise_items_global ?? liveBi.previous_skuwise_items
+    : liveBi[`previous_skuwise_items_${scope}`] ?? (view === "global" ? undefined : liveBi.previous_skuwise_items));
+  const aligned = { ...alignedSource };
+  const n = (value: unknown) => {
+    const result = Number(value);
+    return Number.isFinite(result) ? result : 0;
+  };
+  if (current) {
+    const units = n(current.total_quantity ?? current.quantity ?? current.net_quantity);
+    const netSales = n(current.net_sales);
+    const grossSales = n(current.gross_sales);
+    const advertising = n(current.total_advertising_cost ?? current.total_ads ?? current.advertising_total ?? current.ads_spend);
+    const cm2Profit = n(liveBi.last30_totals?.total_cm2_profit ?? current.total_cm2_profit ?? current.cm2_profit ?? alignedSource.total_current_profit_cm2);
+    const cm2Pct = n(liveBi.last30_totals?.total_cm2_margins ?? current.total_cm2_margins ?? alignedSource.total_current_profit_percentage);
+    const promotions = Math.abs(n(current.promotional_rebates ?? current.total_promotional_rebates));
+    const set = (key: string, value: number) => { aligned[key] = value; };
+    set("total_current_quantity", units);
+    set("total_current_net_sales", netSales);
+    set("total_current_net_sales_per_unit", n(current.net_sales_per_unit ?? (units ? netSales / units : 0)));
+    set("total_current_gross_sales", grossSales);
+    set("total_current_gross_sales_per_unit", n(current.gross_sales_per_unit ?? (units ? grossSales / units : 0)));
+    set("total_current_asp", n(current.asp ?? (units ? netSales / units : 0)));
+    set("total_current_advertising", advertising);
+    set("total_current_cost_of_ads_per_unit", n(current.cost_of_ads_per_unit ?? (units ? advertising / units : 0)));
+    set("total_current_tacos", n(current.tacos_total_advertising_cost_of_sale ?? (netSales ? advertising / netSales * 100 : 0)));
+    set("total_current_profit_cm2", cm2Profit);
+    set("total_current_profit_percentage", cm2Pct);
+    set("total_current_promotional_rebates", promotions);
+    set("total_current_promotional_rebates_percentage", n(current.total_promotional_rebates_percentage ?? current.promotional_rebates_percentage));
+    const delta = (now: number, before: number) => before ? (now - before) / Math.abs(before) * 100 : 0;
+    const previousUnits = n(aligned.total_previous_quantity ?? previous?.total_quantity ?? previous?.quantity);
+    const previousNet = n(aligned.total_previous_net_sales ?? previous?.net_sales);
+    const previousGross = n(aligned.total_previous_gross_sales ?? previous?.gross_sales);
+    const previousAsp = n(aligned.total_previous_asp ?? previous?.asp);
+    const previousCm2 = n(aligned.total_previous_profit_cm2 ?? previous?.total_cm2_profit ?? previous?.cm2_profit);
+    const previousAdvertising = n(aligned.total_previous_advertising);
+    const previousTacos = n(aligned.total_previous_tacos ?? previous?.tacos_total_advertising_cost_of_sale);
+    const previousPromotions = n(aligned.total_previous_promotional_rebates);
+    set("units_change_percentage", delta(units, previousUnits));
+    set("net_sales_change_percentage", delta(netSales, previousNet));
+    set("gross_sales_change_percentage", delta(grossSales, previousGross));
+    set("asp_change_percentage", delta(n(current.asp ?? (units ? netSales / units : 0)), previousAsp));
+    set("cm2_profit_change_percentage", delta(cm2Profit, previousCm2));
+    set("advertising_change_percentage", delta(advertising, previousAdvertising));
+    set("tacos_change_percentage", delta(n(current.tacos_total_advertising_cost_of_sale ?? (netSales ? advertising / netSales * 100 : 0)), previousTacos));
+    set("promotions_change_percentage", delta(promotions, previousPromotions));
+  }
+  const mapped = mapMtdDashboard(view, {
+    ...response,
+    snapshotView: response.snapshotView ?? view,
+    transactions: {
+      ...response.transactions,
+      dashboard_card_metrics: {},
+      dashboard_card_metrics_by_country: {},
+      skuwise_items: [],
+      skuwise_items_global: [],
+      skuwise_items_uk: [],
+      skuwise_items_us: [],
+    },
+    liveBi: {
+      ...liveBi,
+      aligned_totals: aligned,
+      [`aligned_totals_${scope}`]: aligned,
+    },
+  });
+  return { ...mapped, previousMonthLabel: "Previous 30 days" };
+}
+
 /** Applies a selected day range to the already-loaded daily BI snapshot. */
 export function mapMtdDashboardRange(data: MtdDashboardData, startDay: number, endDay: number): MtdDashboardData {
   const start = Math.min(startDay, endDay);

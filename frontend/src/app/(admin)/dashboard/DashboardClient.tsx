@@ -12046,11 +12046,17 @@ export default function DashboardPage() {
 
     const finalStatsSalesTrendPct = shouldShowDummyUi
         ? dummySalesTargetStats.salesTrendPct
-        : backendCardDeltas.sales_metrics_sales_trend ?? 0;
+        : comparisonPeriod === "last30"
+            ? safeDeltaPct(biCardKpis.curr.netSales, biCardKpis.prev.netSales) ?? 0
+            : backendCardDeltas.sales_metrics_sales_trend ?? 0;
 
     const finalStatsTargetTrendPct = shouldShowDummyUi
         ? dummySalesTargetStats.targetTrendPct
-        : backendCardDeltas.sales_metrics_target_trend ?? 0;
+        : comparisonPeriod === "last30"
+            ? stickyTargetHome > 0
+                ? ((biCardKpis.curr.netSales / stickyTargetHome) * 100) - 100
+                : 0
+            : backendCardDeltas.sales_metrics_target_trend ?? 0;
 
     const finalTargetsReimbursement = shouldShowDummyUi
         ? dummySalesTargetStats.reimbursement
@@ -13362,7 +13368,9 @@ export default function DashboardPage() {
         const mtdHome = toNumber(netSales?.current);
         const lastMonthToDateHome = toNumber(netSales?.previous);
         const { todayDay } = getRegionDayInfo(region);
-        const completionPct = (todayDay / getDaysInMonthByRegion(region)) * 100;
+        const completionPct = comparisonPeriod === "last30"
+            ? 100
+            : (todayDay / getDaysInMonthByRegion(region)) * 100;
         const currentTotal = findSkuwiseTotalRow(marketplaceFinancials?.current);
         const previousTotal = findSkuwiseTotalRow(marketplaceFinancials?.previous);
         const previousDashboardTotals = previousSkuwiseGlobalData?.[`dashboard_totals_${selectedMarketplace}`];

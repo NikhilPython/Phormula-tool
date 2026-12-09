@@ -38,6 +38,7 @@ import {
 import {
     emptyMtdDashboard,
     mapMtdDashboard,
+    mapLast30SalesDashboard,
     mapMtdDashboardRange,
     type BiSeries,
     type CurrencyCode,
@@ -149,11 +150,13 @@ function SalesMetricsCard({
     currency,
     previousMonthLabel,
     showEditIcon,
+    comparisonPeriod,
 }: {
     data: TargetData;
     currency: CurrencyCode;
     previousMonthLabel: string;
     showEditIcon: boolean;
+    comparisonPeriod: "mtd" | "last30";
 }) {
     const salesTrend = data.salesTrendPct ?? 0;
     const targetTrend = data.targetTrendPct ?? 0;
@@ -168,19 +171,19 @@ function SalesMetricsCard({
             </View>
             <View style={styles.salesMetricsGrid}>
                 <MetricTile label="Today" value={formatMoneyMetric(data.today, currency)} />
-                <MetricTile label="MTD Sales" value={formatMoneyMetric(data.mtd, currency)} />
+                <MetricTile label={comparisonPeriod === "last30" ? "Last 30 days Sales" : "MTD Sales"} value={formatMoneyMetric(data.mtd, currency)} />
                 <MetricTile label="Target" value={formatMoneyTarget(data.target, currency)} />
-                <MetricTile label={`${previousMonthLabel} MTD`} value={formatMoneyMetric(data.lastMonthToDate, currency)} />
+                <MetricTile label={comparisonPeriod === "last30" ? previousMonthLabel : `${previousMonthLabel} MTD`} value={formatMoneyMetric(data.lastMonthToDate, currency)} />
                 <MetricTile
                     label="Sales Trend"
                     value={`${salesTrend >= 0 ? "+" : ""}${salesTrend.toFixed(2)}%`}
-                    helper={`vs ${previousMonthLabel} MTD`}
+                    helper={comparisonPeriod === "last30" ? "vs Previous 30 days" : `vs ${previousMonthLabel} MTD`}
                     good={salesTrend >= 0}
                 />
                 <MetricTile
                     label="Target Trend"
                     value={`${targetTrend >= 0 ? "+" : ""}${targetTrend.toFixed(2)}%`}
-                    helper="MTD vs Target"
+                    helper={comparisonPeriod === "last30" ? "Last 30 days vs Target" : "MTD vs Target"}
                     good={targetTrend >= 0}
                 />
             </View>
@@ -677,6 +680,7 @@ export default function DashboardScreen() {
     const [globalMtdView, setGlobalMtdView] = useState<"global" | "uk" | "us">("global");
     const [activeDashboardTab, setActiveDashboardTab] = useState<"MTD Sales" | "P&L Breakdown">("MTD Sales");
     const [pnlComparisonPeriod, setPnlComparisonPeriod] = useState<"mtd" | "last30">("mtd");
+    const [salesComparisonPeriod, setSalesComparisonPeriod] = useState<"mtd" | "last30">("mtd");
 
     const loadDashboard = useCallback(async (signal?: AbortSignal) => {
         if (!token) {
@@ -763,6 +767,7 @@ export default function DashboardScreen() {
         setSelectedStartDay(null);
         setSelectedEndDay(null);
         setPnlComparisonPeriod("mtd");
+        setSalesComparisonPeriod("mtd");
     }, [view]);
 
     useEffect(() => {
@@ -791,10 +796,15 @@ export default function DashboardScreen() {
     const countrySelectedData = view === "global" && globalMtdView !== "global" && dataView === "global" && savedResponse
         ? mapMtdDashboard(globalMtdView, savedResponse)
         : null;
-    const rangeDashboardData = view !== "global" && selectedStartDay != null && selectedEndDay != null
-        ? mapMtdDashboardRange(sourceDashboardData, selectedStartDay, selectedEndDay)
+    const salesLast30Available = Boolean(savedResponse?.last30Bi?.aligned_totals);
+    const salesPeriodScope = view === "global" ? globalMtdView : view;
+    const salesPeriodData = savedResponse && dataView === view && salesComparisonPeriod === "last30"
+        ? mapLast30SalesDashboard(salesPeriodScope, savedResponse, salesPeriodScope)
         : sourceDashboardData;
-    const dashboardData = countrySelectedData ?? rangeDashboardData;
+    const rangeDashboardData = salesComparisonPeriod === "mtd" && view !== "global" && selectedStartDay != null && selectedEndDay != null
+        ? mapMtdDashboardRange(sourceDashboardData, selectedStartDay, selectedEndDay)
+        : salesPeriodData;
+    const dashboardData = salesComparisonPeriod === "mtd" ? countrySelectedData ?? rangeDashboardData : rangeDashboardData;
     const pnlScope = view === "global" ? globalMtdView : view;
     const pnlLast30Available = Boolean(savedResponse?.last30Bi?.aligned_totals);
     const pnlDashboardData = useMemo(
@@ -900,10 +910,8 @@ export default function DashboardScreen() {
 
                 {activeDashboardTab === "MTD Sales" ? (
                     <>
-                {/* ---------- MTD Sales card group ---------- */}
-                <View style={styles.mtdSalesContainer}>
-                    <View style={styles.mtdSalesHeader}>
-                        <Text style={styles.mtdSalesTitle}>MTD Sales</Text>
+                <View style={styles.pnlScopeControls}>
+                    <View>
                         {view === "global" ? (
                             <SegmentedToggle
                                 value={globalMtdView}
@@ -914,7 +922,19 @@ export default function DashboardScreen() {
                                 ]}
                                 onChange={setGlobalMtdView}
                             />
-                        ) : (
+                        ) : null}
+                    </View>
+                    <SegmentedToggle
+                        value={salesComparisonPeriod}
+                        options={[{ value: "mtd", label: "MTD" }, { value: "last30", label: "Last 30 days" }]}
+                        onChange={(period) => { if (period === "mtd" || salesLast30Available) setSalesComparisonPeriod(period); }}
+                    />
+                </View>
+                {/* ---------- MTD Sales card group ---------- */}
+                <View style={styles.mtdSalesContainer}>
+                    <View style={styles.mtdSalesHeader}>
+                        <Text style={styles.mtdSalesTitle}>{salesComparisonPeriod === "last30" ? "Last 30 Days Sales" : "MTD Sales"}</Text>
+                        {view !== "global" && salesComparisonPeriod === "mtd" ? (
                             <MtdRangePicker
                                 asOf={sourceDashboardData.asOf}
                                 maxDay={maxSelectableDay}
@@ -929,7 +949,7 @@ export default function DashboardScreen() {
                                     setSelectedEndDay(null);
                                 }}
                             />
-                        )}
+                        ) : null}
                     </View>
                     <View style={styles.cardsGrid}>
                         {displayedCards.map((card) => (
@@ -974,6 +994,7 @@ export default function DashboardScreen() {
                     currency={dashboardData.currency}
                     previousMonthLabel={dashboardData.previousMonthLabel}
                     showEditIcon={view !== "global"}
+                    comparisonPeriod={salesComparisonPeriod}
                 />
                 <TargetAchievementCard
                     data={dashboardData.target}
@@ -997,17 +1018,19 @@ export default function DashboardScreen() {
                 ) : (
                     <>
                         <View style={styles.pnlScopeControls}>
-                            {view === "global" && (
-                                <SegmentedToggle
-                                    value={globalMtdView}
-                                    options={[
-                                        { value: "global", label: "Global" },
-                                        { value: "uk", label: "UK" },
-                                        { value: "us", label: "US" },
-                                    ]}
-                                    onChange={setGlobalMtdView}
-                                />
-                            )}
+                            <View style={styles.pnlScopeLeft}>
+                                {view === "global" && (
+                                    <SegmentedToggle
+                                        value={globalMtdView}
+                                        options={[
+                                            { value: "global", label: "Global" },
+                                            { value: "uk", label: "UK" },
+                                            { value: "us", label: "US" },
+                                        ]}
+                                        onChange={setGlobalMtdView}
+                                    />
+                                )}
+                            </View>
                             {pnlLast30Available && (
                                 <SegmentedToggle
                                     value={pnlComparisonPeriod}
@@ -1069,7 +1092,8 @@ const styles = StyleSheet.create({
     lastUpdated: { flexShrink: 1, textAlign: "right", color: COLORS.mutedText, fontSize: 10 },
     /* view selector */
     dashboardTabSelector: { marginBottom: 12, alignItems: "flex-start" },
-    pnlScopeControls: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 10 },
+    pnlScopeControls: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10 },
+    pnlScopeLeft: { flex: 1, alignItems: "flex-start" },
     pnlLoadingCard: { minHeight: 190, alignItems: "center", justifyContent: "center", padding: 16, borderRadius: 14, backgroundColor: COLORS.bgCard, borderWidth: 1, borderColor: COLORS.lightGray },
     /* stat cards grid (2 columns) */
     cardsGrid: {
