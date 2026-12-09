@@ -28,6 +28,7 @@ type BiAlignedTotalsCard = {
 
 type Props = {
   data: RegionMetrics;
+  comparisonPeriod?: "mtd" | "last30";
   homeCurrency: CurrencyCode;
   convertToHomeCurrency: (value: number, from: CurrencyCode) => number;
   formatHomeK: (value: number) => string;
@@ -65,6 +66,7 @@ const toApostropheLabel = (s: string) => s.replace(" ", "'");
 
 function SalesTargetCard({
   data,
+  comparisonPeriod = "mtd",
   homeCurrency,
   convertToHomeCurrency,
   formatHomeK,
@@ -318,7 +320,7 @@ function SalesTargetCard({
   };
 
   const tipLines = [
-    `MTD Sale: ${formatHomeK(mtdHomeFinal)} (${pctDisplay.toFixed(2)}%)`,
+    `${comparisonPeriod === "last30" ? "Last 30 days sale" : "MTD Sale"}: ${formatHomeK(mtdHomeFinal)} (${pctDisplay.toFixed(2)}%)`,
     `${thisMonthLabel} Target: ${formatTargetSnapshot(targetHomeFinal)}`,
     `${prevLabel} Sale: ${formatHomeK(lastMonthTotalHomeFinal)}`,
     `Last month by today: ${formatHomeK(lastMonthToDateHomeFinal)}`,
@@ -446,7 +448,7 @@ function SalesTargetCard({
               style={{ backgroundColor: "#ED9F50" }}
             />
             <span className="text-charcoal-500 leading-tight break-words">
-              MTD Sale
+              {comparisonPeriod === "last30" ? "Last 30 days sale" : "MTD Sale"}
             </span>
           </div>
 

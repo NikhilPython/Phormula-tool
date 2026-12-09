@@ -910,6 +910,7 @@ export default function DashboardLiveSalesTab({
 
                         <SalesTargetCard
                             data={regions[targetRegion]}
+                            comparisonPeriod={comparisonPeriod}
                             homeCurrency={displayCurrency}
                             convertToHomeCurrency={(value, from) => convertToDisplayCurrency(value, from)}
                             formatHomeK={formatDisplayK}

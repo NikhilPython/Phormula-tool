@@ -210,13 +210,17 @@ function TargetAchievementCard({
     currency,
     currentMonthLabel,
     previousMonthLabel,
+    previousCalendarMonthLabel,
     asOf,
+    comparisonPeriod,
 }: {
     data: TargetData;
     currency: CurrencyCode;
     currentMonthLabel: string;
     previousMonthLabel: string;
+    previousCalendarMonthLabel: string;
     asOf: string;
+    comparisonPeriod: "mtd" | "last30";
 }) {
     const targetPct = data.target > 0 ? (data.mtd / data.target) * 100 : 0;
     const [showSalesSnapshot, setShowSalesSnapshot] = useState(false);
@@ -256,12 +260,25 @@ function TargetAchievementCard({
 
     return (
         <View style={styles.targetAchievementCard}>
-            <View style={styles.targetLegend}>
-                <LegendItem color={COLORS.orange} label="MTD Sale" />
-                <LegendItem color={COLORS.green} label={`${currentMonthLabel} Target`} />
-                <LegendItem color="#9CA3AF" label={`${previousMonthLabel} Sale`} />
-                <LegendItem color={COLORS.red} label={`${previousMonthLabel} MTD`} />
-            </View>
+            {comparisonPeriod === "last30" ? (
+                <View style={styles.targetLegendGrid}>
+                    <View style={styles.targetLegendRow}>
+                        <LegendItem color={COLORS.orange} label="Last 30 days sale" numberOfLines={2} twoColumn />
+                        <LegendItem color={COLORS.green} label={`${currentMonthLabel} Target`} numberOfLines={2} twoColumn />
+                    </View>
+                    <View style={styles.targetLegendRow}>
+                        <LegendItem color="#9CA3AF" label={`${previousMonthLabel} Sale`} numberOfLines={2} twoColumn />
+                        <LegendItem color={COLORS.red} label={`${previousCalendarMonthLabel} MTD`} numberOfLines={2} twoColumn />
+                    </View>
+                </View>
+            ) : (
+                <View style={styles.targetLegendMtd}>
+                    <LegendItem color={COLORS.orange} label="MTD Sale" />
+                    <LegendItem color={COLORS.green} label={`${currentMonthLabel} Target`} />
+                    <LegendItem color="#9CA3AF" label={`${previousMonthLabel} Sale`} />
+                    <LegendItem color={COLORS.red} label={`${previousMonthLabel} MTD`} />
+                </View>
+            )}
 
             <View style={styles.targetGauge}>
                 <View style={styles.gaugeGraphicWrap}>
@@ -293,7 +310,7 @@ function TargetAchievementCard({
                         <View pointerEvents="none" style={styles.salesSnapshotTooltip}>
                             <Text style={styles.salesSnapshotTitle}>Sales Snapshot</Text>
                             <Text style={styles.salesSnapshotText} numberOfLines={1}>
-                                MTD Sale: <Text style={styles.salesSnapshotValue}>{formatMoneyMetric(data.mtd, currency)} ({targetPct.toFixed(2)}%)</Text>
+                                {comparisonPeriod === "last30" ? "Last 30 days sale" : "MTD Sale"}: <Text style={styles.salesSnapshotValue}>{formatMoneyMetric(data.mtd, currency)} ({targetPct.toFixed(2)}%)</Text>
                             </Text>
                             <Text style={styles.salesSnapshotText} numberOfLines={1}>
                                 {currentMonthLabel} Target: <Text style={styles.salesSnapshotValue}>{formatMoneyTarget(data.target, currency)}</Text>
@@ -340,11 +357,11 @@ function TargetAchievementCard({
     );
 }
 
-function LegendItem({ color, label }: { color: string; label: string }) {
+function LegendItem({ color, label, numberOfLines = 1, twoColumn = false }: { color: string; label: string; numberOfLines?: number; twoColumn?: boolean }) {
     return (
-        <View style={styles.legendItem}>
+        <View style={[styles.legendItem, twoColumn && styles.legendItemLast30]}>
             <View style={[styles.legendDot, { backgroundColor: color }]} />
-            <Text style={styles.legendLabel} numberOfLines={1}>{label}</Text>
+            <Text style={[styles.legendLabel, twoColumn && styles.legendLabelLast30]} numberOfLines={numberOfLines}>{label}</Text>
         </View>
     );
 }
@@ -1001,7 +1018,9 @@ export default function DashboardScreen() {
                     currency={dashboardData.currency}
                     currentMonthLabel={periodTitle}
                     previousMonthLabel={dashboardData.previousMonthLabel}
+                    previousCalendarMonthLabel={sourceDashboardData.previousMonthLabel}
                     asOf={dashboardData.asOf}
+                    comparisonPeriod={salesComparisonPeriod}
                 />
                 {dashboardData.warnings.map((warning) => (
                     <Text key={warning} style={styles.warningText}>{warning}</Text>
@@ -1167,10 +1186,14 @@ const styles = StyleSheet.create({
         shadowOffset: { width: 0, height: 1 },
         elevation: 2,
     },
-    targetLegend: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 4 },
+    targetLegendGrid: { width: "100%", gap: 8, alignItems: "center" },
+    targetLegendRow: { width: "100%", flexDirection: "row", alignItems: "flex-start", justifyContent: "center", gap: 8 },
+    targetLegendMtd: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 4 },
     legendItem: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 5 },
+    legendItemLast30: { flex: 1, width: "50%", justifyContent: "center" },
     legendDot: { width: 8, height: 8, borderRadius: 4, flexShrink: 0 },
     legendLabel: { flex: 1, color: COLORS.charcoal, fontSize: 9 },
+    legendLabelLast30: { flex: 0, flexShrink: 1, textAlign: "center" },
     targetGauge: { alignItems: "center", marginTop: 14 },
     gaugeGraphicWrap: { position: "relative", width: 220, height: 120, alignItems: "center" },
     gaugeTouchTarget: { width: 220, height: 120, alignItems: "center" },
