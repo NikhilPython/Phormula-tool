@@ -1,5 +1,5 @@
 // src/app/(tabs)/dashboard.tsx
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     View,
     StyleSheet,
@@ -7,6 +7,7 @@ import {
     ScrollView,
     ActivityIndicator,
     useWindowDimensions,
+    PanResponder,
 } from "react-native";
 import { Text } from "../../components/typography";
 import AmazonStatCard from "../../components/dashboard/AmazonStatCard";
@@ -401,11 +402,13 @@ function DailySalesChart({
     currency,
     previousMonthLabel,
     currentMonthLabel,
+    comparisonPeriod,
 }: {
     series: BiSeries;
     currency: CurrencyCode;
     previousMonthLabel: string;
     currentMonthLabel: string;
+    comparisonPeriod: "mtd" | "last30";
 }) {
     const { width: screenWidth } = useWindowDimensions();
     const width = Math.max(250, screenWidth - 64);
@@ -416,6 +419,8 @@ function DailySalesChart({
     const [metric, setMetric] = useState<"net_sales" | "quantity">("net_sales");
     const [showPrevious, setShowPrevious] = useState(true);
     const [showCurrent, setShowCurrent] = useState(true);
+    const [zoomScale, setZoomScale] = useState(1);
+    const [visibleStartDay, setVisibleStartDay] = useState(1);
     const [selectedPoint, setSelectedPoint] = useState<{ day: number; x: number; y: number } | null>(null);
     const valueFor = (point: DailyPoint) => {
         const value = metric === "quantity" ? point.quantity : point.net_sales;
@@ -425,7 +430,63 @@ function DailySalesChart({
     const hasMetricValue = (point: DailyPoint) => valueFor(point) != null && Number.isFinite(valueFor(point));
     const currentPoints = series.current_mtd.filter((point) => point.date && hasMetricValue(point));
     const previousPoints = series.previous.filter((point) => point.date && hasMetricValue(point));
+    useEffect(() => {
+        setZoomScale(1);
+        setVisibleStartDay(1);
+        setSelectedPoint(null);
+    }, [comparisonPeriod]);
     const maxDay = Math.max(1, ...currentPoints.map(dayFor), ...previousPoints.map(dayFor));
+    const zoomRef = useRef(zoomScale);
+    const startDayRef = useRef(visibleStartDay);
+    const maxDayRef = useRef(maxDay);
+    const innerWRef = useRef(innerW);
+    const gestureRef = useRef({ startDistance: 0, startZoom: 1, startDay: 1 });
+    zoomRef.current = zoomScale;
+    startDayRef.current = visibleStartDay;
+    maxDayRef.current = maxDay;
+    innerWRef.current = innerW;
+    const distanceBetweenTouches = (touches: readonly { pageX: number; pageY: number }[]) => {
+        if (touches.length < 2) return 0;
+        return Math.hypot(touches[0].pageX - touches[1].pageX, touches[0].pageY - touches[1].pageY);
+    };
+    const chartPanResponder = useRef(PanResponder.create({
+        onMoveShouldSetPanResponderCapture: (event, gesture) =>
+            event.nativeEvent.touches.length > 1 || (zoomRef.current > 1 && Math.abs(gesture.dx) > 3 && Math.abs(gesture.dx) > Math.abs(gesture.dy)),
+        onPanResponderGrant: (event) => {
+            const touches = event.nativeEvent.touches;
+            gestureRef.current = {
+                startDistance: distanceBetweenTouches(touches),
+                startZoom: zoomRef.current,
+                startDay: startDayRef.current,
+            };
+        },
+        onPanResponderMove: (event, gesture) => {
+            const touches = event.nativeEvent.touches;
+            const start = gestureRef.current;
+            if (touches.length > 1 && start.startDistance > 0) {
+                const nextZoom = Math.max(1, Math.min(5, start.startZoom * distanceBetweenTouches(touches) / start.startDistance));
+                const span = (maxDayRef.current - 1) / nextZoom + 1;
+                const nextStart = Math.min(Math.max(start.startDay, 1), Math.max(1, maxDayRef.current - span + 1));
+                zoomRef.current = nextZoom;
+                startDayRef.current = nextStart;
+                setZoomScale(nextZoom);
+                setVisibleStartDay(nextStart);
+                setSelectedPoint(null);
+                return;
+            }
+            if (zoomRef.current > 1) {
+                const span = (maxDayRef.current - 1) / zoomRef.current + 1;
+                const maxStart = Math.max(1, maxDayRef.current - span + 1);
+                const nextStart = Math.min(maxStart, Math.max(1, start.startDay - (gesture.dx / Math.max(1, innerWRef.current)) * span));
+                startDayRef.current = nextStart;
+                setVisibleStartDay(nextStart);
+                setSelectedPoint(null);
+            }
+        },
+    })).current;
+    const visibleDaySpan = (maxDay - 1) / zoomScale + 1;
+    const maxStartDay = Math.max(1, maxDay - visibleDaySpan + 1);
+    const clampedStartDay = Math.min(maxStartDay, Math.max(1, visibleStartDay));
     const days = Array.from({ length: maxDay }, (_, index) => index + 1);
     const visibleValues = [
         ...(showCurrent ? currentPoints.map((point) => valueFor(point) ?? 0) : []),
@@ -445,7 +506,7 @@ function DailySalesChart({
     const axisMax = Math.max(tickStep, Math.ceil(maxVal / tickStep) * tickStep);
     const tickCount = Math.round(axisMax / tickStep);
     const yTicks = Array.from({ length: tickCount + 1 }, (_, index) => index * tickStep);
-    const xForDay = (day: number) => padding.left + (maxDay <= 1 ? innerW / 2 : ((day - 1) / (maxDay - 1)) * innerW);
+    const xForDay = (day: number) => padding.left + (maxDay <= 1 ? innerW / 2 : ((day - clampedStartDay) / Math.max(1, visibleDaySpan - 1)) * innerW);
     const yFor = (value: number) => padding.top + innerH - (Math.max(value, 0) / axisMax) * innerH;
     const pathFor = (points: DailyPoint[]) => {
         const plotted = points
@@ -470,10 +531,11 @@ function DailySalesChart({
     const prevPath = showPrevious ? pathFor(previousPoints) : "";
     const currentEndDay = Math.max(1, ...currentPoints.map(dayFor));
     const currentStartDay = Math.min(currentEndDay, ...currentPoints.map(dayFor));
-    const previousLabel = `${previousMonthLabel} ${currentStartDay}-${currentEndDay}`;
-    const currentLabel = `${currentMonthLabel} ${currentStartDay}-${currentEndDay}`;
+    const previousLabel = comparisonPeriod === "last30" ? "Previous 30 days" : `${previousMonthLabel} ${currentStartDay}-${currentEndDay}`;
+    const currentLabel = comparisonPeriod === "last30" ? "Last 30 days" : `${currentMonthLabel} ${currentStartDay}-${currentEndDay}`;
     const labelStep = Math.max(1, Math.ceil(maxDay / 5));
-    const xLabels = days.filter((day) => day === 1 || (day - 1) % labelStep === 0 || day === maxDay);
+    const xLabels = days.filter((day) => day >= clampedStartDay && day <= clampedStartDay + visibleDaySpan - 1)
+        .filter((day) => day === Math.ceil(clampedStartDay) || (day - Math.ceil(clampedStartDay)) % labelStep === 0 || day === Math.floor(clampedStartDay + visibleDaySpan - 1));
     const formatAxisValue = (value: number) => formatInt(value);
     const valueAtDay = (points: DailyPoint[], day: number) => {
         const point = points.find((candidate) => dayFor(candidate) === day);
@@ -509,6 +571,20 @@ function DailySalesChart({
                     ]}
                     onChange={setMetric}
                 />
+                {zoomScale > 1 && (
+                    <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel="Reset chart zoom"
+                        onPress={() => {
+                            zoomRef.current = 1;
+                            startDayRef.current = 1;
+                            setZoomScale(1);
+                            setVisibleStartDay(1);
+                        }}
+                    >
+                        <Text style={styles.chartResetText}>Reset</Text>
+                    </TouchableOpacity>
+                )}
             </View>
 
             <View style={styles.chartLegend}>
@@ -516,7 +592,7 @@ function DailySalesChart({
                 <PeriodToggle label={currentLabel} color={COLORS.orange} selected={showCurrent} onPress={() => setShowCurrent((value) => !value)} />
             </View>
 
-            <View style={{ width, height, position: "relative" }}>
+            <View style={{ width, height, position: "relative" }} {...chartPanResponder.panHandlers}>
             <Svg width={width} height={height}>
                 {yTicks.map((v, i) => (
                     <G key={`yt-${i}`}>
@@ -608,7 +684,7 @@ function DailySalesChart({
                     />
                 ))}
 
-                {days.map((day) => {
+                {days.filter((day) => day >= clampedStartDay && day <= clampedStartDay + visibleDaySpan - 1).map((day) => {
                     const touchWidth = maxDay <= 1 ? innerW : innerW / (maxDay - 1);
                     const touchLeft = Math.max(padding.left, xForDay(day) - touchWidth / 2);
                     const touchRight = Math.min(width - padding.right, xForDay(day) + touchWidth / 2);
@@ -646,7 +722,7 @@ function DailySalesChart({
                         <View style={styles.chartTooltipRow}>
                             <View style={[styles.chartTooltipDot, { backgroundColor: COLORS.orange }]} />
                             <Text style={styles.chartTooltipText} numberOfLines={1}>
-                                {currentMonthLabel} <Text style={styles.chartTooltipValue}>{metric === "quantity" ? formatInt(valueAtDay(currentPoints, selectedPoint.day) ?? 0) : formatMoney(valueAtDay(currentPoints, selectedPoint.day), currency, 2)}</Text>
+                                {currentLabel} <Text style={styles.chartTooltipValue}>{metric === "quantity" ? formatInt(valueAtDay(currentPoints, selectedPoint.day) ?? 0) : formatMoney(valueAtDay(currentPoints, selectedPoint.day), currency, 2)}</Text>
                             </Text>
                         </View>
                     )}
@@ -654,7 +730,7 @@ function DailySalesChart({
                         <View style={styles.chartTooltipRow}>
                             <View style={[styles.chartTooltipDot, { backgroundColor: COLORS.chartPrevLine }]} />
                             <Text style={styles.chartTooltipText} numberOfLines={1}>
-                                {previousMonthLabel} <Text style={styles.chartTooltipValue}>{metric === "quantity" ? formatInt(valueAtDay(previousPoints, selectedPoint.day) ?? 0) : formatMoney(valueAtDay(previousPoints, selectedPoint.day), currency, 2)}</Text>
+                                {previousLabel} <Text style={styles.chartTooltipValue}>{metric === "quantity" ? formatInt(valueAtDay(previousPoints, selectedPoint.day) ?? 0) : formatMoney(valueAtDay(previousPoints, selectedPoint.day), currency, 2)}</Text>
                             </Text>
                         </View>
                     )}
@@ -1032,6 +1108,7 @@ export default function DashboardScreen() {
                     currency={dashboardData.currency}
                     previousMonthLabel={dashboardData.previousMonthLabel}
                     currentMonthLabel={periodTitle}
+                    comparisonPeriod={salesComparisonPeriod}
                 />
                     </>
                 ) : (
@@ -1254,6 +1331,7 @@ const styles = StyleSheet.create({
         marginBottom: 7,
     },
     chartTitle: { fontSize: 15, fontWeight: "700", color: COLORS.darkText, flexShrink: 1 },
+    chartResetText: { color: COLORS.green, fontSize: 11, fontWeight: "700" },
     chartLegend: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 12, marginBottom: 4 },
     chartLegendOption: { flexDirection: "row", alignItems: "center", gap: 4, maxWidth: "50%" },
     chartLegendBox: { width: 13, height: 13, alignItems: "center", justifyContent: "center", borderWidth: 1, borderRadius: 4 },

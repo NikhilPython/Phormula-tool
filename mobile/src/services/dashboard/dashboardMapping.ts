@@ -424,7 +424,34 @@ export function mapLast30SalesDashboard(view: MtdView, response: MtdDashboardApi
       [`aligned_totals_${scope}`]: aligned,
     },
   });
-  return { ...mapped, previousMonthLabel: "Previous 30 days" };
+  const dailySeries = liveBi.daily_series ?? {};
+  const alignedDailySeries = liveBi.daily_series_aligned ?? dailySeries;
+  const currentDailyRows = alignedDailySeries[`current_mtd_${scope}`]
+    ?? dailySeries[`current_mtd_${scope}`]
+    ?? alignedDailySeries.current_mtd
+    ?? dailySeries.current_mtd;
+  const previousDailyRows = alignedDailySeries[`previous_${scope}`]
+    ?? dailySeries[`previous_${scope}`]
+    ?? alignedDailySeries.previous
+    ?? dailySeries.previous;
+  const ordinalize = (rows: unknown, fallback: DailyPoint[]) => {
+    if (!Array.isArray(rows) || !rows.length) return fallback;
+    return [...rows]
+      .filter((point: any) => point?.date)
+      .sort((a: any, b: any) => String(a.date).localeCompare(String(b.date)))
+      .map((point: any, index: number) => ({
+        ...point,
+        date: `2001-01-${String(index + 1).padStart(2, "0")}`,
+      })) as DailyPoint[];
+  };
+  return {
+    ...mapped,
+    previousMonthLabel: "Previous 30 days",
+    series: {
+      current_mtd: ordinalize(currentDailyRows, mapped.series.current_mtd),
+      previous: ordinalize(previousDailyRows, mapped.series.previous),
+    },
+  };
 }
 
 /** Applies a selected day range to the already-loaded daily BI snapshot. */
