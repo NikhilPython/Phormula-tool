@@ -624,6 +624,11 @@ function computePlSummaryTotalsFromSource(source: any): PlSummaryTotals {
     };
 }
 
+function amountPerPeriodUnit(amount: unknown, row: any): number {
+    const units = toNumber(row?.total_quantity ?? row?.net_quantity ?? row?.quantity);
+    return units > 0 ? toNumber(amount) / units : 0;
+}
+
 function findSkuwiseTotalRow(rows: any[] = []) {
     if (!Array.isArray(rows)) return undefined;
 
@@ -6510,7 +6515,7 @@ export default function DashboardPage() {
                 rangeCurrent
                     ? rangeCurrent.cm2Profit
                     : comparisonPeriod === "last30"
-                    ? liveBiPayload?.last30_totals?.total_cm2_profit ?? last30CurrentSkuTotal?.total_cm2_profit ?? last30CurrentSkuTotal?.cm2_profit ?? biAlignedTotals?.total_current_profit_cm2
+                    ? last30Cm2Metrics.current
                     : biAlignedTotals?.total_current_profit_cm2
             ),
             asp: toNumber(rangeCurrent ? rangeCurrent.netSalesPerUnit : useLast30SkuTotals ? last30CurrentSkuTotal?.asp : biAlignedTotals?.total_current_asp),
@@ -6518,13 +6523,13 @@ export default function DashboardPage() {
                 rangeCurrent
                     ? rangeCurrent.cm2Margin
                     : comparisonPeriod === "last30"
-                    ? liveBiPayload?.last30_totals?.total_cm2_margins ?? last30CurrentSkuTotal?.total_cm2_margins ?? biAlignedTotals?.total_current_profit_percentage
+                    ? last30Cm2Metrics.currentMargin
                     : biAlignedTotals?.total_current_profit_percentage
             ),
         };
 
         const prev = {
-            units: toNumber(rangePrevious ? rangePrevious.units : biAlignedTotals?.total_previous_quantity ?? last30PreviousSkuTotal?.total_quantity ?? last30PreviousSkuTotal?.quantity),
+            units: toNumber(rangePrevious ? rangePrevious.units : last30PreviousSkuTotal?.total_quantity ?? last30PreviousSkuTotal?.net_quantity ?? last30PreviousSkuTotal?.quantity ?? biAlignedTotals?.total_previous_quantity),
             // Match the previous-period SKU source used by the per-unit displays.
             netSales: toNumber(rangePrevious ? rangePrevious.netSales : last30PreviousSkuTotal?.net_sales ?? biAlignedTotals?.total_previous_net_sales),
             netSalesPerUnit: toNumber(rangePrevious ? rangePrevious.netSalesPerUnit : last30PreviousSkuTotal?.net_sales_per_unit ?? biAlignedTotals?.total_previous_net_sales_per_unit),
@@ -6532,7 +6537,7 @@ export default function DashboardPage() {
             grossSalesPerUnit: toNumber(rangePrevious ? rangePrevious.grossSalesPerUnit : last30PreviousSkuTotal?.gross_sales_per_unit ?? biAlignedTotals?.total_previous_gross_sales_per_unit),
             profit: toNumber(rangePrevious ? rangePrevious.cm2Profit : biAlignedTotals?.total_previous_profit ?? last30PreviousSkuTotal?.profit),
             cm2Profit: toNumber(rangePrevious ? rangePrevious.cm2Profit : comparisonPeriod === "last30" ? last30Cm2Metrics.previous : biAlignedTotals?.total_previous_profit_cm2),
-            asp: toNumber(rangePrevious ? rangePrevious.netSalesPerUnit : biAlignedTotals?.total_previous_asp ?? last30PreviousSkuTotal?.asp),
+            asp: toNumber(rangePrevious ? rangePrevious.netSalesPerUnit : last30PreviousSkuTotal?.asp ?? biAlignedTotals?.total_previous_asp),
             profitPct: toNumber(rangePrevious ? rangePrevious.cm2Margin : comparisonPeriod === "last30" ? last30Cm2Metrics.previousMargin : biAlignedTotals?.total_previous_profit_percentage),
         };
         const changePct = (current: number, previous: number) =>
@@ -6936,7 +6941,7 @@ export default function DashboardPage() {
     const pnlMarketplaceFinancials = pnlMarketplace ? marketplaceFinancials : null;
 
     const marketplaceCardMetrics = useMemo(() => {
-        if (!selectedMarketplace || shouldShowDummyUi) return {};
+        if (shouldShowDummyUi || (!selectedMarketplace && comparisonPeriod !== "last30")) return {};
         if (comparisonPeriod !== "last30") {
             if (biSelectedRangeTotals) {
                 const { current, previous, deltas } = biSelectedRangeTotals;
@@ -6951,7 +6956,7 @@ export default function DashboardPage() {
                     promotions: { current: current.promotions, previous: previous.promotions, current_percentage: current.promotionsPct, previous_percentage: previous.promotionsPct, change_percentage: deltas.promotions },
                 };
             }
-            return data?.dashboard_card_metrics_by_country?.[selectedMarketplace] ?? {};
+            return selectedMarketplace ? data?.dashboard_card_metrics_by_country?.[selectedMarketplace] ?? {} : {};
         }
 
         const buildPeriodMetrics = (rows: any[]) => {
@@ -6971,14 +6976,16 @@ export default function DashboardPage() {
                 tacos: { value: tacos },
                 cm2_profit: {
                     value: cm2,
-                    percentage: toNumber(total.cm2_profit_per ?? total.cm2_margins ?? total.cm2_profit_percentage),
+                    percentage: netSales ? cm2 / netSales * 100 : 0,
                 },
                 promotions: { value: Math.abs(promotions), percentage: toNumber(total.promotional_rebates_percentage) },
             };
         };
 
-        const current = buildPeriodMetrics(marketplaceFinancials?.current ?? []);
-        const previous = buildPeriodMetrics(marketplaceFinancials?.previous ?? []);
+        const current = buildPeriodMetrics(marketplaceFinancials?.current ?? (platform === "global"
+            ? liveBiPayload?.skuwise_items_global : liveBiPayload?.skuwise_items) ?? []);
+        const previous = buildPeriodMetrics(marketplaceFinancials?.previous ?? (platform === "global"
+            ? liveBiPayload?.previous_skuwise_items_global : liveBiPayload?.previous_skuwise_items) ?? []);
         return Object.fromEntries(Object.entries(current).map(([key, metric]) => {
             const prev = previous[key as keyof typeof previous];
             return [key, {
@@ -6991,7 +6998,7 @@ export default function DashboardPage() {
                 previous_percentage: "percentage" in prev ? prev.percentage : undefined,
             }];
         }));
-    }, [selectedMarketplace, shouldShowDummyUi, comparisonPeriod, data, marketplaceFinancials, biSelectedRangeTotals, platform, biSourceCurrency, convertToDisplayCurrency]);
+    }, [selectedMarketplace, shouldShowDummyUi, comparisonPeriod, data, liveBiPayload, marketplaceFinancials, biSelectedRangeTotals, platform, biSourceCurrency, convertToDisplayCurrency]);
 
     const monthlySkuwiseRows = useMemo<MonthlySkuwiseRow[]>(() => {
         const last30SkuwiseItems = comparisonPeriod === "last30"
@@ -7039,8 +7046,8 @@ export default function DashboardPage() {
             : []);
         const previousBySku = new Map<string, any>(
             (Array.isArray(previousSkuwiseItems) ? previousSkuwiseItems : [])
-                .filter((row: any) => row?.sku)
-                .map((row: any) => [String(row.sku).trim().toUpperCase(), row])
+                .filter((row: any) => row?.sku || row?.product_name)
+                .map((row: any) => [String(row.sku || row.product_name).trim().toUpperCase(), row])
         );
         const actionRows = !pnlMarketplace && Array.isArray(liveBiPayload?.all_action_rows) ? liveBiPayload.all_action_rows : [];
         const alignedTotals = pnlMarketplace ? null : liveBiPayload?.aligned_totals;
@@ -7050,7 +7057,7 @@ export default function DashboardPage() {
         );
 
         const mapRow = (r: any, idx?: number, isTotal = false): MonthlySkuwiseRow => {
-            const skuKey = String(r.sku ?? "").trim().toUpperCase();
+            const skuKey = String(r.sku || r.product_name || "").trim().toUpperCase();
             const previousRow = previousBySku.get(skuKey);
             const actionRow = actionBySku.get(skuKey);
             const resolvedProductName = [
@@ -7084,7 +7091,7 @@ export default function DashboardPage() {
             );
 
             return {
-                ...(pnlMarketplace ? r : {}),
+                ...r,
                 sno: isTotal ? undefined : (idx ?? 0) + 1,
                 sku: String(r.sku ?? ""),
                 product_name: getSkuwiseDisplayProductName({ ...r, product_name: resolvedProductName }),
@@ -8827,7 +8834,9 @@ export default function DashboardPage() {
     // const stats_lastMonthTotalHome = identityConvert(targetData.lastMonthTotalUSD ?? 0);
     // const stats_targetHome = identityConvert(targetData.targetUSD ?? 0);
 
-    const selectedTargetRegionKey: RegionKey = isCountryMode ? forcedRegion : targetRegion;
+    const selectedTargetRegionKey: RegionKey = platform === "global" && comparisonPeriod === "last30" && !selectedMarketplace
+        ? "Global"
+        : isCountryMode ? forcedRegion : targetRegion;
 
     const selectedTargetRegion =
         regions[selectedTargetRegionKey] ||
@@ -9992,8 +10001,7 @@ export default function DashboardPage() {
         : biSelectedRangeTotals
             ? biSelectedRangeTotals.current.grossSalesPerUnit
         : comparisonPeriod === "last30" && last30CurrentSkuTotal
-            ? toNumber(last30CurrentSkuTotal.gross_sales_per_unit ??
-                (toNumber(last30CurrentSkuTotal.gross_sales) / (last30CurrentSkuTotal.total_quantity || last30CurrentSkuTotal.quantity || 1)))
+            ? amountPerPeriodUnit(last30CurrentSkuTotal.gross_sales, last30CurrentSkuTotal)
         : hasSelectedPeriodBiData
             ? toNumber(biAlignedTotals?.total_current_gross_sales_per_unit)
             : toNumber(backendDashboardMetric("gross_sales").current_per_unit);
@@ -10003,8 +10011,7 @@ export default function DashboardPage() {
         : biSelectedRangeTotals
             ? biSelectedRangeTotals.previous.grossSalesPerUnit
         : comparisonPeriod === "last30" && last30PreviousSkuTotal
-            ? toNumber(last30PreviousSkuTotal.gross_sales_per_unit ??
-                (toNumber(last30PreviousSkuTotal.gross_sales) / (last30PreviousSkuTotal.total_quantity || last30PreviousSkuTotal.quantity || 1)))
+            ? amountPerPeriodUnit(last30PreviousSkuTotal.gross_sales, last30PreviousSkuTotal)
         : hasSelectedPeriodBiData
             ? toNumber(biAlignedTotals?.total_previous_gross_sales_per_unit)
             : toNumber(backendDashboardMetric("gross_sales").previous_per_unit);
@@ -10014,8 +10021,7 @@ export default function DashboardPage() {
         : biSelectedRangeTotals
             ? biSelectedRangeTotals.current.netSalesPerUnit
         : comparisonPeriod === "last30" && last30CurrentSkuTotal
-            ? toNumber(last30CurrentSkuTotal.net_sales_per_unit ??
-                (toNumber(last30CurrentSkuTotal.net_sales) / (last30CurrentSkuTotal.total_quantity || last30CurrentSkuTotal.quantity || 1)))
+            ? amountPerPeriodUnit(last30CurrentSkuTotal.net_sales, last30CurrentSkuTotal)
         : hasSelectedPeriodBiData
             ? toNumber(biAlignedTotals?.total_current_net_sales_per_unit)
             : toNumber(backendDashboardMetric("net_sales").current_per_unit);
@@ -10025,8 +10031,7 @@ export default function DashboardPage() {
         : biSelectedRangeTotals
             ? biSelectedRangeTotals.previous.netSalesPerUnit
         : comparisonPeriod === "last30" && last30PreviousSkuTotal
-            ? toNumber(last30PreviousSkuTotal.net_sales_per_unit ??
-                (toNumber(last30PreviousSkuTotal.net_sales) / (last30PreviousSkuTotal.total_quantity || last30PreviousSkuTotal.quantity || 1)))
+            ? amountPerPeriodUnit(last30PreviousSkuTotal.net_sales, last30PreviousSkuTotal)
         : hasSelectedPeriodBiData
             ? toNumber(biAlignedTotals?.total_previous_net_sales_per_unit)
             : toNumber(backendDashboardMetric("net_sales").previous_per_unit);
@@ -10036,7 +10041,7 @@ export default function DashboardPage() {
         : biSelectedRangeTotals
             ? biSelectedRangeTotals.current.advertising
         : comparisonPeriod === "last30" && last30CurrentSkuTotal
-            ? toNumber(last30CurrentSkuTotal.total_advertising_cost ?? last30CurrentSkuTotal.total_ads ?? last30CurrentSkuTotal.advertising_total ?? last30CurrentSkuTotal.ads_spend)
+            ? toNumber(last30CurrentSkuTotal.total_advertising_cost ?? last30CurrentSkuTotal.advertising_total_final ?? last30CurrentSkuTotal.total_ads ?? last30CurrentSkuTotal.advertising_total ?? last30CurrentSkuTotal.ads_spend)
         : dashboardPromotionsPlacement.stage === "in_ads_spend"
             ? toNumber(backendDashboardMetric("cost_of_ads").current)
         : hasSelectedPeriodBiData
@@ -10047,6 +10052,8 @@ export default function DashboardPage() {
         ? dummyStatData.costOfAds.previous
         : biSelectedRangeTotals
             ? biSelectedRangeTotals.previous.advertising
+        : comparisonPeriod === "last30" && last30PreviousSkuTotal
+            ? toNumber(last30PreviousSkuTotal.total_advertising_cost ?? last30PreviousSkuTotal.advertising_total_final ?? last30PreviousSkuTotal.total_ads ?? last30PreviousSkuTotal.advertising_total ?? last30PreviousSkuTotal.ads_spend)
         : hasSelectedPeriodBiData
             ? toNumber(biAlignedTotals?.total_previous_advertising)
             : amazonPrevAdsDisp;
@@ -10056,7 +10063,7 @@ export default function DashboardPage() {
         : biSelectedRangeTotals
             ? biSelectedRangeTotals.current.advertisingPerUnit
         : comparisonPeriod === "last30" && last30CurrentSkuTotal
-            ? toNumber(last30CurrentSkuTotal.cost_of_ads_per_unit)
+            ? amountPerPeriodUnit(mtdCostOfAdsCurrentDisplay, last30CurrentSkuTotal)
         : dashboardPromotionsPlacement.stage === "in_ads_spend"
             ? toNumber(backendDashboardMetric("cost_of_ads").current_per_unit)
         : hasSelectedPeriodBiData
@@ -10068,9 +10075,7 @@ export default function DashboardPage() {
         : biSelectedRangeTotals
             ? biSelectedRangeTotals.previous.advertisingPerUnit
         : comparisonPeriod === "last30" && last30PreviousSkuTotal
-            ? toNumber(last30PreviousSkuTotal.cost_of_ads_per_unit ??
-                ((last30PreviousSkuTotal.total_ads ?? last30PreviousSkuTotal.advertising_total ?? last30PreviousSkuTotal.ads_spend ?? 0) /
-                    (last30PreviousSkuTotal.total_quantity || last30PreviousSkuTotal.quantity || 1)))
+            ? amountPerPeriodUnit(mtdCostOfAdsPreviousDisplay, last30PreviousSkuTotal)
         : hasSelectedPeriodBiData
             ? toNumber(biAlignedTotals?.total_previous_cost_of_ads_per_unit)
             : toNumber(backendDashboardMetric("cost_of_ads").previous_per_unit);
@@ -10080,8 +10085,8 @@ export default function DashboardPage() {
         : comparisonPeriod === "last30"
             ? last30CurrentSkuTotal
                 ? last30DeltaPct(
-                    last30CurrentSkuTotal.total_ads ?? last30CurrentSkuTotal.advertising_total ?? last30CurrentSkuTotal.ads_spend,
-                    biAlignedTotals?.total_previous_advertising
+                    mtdCostOfAdsCurrentDisplay,
+                    mtdCostOfAdsPreviousDisplay
                 )
                 : toNumber(biAlignedTotals?.advertising_change_percentage)
             : backendCardDeltas.mtd_cost_of_ads ?? null;
@@ -10289,19 +10294,16 @@ export default function DashboardPage() {
             ? backendCardDeltas[key] ?? null
             : null;
     };
-    const stickyTacosDelta = getBackendTacosDelta("sticky_tacos", stickyTacosCurrent, stickyTacosPrevious);
+    const stickyTacosDelta = comparisonPeriod === "last30"
+        ? last30DeltaPct(stickyTacosCurrent, stickyTacosPrevious)
+        : getBackendTacosDelta("sticky_tacos", stickyTacosCurrent, stickyTacosPrevious);
 
     const mtdTacosDelta = shouldShowDummyUi
         ? dummyStatData.tacos.deltaPct
         : biSelectedRangeTotals
             ? biSelectedRangeTotals.deltas.tacos
         : comparisonPeriod === "last30"
-            ? last30CurrentSkuTotal
-                ? last30DeltaPct(
-                    last30CurrentSkuTotal.tacos_total_advertising_cost_of_sale,
-                    biAlignedTotals?.total_previous_tacos
-                )
-                : toNumber(biAlignedTotals?.tacos_change_percentage)
+            ? last30DeltaPct(mtdTacosCurrent, mtdTacosPrevious)
         : backendCardDeltas.mtd_tacos ?? null;
 
     const stickyKpiPreviousLabel = comparisonPeriod === "last30" ? "Previous 30 days" : prevLabel;
@@ -12007,7 +12009,8 @@ export default function DashboardPage() {
         const displayAmount = (amount: number) => pnlMarketplaceFinancials
             ? amount
             : convertToDisplayCurrency(amount, platform === "global" ? "USD" : biSourceCurrency);
-        const skuKey = (row: any) => String(row?.sku ?? "").trim().toUpperCase();
+        // Global rows are grouped by product name and intentionally have no SKU.
+        const skuKey = (row: any) => String(row?.sku || row?.product_name || "").trim().toUpperCase();
         const previousBySku = new Map<string, any>(previous.map((row: any) => [skuKey(row), row]));
         const total = findSkuwiseTotalRow(current);
         const products = current.filter((row: any) =>
@@ -13254,6 +13257,8 @@ export default function DashboardPage() {
         ? dummyStatData.promotions.previous
         : biSelectedRangeTotals
             ? Math.abs(biSelectedRangeTotals.previous.promotions)
+        : comparisonPeriod === "last30" && last30PreviousSkuTotal
+            ? Math.abs(toNumber(last30PreviousSkuTotal.promotional_rebates))
         : hasSelectedPeriodBiData
             ? Math.abs(toNumber(biAlignedTotals?.total_previous_promotional_rebates))
             : convertToDisplayCurrency(
@@ -13265,16 +13270,18 @@ export default function DashboardPage() {
         ? dummyStatData.promotions.deltaPct
         : biSelectedRangeTotals
             ? biSelectedRangeTotals.deltas.promotions
+        : comparisonPeriod === "last30"
+            ? last30DeltaPct(mtdPromotionsCurrentDisplay, mtdPromotionsPreviousDisplay)
         : hasSelectedPeriodBiData
-            ? comparisonPeriod === "last30" && last30CurrentSkuTotal
-                ? last30DeltaPct(last30CurrentSkuTotal.promotional_rebates, biAlignedTotals?.total_previous_promotional_rebates)
-                : toNumber(biAlignedTotals?.promotions_change_percentage)
+            ? toNumber(biAlignedTotals?.promotions_change_percentage)
             : toNumber(backendDashboardMetric("promotions").change_percentage);
 
     const mtdPromotionsPctCurrent = shouldShowDummyUi
         ? dummyStatData.promotionsPct.current
         : biSelectedRangeTotals
             ? biSelectedRangeTotals.current.promotionsPct
+        : comparisonPeriod === "last30"
+            ? Math.abs(toNumber(last30CurrentSkuTotal?.promotional_rebates_percentage))
         : hasSelectedPeriodBiData
             ? Math.abs(toNumber(biAlignedTotals?.total_current_promotional_rebates_percentage))
             : rawMtdPromotionsPctCurrent;
@@ -13283,6 +13290,8 @@ export default function DashboardPage() {
         ? dummyStatData.promotionsPct.previous
         : biSelectedRangeTotals
             ? biSelectedRangeTotals.previous.promotionsPct
+        : comparisonPeriod === "last30"
+            ? Math.abs(toNumber(last30PreviousSkuTotal?.promotional_rebates_percentage))
         : hasSelectedPeriodBiData
             ? Math.abs(toNumber(biAlignedTotals?.total_previous_promotional_rebates_percentage))
             : Math.abs(toNumber(backendDashboardMetric("promotions").previous_percentage));
@@ -13335,7 +13344,7 @@ export default function DashboardPage() {
             return sales > 0 ? (profit / sales) * 100 : 0;
         })();
 
-    const marketplaceCards: AmazonStatCardProps[] = selectedMarketplace ? [
+    const marketplaceCards: AmazonStatCardProps[] = selectedMarketplace || comparisonPeriod === "last30" ? [
         { key: "units", label: "Units", className: "border-[#FDD36F] border-t-4" },
         { key: "asp", label: "ASP", className: "border-[#B75A5A] border-t-4" },
         { key: "gross_sales", label: "Gross Sales", className: "border-[#ED9F50] border-t-4", perUnit: true },
@@ -13452,7 +13461,7 @@ export default function DashboardPage() {
         };
     })();
 
-    const productwiseStickyKpiItems = pnlMarketplace
+    const productwiseStickyKpiItems = pnlMarketplace || comparisonPeriod === "last30"
         ? stickyKpiItems.map((item) => {
             const card = marketplaceCards.find(({ label }) => label === item.label);
             if (card) return { ...item, ...card, className: item.className };

@@ -27,6 +27,7 @@ from app.utils.pnl_column_placements import (
     VALID_PROMOTIONS_PLACEMENTS,
     apply_pnl_column_placements_to_payload,
 )
+from app.utils.dashboard_card_metrics import add_per_unit_fields
 from app.utils.uk_time_series_utils import build_rolling_sku_series,build_remaining_skus_time_series
 from app.utils.uk_prompts_utils import get_excel_recommendation_from_live_context
 import hashlib
@@ -437,6 +438,40 @@ def _enrich_skuwise_period_rows(
         row["sales_mix"] = net_sales / period_net_sales * 100 if period_net_sales else 0.0
 
     return rows
+
+
+def _apply_last30_account_totals(rows, totals):
+    """Keep account-level fees on the total row, including fees without a SKU."""
+    total = next((row for row in rows if str(row.get("sku") or "").strip().upper()
+                  in {"TOTAL", "GRAND_TOTAL"}), None)
+    if total is None:
+        return
+    # Quantities and per-unit values belong to the period's product rows.
+    total.update({key: value for key, value in totals.items()
+                  if key not in {"quantity", "total_quantity", "net_quantity",
+                                 "return_quantity", "refund_quantity", "asp"}
+                  and not key.endswith("_per_unit")})
+    for target, source in (
+        ("ads_spend", "advertising_fees"),
+        ("total_ads", "advertising_total"),
+        ("current_net_reimbursement", "net_reimbursement"),
+        ("tax", "net_taxes"),
+        ("credits", "net_credits"),
+    ):
+        if source in totals:
+            total[target] = totals[source]
+    net_sales = float(total.get("net_sales", 0) or 0)
+    quantity = float(total.get("total_quantity", total.get("quantity", 0)) or 0)
+    total["asp"] = net_sales / quantity if quantity else 0.0
+    total["net_sales_per_unit"] = total["asp"]
+    total["total_cm2_margins"] = (
+        float(total.get("total_cm2_profit", 0) or 0) / net_sales * 100
+        if net_sales else 0.0
+    )
+    total["tacos_total_advertising_cost_of_sale"] = (
+        float(total.get("total_ads", 0) or 0) / net_sales * 100
+        if net_sales else 0.0
+    )
 
 
 def _build_skuwise_period_payload(
@@ -4633,6 +4668,12 @@ def live_mtd_vs_previous(period_mode=None):
             current_us_sku_items = curr_us_items
 
             if period_mode == "last_30_days":
+                prev_uk_items, _, previous_uk_account_totals = fetch_previous_period_data(
+                    user_id, "uk", prev_start, prev_end, include_dashboard_totals=True
+                )
+                prev_us_items, _, previous_us_account_totals = fetch_previous_period_data(
+                    user_id, "us", prev_start, prev_end, include_dashboard_totals=True
+                )
                 current_uk_sku_items = remove_total_rows(current_mtd_uk_sku_items)
                 current_us_sku_items = remove_total_rows(current_mtd_us_sku_items)
                 current_uk_ads, _ = fetch_adsdaily_sku_mtd_ads(
@@ -4749,6 +4790,8 @@ def live_mtd_vs_previous(period_mode=None):
 
                 def finalize_country_last30_totals(totals, items, brand_spend):
                     totals = dict(totals or {})
+                    if "net_reimbursement" not in totals:
+                        totals["net_reimbursement"] = float(totals.get("previous_net_reimbursement", 0) or 0)
                     totals["brand_spend"] = brand_spend
                     totals["advertising_fees"] = sum(
                         float(row.get("ads_spend", 0) or 0) for row in items
@@ -4796,6 +4839,14 @@ def live_mtd_vs_previous(period_mode=None):
                     current_uk_last30_totals,
                     current_conversion_rate,
                 )
+                previous_uk_last30_totals = finalize_country_last30_totals(
+                    previous_uk_account_totals, prev_uk_items,
+                    sum(float(row.get("brand_spend", 0) or 0) for row in prev_uk_items),
+                )
+                previous_us_last30_totals = finalize_country_last30_totals(
+                    previous_us_account_totals, prev_us_items,
+                    sum(float(row.get("brand_spend", 0) or 0) for row in prev_us_items),
+                )
 
                 previous_conversion_rate = fetch_conversion_rate(
                     country="us",
@@ -4804,6 +4855,10 @@ def live_mtd_vs_previous(period_mode=None):
                     user_currency="gbp",
                     selected_currency="usd",
                 ) or 1.0
+                previous_global_last30_totals = _combine_global_last30_totals(
+                    previous_us_last30_totals, previous_uk_last30_totals,
+                    previous_conversion_rate,
+                )
                 previous_uk_df = _convert_uk_to_usd(
                     _items_to_df(prev_uk_items, "uk"),
                     previous_conversion_rate,
@@ -5016,16 +5071,42 @@ def live_mtd_vs_previous(period_mode=None):
                         period_end=prev_end,
                     ),
                     "last30_totals": current_global_last30_totals,
+                    "last30_totals_uk": current_uk_last30_totals,
+                    "last30_totals_us": current_us_last30_totals,
+                    "previous_last30_totals": previous_global_last30_totals,
+                    "previous_last30_totals_uk": previous_uk_last30_totals,
+                    "previous_last30_totals_us": previous_us_last30_totals,
                 })
+
+                for key, totals in (
+                    ("skuwise_items_global", current_global_last30_totals),
+                    ("skuwise_items_uk", current_uk_last30_totals),
+                    ("skuwise_items_us", current_us_last30_totals),
+                    ("previous_skuwise_items_global", previous_global_last30_totals),
+                    ("previous_skuwise_items_uk", previous_uk_last30_totals),
+                    ("previous_skuwise_items_us", previous_us_last30_totals),
+                ):
+                    _apply_last30_account_totals(response_payload[key], totals)
 
                 apply_pnl_column_placements_to_payload(
                     response_payload,
                     {
                         "skuwise_items_global": ("last30_totals",),
+                        "skuwise_items_uk": ("last30_totals_uk",),
+                        "skuwise_items_us": ("last30_totals_us",),
+                        "previous_skuwise_items_global": ("previous_last30_totals",),
+                        "previous_skuwise_items_uk": ("previous_last30_totals_uk",),
+                        "previous_skuwise_items_us": ("previous_last30_totals_us",),
                     },
                     promotions_placement,
                     amazon_fees_placement,
                 )
+                for key in (
+                    "skuwise_items_global", "previous_skuwise_items_global",
+                    "skuwise_items_uk", "previous_skuwise_items_uk",
+                    "skuwise_items_us", "previous_skuwise_items_us",
+                ):
+                    add_per_unit_fields(response_payload.get(key))
 
             try:
                 response_payload = round_numeric_values(response_payload, ndigits=2)
@@ -5037,9 +5118,15 @@ def live_mtd_vs_previous(period_mode=None):
         # ---------------------------
         # FETCH DATA
         # ---------------------------
-        prev_data_aligned, prev_daily_aligned = fetch_previous_period_data(
-            user_id, country, prev_start, prev_end
-        )
+        previous_last30_totals = {}
+        if period_mode == "last_30_days":
+            prev_data_aligned, prev_daily_aligned, previous_last30_totals = fetch_previous_period_data(
+                user_id, country, prev_start, prev_end, include_dashboard_totals=True
+            )
+        else:
+            prev_data_aligned, prev_daily_aligned = fetch_previous_period_data(
+                user_id, country, prev_start, prev_end
+            )
 
         last30_period_totals = {}
         if period_mode == "last_30_days" and country in {"uk", "us"}:
@@ -7523,13 +7610,35 @@ def live_mtd_vs_previous(period_mode=None):
                 period_end=prev_end,
             )
             response_payload["last30_totals"] = last30_period_totals
+            previous_total = _get_total_row(response_payload["previous_skuwise_items"])
+            previous_last30_totals["brand_spend"] = float(previous_total.get("brand_spend", 0) or 0)
+            previous_last30_totals["advertising_fees"] = float(previous_total.get("ads_spend", 0) or 0)
+            previous_last30_totals["advertising_total"] = (
+                previous_last30_totals["advertising_fees"]
+                + previous_last30_totals["brand_spend"]
+                + float(previous_last30_totals.get("dealsvouchar_ads", 0) or 0)
+            )
+            previous_last30_totals["cm2_profit"] = float(previous_total.get("cm2_profit", 0) or 0)
+            previous_last30_totals["total_cm2_profit"] = _calculate_total_cm2_profit(
+                previous_last30_totals["cm2_profit"], previous_last30_totals
+            )
+            previous_last30_totals["net_reimbursement"] = float(
+                previous_last30_totals.get("previous_net_reimbursement", 0) or 0
+            )
+            _apply_last30_account_totals(response_payload["previous_skuwise_items"], previous_last30_totals)
+            response_payload["previous_last30_totals"] = previous_last30_totals
 
             apply_pnl_column_placements_to_payload(
                 response_payload,
-                {"skuwise_items": ("last30_totals",)},
+                {
+                    "skuwise_items": ("last30_totals",),
+                    "previous_skuwise_items": ("previous_last30_totals",),
+                },
                 promotions_placement,
                 amazon_fees_placement,
             )
+            add_per_unit_fields(response_payload.get("skuwise_items"))
+            add_per_unit_fields(response_payload.get("previous_skuwise_items"))
 
         # ---------------------------
         # SEND EMAIL

@@ -64,7 +64,7 @@ def apply_pnl_column_placements(
             else _number(row, "cm1_profit")
         )
         cm1_profit = base_cm1_profit + cm1_delta
-        quantity = _number(row, "total_quantity") or _number(row, "quantity")
+        quantity = _number(row, "total_quantity") if row.get("total_quantity") is not None else _number(row, "quantity")
         cm2_profit = _number(row, "cm2_profit")
         ads_addition = promotions if promotions_in_ads else 0.0
         if ads_addition:
@@ -174,7 +174,7 @@ def apply_pnl_column_placements_to_payload(
             ):
                 if key in total_row:
                     totals[key] = total_row[key]
-            cm2_profit = _number(total_row, "cm2_profit")
+            cm2_profit = _number(total_row, "total_cm2_profit") if total_row.get("total_cm2_profit") is not None else _number(total_row, "cm2_profit")
             net_sales = _number(total_row, "net_sales")
             if "total_cm2_margins" in totals:
                 totals["total_cm2_margins"] = (
