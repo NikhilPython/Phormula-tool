@@ -67,12 +67,6 @@ const formatMoney = (
     })}`;
 };
 
-const formatMoneyShort = (value: number, currency: CurrencyCode = "GBP") => {
-    const symbol = CURRENCY_SYMBOL[currency];
-    if (Math.abs(value) >= 1000) return `${symbol}${(value / 1000).toFixed(1)}k`;
-    return `${symbol}${Math.round(value)}`;
-};
-
 const formatMoneyMetric = (value: number, currency: CurrencyCode) => {
     const symbol = CURRENCY_SYMBOL[currency];
     if (Math.abs(value) >= 1000) return `${symbol}${(value / 1000).toFixed(2)}k`;
@@ -418,10 +412,21 @@ function DailySalesChart({
         ...(showPrevious ? previousPoints.map((point) => valueFor(point) ?? 0) : []),
     ];
     const maxVal = Math.max(...visibleValues.map((value) => Math.max(value, 0)), 1);
-    const tickStep = maxVal / 4;
-    const yTicks = [0, tickStep, tickStep * 2, tickStep * 3, maxVal];
+    const rawTickStep = maxVal / 4;
+    const tickMagnitude = 10 ** Math.floor(Math.log10(rawTickStep));
+    const normalizedTickStep = rawTickStep / tickMagnitude;
+    const tickStep = tickMagnitude * (
+        normalizedTickStep <= 1 ? 1
+            : normalizedTickStep <= 2 ? 2
+                : normalizedTickStep <= 2.5 ? 2.5
+                    : normalizedTickStep <= 5 ? 5
+                        : 10
+    );
+    const axisMax = Math.max(tickStep, Math.ceil(maxVal / tickStep) * tickStep);
+    const tickCount = Math.round(axisMax / tickStep);
+    const yTicks = Array.from({ length: tickCount + 1 }, (_, index) => index * tickStep);
     const xForDay = (day: number) => padding.left + (maxDay <= 1 ? innerW / 2 : ((day - 1) / (maxDay - 1)) * innerW);
-    const yFor = (value: number) => padding.top + innerH - (Math.max(value, 0) / maxVal) * innerH;
+    const yFor = (value: number) => padding.top + innerH - (Math.max(value, 0) / axisMax) * innerH;
     const pathFor = (points: DailyPoint[]) => {
         const plotted = points
             .map((point) => ({ x: xForDay(dayFor(point)), y: yFor(valueFor(point) ?? 0) }))
@@ -449,9 +454,7 @@ function DailySalesChart({
     const currentLabel = `${currentMonthLabel} ${currentStartDay}-${currentEndDay}`;
     const labelStep = Math.max(1, Math.ceil(maxDay / 5));
     const xLabels = days.filter((day) => day === 1 || (day - 1) % labelStep === 0 || day === maxDay);
-    const formatAxisValue = (value: number) => metric === "quantity"
-        ? formatInt(value)
-        : formatMoneyShort(value, currency);
+    const formatAxisValue = (value: number) => formatInt(value);
     const valueAtDay = (points: DailyPoint[], day: number) => {
         const point = points.find((candidate) => dayFor(candidate) === day);
         return point ? valueFor(point) : null;
@@ -1017,7 +1020,13 @@ export default function DashboardScreen() {
                             )}
                         </View>
                         {pnlDashboardData ? (
-                            <PnlBreakdown data={pnlDashboardData} loading={loading} countryLabel={pnlScope === "global" ? "Global" : pnlScope.toUpperCase()} />
+                            <PnlBreakdown
+                                data={pnlDashboardData}
+                                loading={loading}
+                                countryLabel={pnlScope === "global" ? "Global" : pnlScope.toUpperCase()}
+                                companyName={profile?.company_name || ""}
+                                brandName={profile?.brand_name || profile?.company_name || brandName}
+                            />
                         ) : (
                             <View style={styles.pnlLoadingCard}>
                                 {loading ? <ActivityIndicator color={COLORS.green} size="large" /> : <Text style={styles.warningText}>P&L data is unavailable in the saved dashboard.</Text>}

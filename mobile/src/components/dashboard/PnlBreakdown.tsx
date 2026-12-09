@@ -1,21 +1,20 @@
 import React, { useMemo, useState } from "react";
-import { ScrollView, Share, StyleSheet, TouchableOpacity, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Alert, Platform, StyleSheet, TouchableOpacity, View, useWindowDimensions } from "react-native";
 import Svg, { Circle, Line, Path, Rect, Text as SvgText } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
 import { Text } from "../typography";
 import SegmentedToggle from "../ui/SegmentedToggle";
 import { COLORS } from "../../constants/colors";
 import type { PnlDashboardData, PnlRow } from "../../services/dashboard/pnlMapping";
+import { buildPnlProductwiseMtdWorkbook } from "../../services/dashboard/pnlExcelExport";
 
-type Props = { data: PnlDashboardData; loading: boolean; countryLabel: string };
+type Props = { data: PnlDashboardData; loading: boolean; countryLabel: string; companyName?: string; brandName?: string };
 type PieMode = "net_sales" | "cm1" | "cm2";
-type SortKey = "net_sales" | "profit" | "cm2_profit" | "total_quantity";
 
 const moneyText = (value: number, currency: PnlDashboardData["currency"]) => {
   const symbol = currency === "GBP" ? "£" : currency === "CAD" ? "CA$" : "$";
   return `${symbol}${Math.round(Number(value) || 0).toLocaleString("en-GB")}`;
 };
-const intText = (value: number) => Math.round(Number(value) || 0).toLocaleString("en-GB");
 const pctText = (value: number) => `${Number(value || 0).toFixed(2)}%`;
 
 const PNL_CHART_COLORS: Record<string, string> = {
@@ -393,100 +392,8 @@ function PieChart({ rows, previousRows, mode, currency, pieRowsByMode, globalVie
   );
 }
 
-function BreakdownRow({ row, currency, expanded, onToggle, hideSku, indexLabel }: { row: PnlRow; currency: PnlDashboardData["currency"]; expanded: boolean; onToggle: () => void; hideSku: boolean; indexLabel: string }) {
-  const totalLike = row.isTotal || row.isOthers;
-  const Metric = ({ label, value }: { label: string; value: string }) => (
-    <View style={styles.detailMetric}>
-      <Text style={styles.detailLabel}>{label}</Text>
-      <Text style={styles.detailValue}>{value}</Text>
-    </View>
-  );
-  return (
-    <View style={[styles.productCard, totalLike && styles.totalCard]}>
-      <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded }} onPress={onToggle} style={styles.productTop}>
-        <View style={styles.productTitleBox}>
-          <View style={[styles.productIndex, totalLike && styles.totalIndex]}><Text style={styles.productIndexText}>{row.isTotal ? "Σ" : row.isOthers ? "+" : indexLabel}</Text></View>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={[styles.productName, totalLike && styles.totalText]} numberOfLines={2}>{row.product_name}</Text>
-            {!hideSku && row.sku && !totalLike && <Text style={styles.productSku} numberOfLines={1}>{row.sku}</Text>}
-          </View>
-          <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={17} color={COLORS.mutedText} />
-        </View>
-        <View style={styles.productHighlights}>
-          <View style={styles.productHighlight}><Text style={styles.highlightLabel}>Net Sales</Text><Text style={styles.highlightValue}>{moneyText(row.net_sales, currency)}</Text></View>
-          <View style={styles.productHighlight}><Text style={styles.highlightLabel}>CM1</Text><Text style={[styles.highlightValue, row.profit < 0 && styles.negativeValue]}>{moneyText(row.profit, currency)}</Text></View>
-          <View style={styles.productHighlight}><Text style={styles.highlightLabel}>CM2</Text><Text style={[styles.highlightValue, row.cm2_profit < 0 && styles.negativeValue]}>{moneyText(row.cm2_profit, currency)}</Text></View>
-        </View>
-      </TouchableOpacity>
-      {!expanded && (
-        <View style={styles.productMeta}>
-          <Text style={styles.productMetaText}>{intText(row.total_quantity)} net units</Text>
-          <Text style={styles.productMetaText}>ASP {moneyText(row.asp, currency)}</Text>
-          {row.previous_net_sales != null && <Text style={styles.productMetaText}>vs prior {moneyText(row.previous_net_sales, currency)}</Text>}
-        </View>
-      )}
-      {expanded && (
-        <View style={styles.detailGroups}>
-          <View style={styles.detailGroup}>
-            <Text style={styles.detailGroupTitle}>Quantity & Sales</Text>
-            <View style={styles.detailGrid}>
-              <Metric label="Units sold" value={intText(row.quantity)} />
-              <Metric label="Returns" value={intText(row.return_quantity)} />
-              <Metric label="Net units" value={intText(row.total_quantity)} />
-              <Metric label="ASP" value={moneyText(row.asp, currency)} />
-              <Metric label="Gross sales" value={moneyText(row.gross_sales, currency)} />
-              <Metric label="Refund sales" value={moneyText(row.refund_sales, currency)} />
-              <Metric label="Net sales" value={moneyText(row.net_sales, currency)} />
-              <Metric label="COGS" value={moneyText(row.cogs, currency)} />
-            </View>
-          </View>
-          <View style={styles.detailGroup}>
-            <Text style={styles.detailGroupTitle}>Promotions & Fees</Text>
-            <View style={styles.detailGrid}>
-              <Metric label="Promotions" value={moneyText(row.promotional_rebates, currency)} />
-              <Metric label="Promotions %" value={pctText(row.promotional_rebates_percentage)} />
-              <Metric label="Selling fees" value={moneyText(row.selling_fees, currency)} />
-              <Metric label="FBA fees" value={moneyText(row.fba_fees, currency)} />
-              <Metric label="Marketplace fees" value={moneyText(row.marketplace_fees, currency)} />
-              <Metric label="Other transactions" value={moneyText(row.other_transactions, currency)} />
-              <Metric label="Net taxes" value={moneyText(row.tax, currency)} />
-              <Metric label="Net credits" value={moneyText(row.credits, currency)} />
-              <Metric label="Tax & credits" value={moneyText(row.tax_and_credits, currency)} />
-            </View>
-          </View>
-          <View style={styles.detailGroup}>
-            <Text style={styles.detailGroupTitle}>Profit & Advertising</Text>
-            <View style={styles.detailGrid}>
-              <Metric label="CM1 profit" value={moneyText(row.profit, currency)} />
-              <Metric label="CM1 margin" value={pctText(row.cm1_profit_per)} />
-              <Metric label="CM1 per unit" value={moneyText(row.cm1_profit_per_unit, currency)} />
-              <Metric label="Sponsored Products" value={moneyText(row.product_spend, currency)} />
-              <Metric label="Sponsored Display" value={moneyText(row.display_spend, currency)} />
-              <Metric label="Sponsored Brands" value={moneyText(row.brand_spend, currency)} />
-              <Metric label="Ads total" value={moneyText(row.ads_spend, currency)} />
-              <Metric label="ACoS" value={pctText(row.acos)} />
-              <Metric label="CM2 profit" value={moneyText(row.cm2_profit, currency)} />
-              <Metric label="CM2 margin" value={pctText(row.cm2_profit_per)} />
-              <Metric label="CM2 per unit" value={moneyText(row.cm2_profit_per_unit, currency)} />
-              <Metric label="Other charges" value={moneyText(row.platform_fee, currency)} />
-              <Metric label="Storage fees" value={moneyText(row.platform_fee_inventory_storage, currency)} />
-              <Metric label="Lost inventory" value={moneyText(row.lost_total, currency)} />
-              <Metric label="Debt payment" value={moneyText(row.debt_payment, currency)} />
-              <Metric label="Disbursement" value={moneyText(row.disbursement, currency)} />
-            </View>
-          </View>
-        </View>
-      )}
-    </View>
-  );
-}
-
-export default function PnlBreakdown({ data, loading, countryLabel }: Props) {
-  const [showAll, setShowAll] = useState(false);
-  const [expandAll, setExpandAll] = useState(false);
-  const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
-  const [sort, setSort] = useState<SortKey>("net_sales");
-  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
+export default function PnlBreakdown({ data, loading, countryLabel, companyName = "", brandName = "" }: Props) {
+  const [exporting, setExporting] = useState(false);
   const [comparePrevious, setComparePrevious] = useState(false);
   const [pieMode, setPieMode] = useState<PieMode>("net_sales");
   const allRows = data.rows.filter((row) => !row.isTotal && !["total", "grand total"].includes(row.product_name.toLowerCase()));
@@ -495,14 +402,6 @@ export default function PnlBreakdown({ data, loading, countryLabel }: Props) {
   const periodLabel = data.comparisonPeriod === "last30" ? "Last 30 days" : `${data.monthLabel} MTD`;
   const currentChartValue = (label: string, fallback: number) => data.chartCurrentValues?.[label] ?? fallback;
   const previousChartValue = (label: string, fallback: number) => data.chartPreviousValues?.[label] ?? fallback;
-  const sorted = [...allRows].sort((a, b) => (Number(b[sort]) - Number(a[sort])) * (sortDirection === "desc" ? 1 : -1));
-  const visibleRows = useMemo(() => {
-    if (showAll || sorted.length <= 9) return sorted;
-    const top = sorted.slice(0, 9);
-    const rest = sorted.slice(9);
-    return rest.length ? [...top, makeOthers(rest)] : top;
-  }, [showAll, sorted]);
-  const displayRows = [...visibleRows, total];
   const barValues: Array<{ label: string; current: number; previous: number }> = [
     { label: "Net Sales", current: currentChartValue("Net Sales", total.net_sales), previous: previousChartValue("Net Sales", previousTotal.net_sales) },
     { label: "COGS", current: currentChartValue("COGS", total.cogs), previous: previousChartValue("COGS", previousTotal.cogs) },
@@ -513,28 +412,116 @@ export default function PnlBreakdown({ data, loading, countryLabel }: Props) {
     { label: "Others", current: currentChartValue("Others", total.platform_fee ?? total.other_transactions), previous: previousChartValue("Others", previousTotal.platform_fee ?? previousTotal.other_transactions) },
     { label: "CM2 Profit", current: currentChartValue("CM2 Profit", total.cm2_profit), previous: previousChartValue("CM2 Profit", previousTotal.cm2_profit) },
   ];
-  const sortOptions: Array<{ value: SortKey; label: string }> = [
-    { value: "net_sales", label: "Net Sales" },
-    { value: "profit", label: "CM1" },
-    { value: "cm2_profit", label: "CM2" },
-    { value: "total_quantity", label: "Units" },
-  ];
-  const keyOf = (row: PnlRow, index: number) => row.isTotal ? "TOTAL" : row.isOthers ? "OTHERS" : row.sku || `${row.product_name}-${index}`;
   const empty = data.rows.length === 0;
-  const exportCsv = () => {
-    const columns: Array<[string, keyof PnlRow]> = [
-      ["SKU", "sku"], ["Product Name", "product_name"], ["Units Sold", "quantity"], ["Returns", "return_quantity"], ["Net Units Sold", "total_quantity"],
-      ["ASP", "asp"], ["Gross Sales", "gross_sales"], ["Refund Sales", "refund_sales"], ["Net Sales", "net_sales"], ["Promotions", "promotional_rebates"],
-      ["Promotions %", "promotional_rebates_percentage"], ["COGS", "cogs"], ["Selling Fees", "selling_fees"], ["FBA Fees", "fba_fees"], ["Marketplace Fees", "marketplace_fees"],
-      ["Net Taxes", "tax"], ["Net Credits", "credits"], ["Tax & Credits", "tax_and_credits"], ["Other Transactions", "other_transactions"],
-      ["Sponsored Products", "product_spend"], ["Sponsored Display", "display_spend"], ["Sponsored Brands", "brand_spend"], ["Ads Spend", "ads_spend"], ["ACoS", "acos"],
-      ["CM1 Profit", "profit"], ["CM1 Margin %", "cm1_profit_per"], ["CM1 per Unit", "cm1_profit_per_unit"], ["CM2 Profit", "cm2_profit"], ["CM2 Margin %", "cm2_profit_per"],
-      ["CM2 per Unit", "cm2_profit_per_unit"], ["Other Charges", "platform_fee"], ["Storage Fees", "platform_fee_inventory_storage"], ["Lost Inventory", "lost_total"],
-      ["Debt Payment", "debt_payment"], ["Disbursement", "disbursement"],
-    ];
-    const escape = (value: unknown) => `"${String(value ?? "").replace(/"/g, '""')}"`;
-    const csv = [columns.map(([label]) => escape(label)).join(","), ...[...allRows, total].map((row) => columns.map(([, key]) => escape(row[key])).join(","))].join("\n");
-    void Share.share({ title: `P&L Breakdown · ${countryLabel}`, message: csv });
+  const exportExcel = async () => {
+    if (exporting || empty) return;
+    setExporting(true);
+    try {
+      const isGlobal = countryLabel.toLowerCase() === "global";
+      const sourceRows = allRows
+        .filter((row) => !row.isOthers && row.sku.trim().toUpperCase() !== "OTHERS" && row.product_name.trim().toLowerCase() !== "others")
+        .sort((a, b) => (Number(b.net_sales) || 0) - (Number(a.net_sales) || 0));
+      const exportTotal = data.rows.find((row) => row.isTotal || ["TOTAL", "GRAND_TOTAL"].includes(row.sku.trim().toUpperCase())) ?? total;
+      const n = (value: unknown) => Number(value ?? 0) || 0;
+      const mapExportRow = (row: PnlRow, index: number, isTotalRow = false) => {
+        const fallbackOtherTransactions = n(row.other_transactions);
+        const otherTransactions = n(row.credits) + n(row.misc_transaction) - Math.abs(n(row.tax));
+        const mapped: Record<string, unknown> = {
+          "Sno.": isTotalRow ? "" : index + 1,
+          "Product Name": isTotalRow ? "Total" : row.product_name,
+          ...(!isGlobal ? { SKU: isTotalRow ? "-" : row.sku || "-" } : {}),
+          "Units Sold": n(row.quantity),
+          Return: n(row.return_quantity),
+          "Net Units Sold": n(row.total_quantity ?? (n(row.quantity) - n(row.return_quantity))),
+          ASP: n(row.asp),
+          "Gross Sales": n(row.gross_sales),
+          "Sales - Refund": n(row.refund_sales),
+          Promotions: Math.abs(n(row.promotional_rebates)),
+          "Net Sales": n(row.net_sales),
+          "Promotions %": Math.abs(n(row.promotional_rebates_percentage)),
+          COGS: n(row.cogs),
+          "Selling Fees": Math.abs(n(row.selling_fees)),
+          "FBA Fees": Math.abs(n(row.fba_fees)),
+          "Total Fees": Math.abs(n(row.fba_fees)) + Math.abs(n(row.selling_fees)),
+          "Net Taxes": Math.abs(n(row.tax)),
+          "Net Credits": n(row.credits),
+          "Misc. Transactions": Math.abs(n(row.misc_transaction)),
+          "Other Transactions": otherTransactions !== 0 || fallbackOtherTransactions === 0 ? otherTransactions : fallbackOtherTransactions,
+          "CM1 Profit": n(row.profit),
+          "CM1 Profit Per Unit": n(row.cm1_profit_per_unit),
+          "CM1 Profit %": n(row.cm1_profit_per),
+          "Sponsored Product": n(row.product_spend),
+          "Sponsored Display": n(row.display_spend),
+          "Ads Spend": n(row.ads_spend),
+          "ACOS %": n(row.acos),
+          "CM2 Profit": n(row.cm2_profit),
+          "CM2 Profit Per Unit": n(row.cm2_profit_per_unit),
+          "CM2 Profit %": n(row.cm2_profit_per),
+        };
+        return mapped;
+      };
+      const dataRows = [
+        ...sourceRows.map((row, index) => mapExportRow(row, index)),
+        mapExportRow(exportTotal, sourceRows.length, true),
+      ];
+      const periodLabel = data.comparisonPeriod === "last30"
+        ? "Last 30 days"
+        : `${data.monthLabel.replace(/\s+MTD$/i, "").split(/\s+/)[0]?.slice(0, 3) ?? ""}'${data.monthLabel.match(/(?:'|\u2019)(\d{2,4})/)?.[1]?.slice(-2) ?? ""}`;
+      const safePeriod = periodLabel.replace(/[^a-zA-Z0-9']+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+      const titleCountry = countryLabel.toLowerCase() === "global" ? "Global" : countryLabel.toUpperCase();
+      const filename = `Amazon-PnL-Productwise-MTD-${isGlobal ? "" : `${titleCountry}-`}${safePeriod}.xlsx`;
+      const exportColumnOrder = [
+        "Sno.", "Product Name", ...(!isGlobal ? ["SKU"] : []), "Units Sold", "Return", "Net Units Sold", "ASP",
+        "Gross Sales", "Sales - Refund", "Promotions", "Net Sales", "Promotions %", "COGS", "Selling Fees", "FBA Fees",
+        "Total Fees", "Net Taxes", "Net Credits", "Misc. Transactions", "Other Transactions", "CM1 Profit",
+        "CM1 Profit Per Unit", "CM1 Profit %", "Sponsored Product", "Sponsored Display", "Ads Spend", "ACOS %",
+        "CM2 Profit", "CM2 Profit Per Unit", "CM2 Profit %",
+      ];
+      const exportHeaderGroups = { Promotions: "Sales", "Promotions %": null };
+      const { base64 } = buildPnlProductwiseMtdWorkbook({
+        filename,
+        titleLine: `Amazon ${titleCountry} - P&L Productwise Breakdown MTD - ${periodLabel}`,
+        countryName: countryLabel.toLowerCase(),
+        titleCountry,
+        platformLabel: "Phormula",
+        periodLabel,
+        companyName,
+        brandName,
+        homeCurrencyCode: data.currency,
+        isUsLayout: true,
+        columnOrder: exportColumnOrder,
+        headerGroups: exportHeaderGroups,
+        dataRows,
+      });
+
+      if (Platform.OS === "web") {
+        const bytes = Uint8Array.from(globalThis.atob(base64), (character) => character.charCodeAt(0));
+        const url = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = filename;
+        anchor.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } else {
+        const { Directory, File, Paths } = await import("expo-file-system");
+        if (Platform.OS === "android") {
+          const directory = await Directory.pickDirectoryAsync();
+          const file = directory.createFile(filename, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+          await file.write(base64, { encoding: "base64" });
+          Alert.alert("Download complete", `${filename} was saved to ${directory.name}.`);
+        } else {
+          const file = new File(Paths.document, filename);
+          file.create({ intermediates: true, overwrite: true });
+          await file.write(base64, { encoding: "base64" });
+          Alert.alert("Download complete", `${filename} was saved to Files › On My iPhone › Mobile.`);
+        }
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not create the Excel workbook.";
+      if (!/cancel/i.test(message)) Alert.alert("Excel download failed", message);
+    } finally {
+      setExporting(false);
+    }
   };
 
   return (
@@ -586,41 +573,20 @@ export default function PnlBreakdown({ data, loading, countryLabel }: Props) {
 
       <View style={styles.sectionCard}>
         <View style={styles.tableHeading}>
-          <View style={{ flex: 1 }}><Text style={styles.sectionTitle}>P&L Productwise Breakdown</Text><Text style={styles.sectionSubtitle}>({data.currency}) · {countryLabel} · {periodLabel}</Text></View>
-          <TouchableOpacity onPress={exportCsv} style={styles.expandButton} accessibilityRole="button" accessibilityLabel="Export P&L as CSV">
-            <Ionicons name="download-outline" size={18} color={COLORS.charcoal} />
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => { const next = !expandAll; setExpandAll(next); setShowAll(next); setExpandedRows({}); }} style={styles.expandButton} accessibilityRole="button" accessibilityLabel={expandAll ? "Collapse all products and metrics" : "Expand all products and metrics"}>
-            <Ionicons name={expandAll ? "contract-outline" : "expand-outline"} size={18} color={COLORS.charcoal} />
+          <View style={{ flex: 1, minWidth: 0 }}><Text style={styles.sectionTitle}>P&L Productwise Breakdown</Text></View>
+          <TouchableOpacity onPress={exportExcel} disabled={exporting || empty} style={[styles.exportButton, (exporting || empty) && styles.exportButtonDisabled]} accessibilityRole="button" accessibilityLabel="Download P&L Excel workbook">
+            {exporting ? <ActivityIndicator size="small" color={COLORS.green} /> : <Ionicons name="download-outline" size={18} color={COLORS.green} />}
+            {/* <Text style={styles.exportButtonText}>{exporting ? "Preparing" : "Download Excel"}</Text> */}
           </TouchableOpacity>
         </View>
-        <View style={styles.tableTools}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.sortToggleList}>
-            {sortOptions.map((option) => (
-              <TouchableOpacity key={option.value} onPress={() => {
-                if (sort === option.value) setSortDirection((direction) => direction === "desc" ? "asc" : "desc");
-                else { setSort(option.value); setSortDirection("desc"); }
-              }} style={[styles.sortChip, sort === option.value && styles.sortChipActive]}>
-                <Text style={[styles.sortChipText, sort === option.value && styles.sortChipTextActive]}>{option.label}{sort === option.value ? (sortDirection === "desc" ? " ↓" : " ↑") : ""}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-          <TouchableOpacity onPress={() => setShowAll((value) => !value)} style={styles.showAllButton}>
-            <Text style={styles.showAllText}>{showAll ? "Top 9" : "Show all"}</Text>
-            <Ionicons name={showAll ? "chevron-up" : "chevron-down"} size={14} color={COLORS.green} />
-          </TouchableOpacity>
-        </View>
-        {loading && empty ? <Text style={styles.emptyText}>Loading productwise P&L…</Text> : empty ? <Text style={styles.emptyText}>No P&L product data is available in this saved dashboard.</Text> : (
-          <View style={styles.productList}>
-            {displayRows.map((row, index) => {
-              const key = keyOf(row, index);
-              const expanded = expandAll || Boolean(expandedRows[key]);
-              return <BreakdownRow key={key} row={row} currency={data.currency} expanded={expanded} hideSku={countryLabel === "Global"} indexLabel={String(index + 1)} onToggle={() => setExpandedRows((current) => ({ ...current, [key]: !current[key] }))} />;
-            })}
+        {loading && empty ? <Text style={styles.emptyText}>Loading productwise P&L…</Text> : empty ? <Text style={styles.emptyText}>No P&L product data is available for export.</Text> : (
+          <View style={styles.exportMessage}>
+            <View style={styles.exportMessageIcon}><Ionicons name="desktop-outline" size={20} color={COLORS.green} /></View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.exportMessageTitle}>View the table on desktop</Text>
+              <Text style={styles.exportMessageText}>To see the full productwise table, open this section on desktop. On mobile, download the Excel sheet to review all product and P&L values.</Text>
+            </View>
           </View>
-        )}
-        {!empty && sorted.length > 9 && (
-          <Text style={styles.tableFootnote}>{showAll ? `Showing all ${intText(sorted.length)} products` : "Showing the top 9 products and the combined remainder, as in the Web dashboard."}</Text>
         )}
       </View>
     </>
@@ -632,7 +598,6 @@ const styles = StyleSheet.create({
   sectionHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 9, marginBottom: 13 },
   sectionTitle: { fontSize: 17, lineHeight: 22, fontWeight: "700", color: COLORS.darkText },
   sectionSubtitle: { marginTop: 2, color: COLORS.mutedText, fontSize: 11 },
-  negativeValue: { color: COLORS.red },
   verticalChartWrap: { alignItems: "center", width: "100%" },
   pnlChartTooltip: { position: "absolute", zIndex: 2, borderWidth: 1, borderColor: "#E1E6E9", borderRadius: 7, backgroundColor: COLORS.white, paddingHorizontal: 8, paddingVertical: 6, shadowColor: "#0F172A", shadowOpacity: 0.14, shadowRadius: 5, shadowOffset: { width: 0, height: 2 }, elevation: 5 },
   pnlChartTooltipTitle: { color: "#414042", fontSize: 10, lineHeight: 13, fontWeight: "600", marginBottom: 3 },
@@ -660,40 +625,14 @@ const styles = StyleSheet.create({
   contributionTileName: { flexShrink: 1, minWidth: 0, color: COLORS.charcoal, fontSize: 10, lineHeight: 13, fontWeight: "600", textAlign: "center" },
   contributionTileValues: { marginTop: 0, color: COLORS.darkText, fontSize: 8, lineHeight: 11, fontWeight: "600", textAlign: "center", alignSelf: "stretch" },
   legendDot: { width: 7, height: 7, borderRadius: 4, flexShrink: 0 },
-                          tableHeading: { flexDirection: "row", alignItems: "center", gap: 8 },
+  tableHeading: { flexDirection: "row", alignItems: "center", gap: 8 },
   expandButton: { width: 34, height: 34, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 8 },
-  tableTools: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 12, marginBottom: 11 },
-  sortToggleList: { flexDirection: "row", gap: 5, paddingRight: 2 },
-  sortChip: { paddingVertical: 6, paddingHorizontal: 9, borderRadius: 16, borderWidth: 1, borderColor: COLORS.lightGray },
-  sortChipActive: { backgroundColor: COLORS.green, borderColor: COLORS.green },
-  sortChipText: { color: COLORS.charcoal, fontSize: 10 },
-  sortChipTextActive: { color: COLORS.white, fontWeight: "700" },
-  showAllButton: { flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 4 },
-  showAllText: { color: COLORS.green, fontSize: 10, fontWeight: "700" },
-  productList: { gap: 8 },
-  productCard: { borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 12, backgroundColor: COLORS.white, overflow: "hidden" },
-  totalCard: { borderColor: "#B6D4C8", backgroundColor: "#F7FBF9" },
-  productTop: { paddingHorizontal: 10, paddingTop: 10, paddingBottom: 8 },
-  productTitleBox: { flexDirection: "row", alignItems: "center", gap: 7 },
-  productIndex: { width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: "#EEF3F1" },
-  totalIndex: { backgroundColor: COLORS.green },
-  productIndexText: { color: COLORS.darkText, fontSize: 10, fontWeight: "700" },
-  productName: { color: COLORS.darkText, fontSize: 12, fontWeight: "700" },
-  totalText: { color: COLORS.green },
-  productSku: { marginTop: 2, color: COLORS.mutedText, fontSize: 9 },
-  productHighlights: { flexDirection: "row", justifyContent: "space-between", gap: 6, paddingTop: 10 },
-  productHighlight: { flex: 1 },
-  highlightLabel: { color: COLORS.mutedText, fontSize: 9 },
-  highlightValue: { color: COLORS.darkText, marginTop: 3, fontSize: 11, fontWeight: "700" },
-  productMeta: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 10, paddingBottom: 9 },
-  productMetaText: { color: COLORS.mutedText, fontSize: 9 },
-  detailGroups: { borderTopWidth: 1, borderColor: COLORS.lightGray, paddingHorizontal: 10, paddingBottom: 8 },
-  detailGroup: { paddingTop: 9 },
-  detailGroupTitle: { color: COLORS.darkText, fontSize: 10, fontWeight: "700", marginBottom: 6 },
-  detailGrid: { flexDirection: "row", flexWrap: "wrap", rowGap: 8 },
-  detailMetric: { width: "50%", paddingRight: 5 },
-  detailLabel: { color: COLORS.mutedText, fontSize: 9 },
-  detailValue: { marginTop: 2, color: COLORS.charcoal, fontSize: 10, fontWeight: "600" },
-  tableFootnote: { marginTop: 9, color: COLORS.mutedText, fontSize: 10, textAlign: "center" },
+  exportButton: { minHeight: 36, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 10, borderWidth: 1, borderColor: "#B6D4C8", borderRadius: 8, backgroundColor: "#F4FAF7" },
+  exportButtonDisabled: { opacity: 0.55 },
+  exportButtonText: { color: COLORS.green, fontSize: 10, fontWeight: "700" },
+  exportMessage: { flexDirection: "row", alignItems: "flex-start", gap: 11, padding: 13, borderWidth: 1, borderColor: "#DCEBE5", borderRadius: 11, backgroundColor: "#F7FBF9" },
+  exportMessageIcon: { width: 34, height: 34, alignItems: "center", justifyContent: "center", borderRadius: 17, backgroundColor: "#E6F2ED" },
+  exportMessageTitle: { color: COLORS.darkText, fontSize: 12, fontWeight: "700" },
+  exportMessageText: { marginTop: 3, color: COLORS.mutedText, fontSize: 10, lineHeight: 15 },
   emptyText: { color: COLORS.mutedText, fontSize: 12, textAlign: "center", paddingVertical: 20 },
 });
