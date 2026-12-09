@@ -12064,7 +12064,7 @@ export default function DashboardPage() {
         ? dummySalesTargetStats.targetTrendPct
         : comparisonPeriod === "last30"
             ? stickyTargetHome > 0
-                ? ((biCardKpis.curr.netSales / stickyTargetHome) * 100) - 100
+                ? ((biCardKpis.curr.netSales / stickyTargetHome) * 100) - rangeCompletedPct
                 : 0
             : backendCardDeltas.sales_metrics_target_trend ?? 0;
 
@@ -13378,9 +13378,7 @@ export default function DashboardPage() {
         const mtdHome = toNumber(netSales?.current);
         const lastMonthToDateHome = toNumber(netSales?.previous);
         const { todayDay } = getRegionDayInfo(region);
-        const completionPct = comparisonPeriod === "last30"
-            ? 100
-            : (todayDay / getDaysInMonthByRegion(region)) * 100;
+        const completionPct = (todayDay / getDaysInMonthByRegion(region)) * 100;
         const currentTotal = findSkuwiseTotalRow(marketplaceFinancials?.current);
         const previousTotal = findSkuwiseTotalRow(marketplaceFinancials?.previous);
         const previousDashboardTotals = previousSkuwiseGlobalData?.[`dashboard_totals_${selectedMarketplace}`];
