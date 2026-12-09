@@ -15,6 +15,7 @@ export type UserData = {
   brand_name?: string;
   annual_sales_range?: string;
   onboarding_complete?: boolean;
+  is_member?: boolean;
   homeCurrency?: string;
   target_sales?: number;
 

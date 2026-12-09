@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useSelector } from "react-redux";
 import ExcelJS from "exceljs";
 import { saveAs } from "file-saver";
@@ -107,6 +108,7 @@ import type {
 import { Toaster, toast } from "sonner";
 import { useHeaderNotifications } from "@/components/context/NotificationContext";
 import { decodeJwtUserId, getActionItemsHref, loadDashboardActionItems } from "@/lib/dashboard/actionItems";
+import { getActionThresholdsHref, type ThresholdObservations } from "@/lib/dashboard/actionThresholds";
 import InventoryAgeGraphSection from "@/components/dashboard/InventoryAgeGraphSection";
 import SkuRecommendationDrawer from "@/components/dashboard/SkuRecommendationDrawer";
 import { CalendarDays } from "lucide-react";
@@ -3363,7 +3365,7 @@ export default function DashboardPage() {
 
     const fetchDashboardActionItems = useCallback(async (
         signal: AbortSignal,
-        onVerified?: (items: DashboardActionItem[], checks: string[]) => void,
+        onVerified?: (items: DashboardActionItem[], checks: string[], observations: ThresholdObservations) => void,
     ) => {
         const token = localStorage.getItem("jwtToken");
         if (!token) throw new Error("Authorization token is missing");
@@ -3424,7 +3426,7 @@ export default function DashboardPage() {
             countrySummaryRequest,
         ]);
         const sourceMetrics = payload.source_metrics;
-        if (!signal.aborted) onVerified?.(payload.items, payload.verified_action_ids);
+        if (!signal.aborted) onVerified?.(payload.items, payload.verified_action_ids, payload.threshold_observations);
         return {
             dashboardActionItems: payload.items,
             backendInventorySummaryOverview: payload?.inventory_summary_overview ?? null,
@@ -5629,14 +5631,22 @@ export default function DashboardPage() {
         dashboardSnapshotReady || (showDashboardDetails && activeTab === "action")
     );
     const actionItemsHref = getActionItemsHref(inventoryCountry, invMonthYear.month, invMonthYear.year);
+    const actionThresholdsLink = !shouldShowDummyUi && !isMonthYearNA && (
+        <Link
+            href={getActionThresholdsHref(inventoryCountry, invMonthYear.month, invMonthYear.year)}
+            className="inline-flex shrink-0 items-center rounded-lg border border-[#9FD1C6] bg-white px-3 py-2 text-xs font-semibold text-[#087D68] transition hover:bg-[#EDF8F5]"
+        >
+            {userData?.is_member ? "View alert thresholds" : "Edit alert thresholds"}
+        </Link>
+    );
 
     useEffect(() => {
         if (!canLoadDashboardActions) return;
         const controller = new AbortController();
         setDashboardActionItemsLoading(true);
         const checkedAt = Date.now();
-        void fetchDashboardActionItems(controller.signal, hasSelectedDayRange ? undefined : (items, checks) => {
-            verifyDashboardActions(actionItemsHref, items, checks, checkedAt);
+        void fetchDashboardActionItems(controller.signal, hasSelectedDayRange ? undefined : (items, checks, observations) => {
+            verifyDashboardActions(actionItemsHref, items, checks, checkedAt, observations);
         }).then((result) => {
             if (controller.signal.aborted || !result) return;
             setDashboardActionItems(result.dashboardActionItems);
@@ -15514,7 +15524,10 @@ export default function DashboardPage() {
                         </div>
                         {canLoadDashboardActions && (
                             <section aria-label="Action Items" className="space-y-3">
-                                <PageBreadcrumb pageTitle="Action Items" variant="page" align="left" textSize="2xl" />
+                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                    <PageBreadcrumb pageTitle="Action Items" variant="page" align="left" textSize="2xl" />
+                                    {actionThresholdsLink}
+                                </div>
                                 <DashboardActionItemsTab
                                     actionItems={activeActionItems}
                                     resolvedItems={resolvedItems}
@@ -15537,6 +15550,7 @@ export default function DashboardPage() {
                                 loading: dashboardActionItemsLoading,
                                 error: dashboardActionItemsError,
                                 viewAllHref: actionItemsHref,
+                                settingsLink: actionThresholdsLink,
                             } : undefined}
                         />
                     </div>
@@ -15588,17 +15602,20 @@ export default function DashboardPage() {
 
                                         {/* ================= ACTION ITEMS ================= */}
                                         <div className="border-t border-[#E6ECEF] pt-5">
-                                            <div className="mb-4">
-                                                <PageBreadcrumb
-                                                    pageTitle="Action Items"
-                                                    variant="page"
-                                                    align="left"
-                                                    textSize="2xl"
-                                                />
+                                            <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+                                                <div>
+                                                    <PageBreadcrumb
+                                                        pageTitle="Action Items"
+                                                        variant="page"
+                                                        align="left"
+                                                        textSize="2xl"
+                                                    />
 
-                                                <p className="mt-1 min-[1700px]:text-sm text-xs text-[#50627A]">
-                                                    Priority actions based on your current business performance.
-                                                </p>
+                                                    <p className="mt-1 min-[1700px]:text-sm text-xs text-[#50627A]">
+                                                        Priority actions based on your current business performance.
+                                                    </p>
+                                                </div>
+                                                {actionThresholdsLink}
                                             </div>
 
                                             <DashboardActionItemsTab

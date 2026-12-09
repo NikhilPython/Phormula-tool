@@ -15,6 +15,7 @@ from sqlalchemy import func, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import db
+from app.utils.action_item_thresholds import DEFAULT_ACTION_ITEM_THRESHOLDS, get_action_item_thresholds
 from app.models.user_models import StoredFile
 from app.services.amazon_sku_discovery import detect_stocked_amazon_skus
 from app.routes.inventory_current_routes import (
@@ -42,8 +43,6 @@ from app.utils.live_bi_utils import (
 
 ACTION_THRESHOLDS = {
     "inventory_coverage_months": 2.0,
-    "tacos_percent": 20.0,
-    "promotional_rebate_percent": 5.0,
     "charge_increase_percent": 50.0,
 }
 
@@ -1036,9 +1035,12 @@ def build_action_items(
     inventory: dict[str, Any],
     live: dict[str, Any],
     dispatch: dict[str, Any] | None = None,
+    thresholds: dict[str, float] | None = None,
+    observations: dict[str, float] | None = None,
 ) -> list[dict[str, Any]]:
     """Build the stable, UI-ready ActionItem contract from compact facts."""
     items: list[dict[str, Any]] = []
+    thresholds = thresholds if thresholds is not None else DEFAULT_ACTION_ITEM_THRESHOLDS
     rows = live.get("rows") or []
     totals = live.get("totals") or {}
     aligned_totals = live.get("aligned_totals") or {}
@@ -1168,8 +1170,8 @@ def build_action_items(
 
     # Product drill-down for the Ads action item.
     # The portfolio action still triggers from the authoritative total TACoS, while
-    # the click-through table is narrowed to SKUs whose own TACoS is >= 20%.
-    ads_tacos_threshold = ACTION_THRESHOLDS["tacos_percent"]
+    # the click-through table is narrowed to SKUs that meet the same threshold.
+    ads_tacos_threshold = thresholds["tacos_percent"]
     ads_affected_skus: list[str] = []
     ads_affected_products: list[str] = []
 
@@ -1211,7 +1213,7 @@ def build_action_items(
 
         # calculated from a different source, which previously allowed products
 
-        # below the 20% threshold into affected_skus.
+        # below the threshold into affected_skus.
 
         row_tacos = (
 
@@ -1222,7 +1224,7 @@ def build_action_items(
             else 0.0
 
         )
-        if row_tacos >= ads_tacos_threshold:
+        if row_tacos > 0 and row_tacos >= ads_tacos_threshold:
             if sku:
                 ads_affected_skus.append(sku)
             if product_name:
@@ -1232,7 +1234,7 @@ def build_action_items(
     ads_affected_skus = list(dict.fromkeys(ads_affected_skus))
     ads_affected_products = list(dict.fromkeys(ads_affected_products))
 
-    if ads_spend and tacos >= ads_tacos_threshold:
+    if ads_spend and tacos > 0 and tacos >= ads_tacos_threshold:
         items.append({
             "id": "ads-efficiency",
             "category": "Ads",
@@ -1245,23 +1247,26 @@ def build_action_items(
                 {"value": _money(net_sales, symbol), "label": "Net sales"},
             ],
             "action": "Optimize campaigns",
+            "triggerThresholds": {"ads-efficiency": ads_tacos_threshold},
             "affected_skus": ads_affected_skus,
             "affected_products": ads_affected_products,
         })
 
-    rebate_threshold = ACTION_THRESHOLDS["promotional_rebate_percent"]
+    rebate_threshold = thresholds["promotional_rebate_percent"]
     rebates = totals.get("promotional_rebates")
     if rebates is None:
         rebates = aligned_totals.get("promotional_rebates")
     rebate_amount = abs(_number(rebates) if rebates is not None else _sum(rows, "promotional_rebates"))
     portfolio_rebate_rate = rebate_amount / net_sales * 100 if net_sales > 0 else 0
     high_rebate_rows = sorted(
-        (row for row in rows if abs(_number(row.get("promotional_rebates_percentage"))) >= rebate_threshold),
+        (row for row in rows if 0 < abs(_number(row.get("promotional_rebates_percentage")))
+         and abs(_number(row.get("promotional_rebates_percentage"))) >= rebate_threshold),
         key=lambda row: abs(_number(row["promotional_rebates_percentage"])),
         reverse=True,
     )
-    if portfolio_rebate_rate >= rebate_threshold or high_rebate_rows:
-        if portfolio_rebate_rate >= rebate_threshold:
+    portfolio_rebate_triggered = portfolio_rebate_rate > 0 and portfolio_rebate_rate >= rebate_threshold
+    if portfolio_rebate_triggered or high_rebate_rows:
+        if portfolio_rebate_triggered:
             reason = f"Promotional rebates are {portfolio_rebate_rate:.2f}% of total net sales."
             metrics = [
                 {"value": _money(net_sales, symbol), "label": "Net sales"},
@@ -1286,6 +1291,7 @@ def build_action_items(
             "reason": reason,
             "metrics": metrics,
             "action": "Review promotions",
+            "triggerThresholds": {"promotional-rebates": rebate_threshold},
             "affected_skus": list(dict.fromkeys(str(row["sku"]) for row in high_rebate_rows if row.get("sku"))),
             "affected_products": list(dict.fromkeys(
                 str(row.get("product_name") or row.get("Product Name"))
@@ -1355,6 +1361,8 @@ def build_action_items(
             )),
         })
     return_rows: list[tuple[dict[str, Any], float, float, float]] = []
+    return_threshold = thresholds["return_rate_percent"]
+    highest_return_rate = 0.0
 
     for row in rows:
         quantity = abs(
@@ -1376,7 +1384,8 @@ def build_action_items(
 
         rate = returns / quantity * 100.0 if quantity else 0.0
 
-        if rate > 2.0:
+        highest_return_rate = max(highest_return_rate, rate)
+        if rate > return_threshold:
             return_rows.append((row, returns, rate, quantity))
 
 
@@ -1402,7 +1411,7 @@ def build_action_items(
             "reason": (
                 f"{product_count} "
                 f"product{'s are' if product_count != 1 else ' is'} "
-                "above the 2.00% return-rate threshold."
+                f"above the {return_threshold:.2f}% return-rate threshold."
             ),
             "metrics": [
                 {
@@ -1419,6 +1428,7 @@ def build_action_items(
                 },
             ],
             "action": "Inspect root cause",
+            "triggerThresholds": {"high-return-rate": return_threshold},
             "affected_skus": [
                 str(row.get("sku"))
                 for row, _returns, _rate, _quantity in return_rows
@@ -1431,6 +1441,14 @@ def build_action_items(
             )),
         })
 
+    if observations is not None:
+        observations.update({
+            "ads-efficiency": tacos if ads_spend else 0.0,
+            "promotional-rebates": max(portfolio_rebate_rate, max(
+                (abs(_number(row.get("promotional_rebates_percentage"))) for row in rows), default=0.0
+            )),
+            "high-return-rate": highest_return_rate,
+        })
     items.sort(key=lambda item: PRIORITY_ORDER.get(item.get("priority"), 99))
     return items
 
@@ -1580,10 +1598,16 @@ def get_dashboard_action_items(
     ):
         raise RuntimeError("No action-item source data is available for the selected period")
 
+    thresholds = DEFAULT_ACTION_ITEM_THRESHOLDS if inventory_summary_only else get_action_item_thresholds(
+        int(user_id), normalized_country
+    )
+    observations: dict[str, float] = {}
     items = build_action_items(
         inventory=inventory,
         live=live,
         dispatch=dispatch,
+        thresholds=thresholds,
+        observations=observations,
     )
     items.extend(new_sku_actions or [])
     verified_action_ids = []
@@ -1654,6 +1678,8 @@ def get_dashboard_action_items(
         "source_metrics": source_metrics,
         "inventory_summary_overview": inventory_summary_overview,
         "items": items,
+        "action_item_thresholds": thresholds,
+        "threshold_observations": observations,
         "verified_action_ids": verified_action_ids,
         "total_items": len(items),
         "partial": not (inventory.get("loaded") and live.get("loaded")),

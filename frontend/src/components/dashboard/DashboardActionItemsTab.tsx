@@ -21,6 +21,7 @@ export type DashboardActionItem = {
   action: string;
   status?: ActionStatus;
   statusUpdatedAt?: number;
+  triggerThresholds?: Record<string, number>;
   actionHref?: string;
   affected_skus?: string[];
   affected_products?: string[];

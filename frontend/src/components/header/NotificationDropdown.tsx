@@ -1,12 +1,26 @@
 "use client";
 
 import Link from "next/link";
-import { Bell, X } from "lucide-react";
+import { Bell, CircleCheck, Clock3, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { MouseEvent } from "react";
 import type { DashboardActionItem } from "@/components/dashboard/DashboardActionItemsTab";
 import { openActionItemsOnCurrentPage } from "@/lib/dashboard/actionItems";
+import type { ActionStatus } from "@/lib/dashboard/actionLifecycle";
 import { Dropdown } from "../ui/dropdown/Dropdown";
+
+const statusAppearance = {
+  "Action Taken": {
+    icon: Clock3,
+    row: "border-s-sky-500 bg-sky-50/50 dark:border-s-sky-400 dark:bg-sky-950/30",
+    badge: "border-sky-200 bg-sky-100 text-sky-800 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-200",
+  },
+  "Action Resolved": {
+    icon: CircleCheck,
+    row: "border-s-emerald-500 bg-emerald-50/50 dark:border-s-emerald-400 dark:bg-emerald-950/30",
+    badge: "border-emerald-200 bg-emerald-100 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-200",
+  },
+} satisfies Record<ActionStatus, { icon: typeof Clock3; row: string; badge: string }>;
 
 export default function NotificationDropdown({
   items,
@@ -79,13 +93,24 @@ export default function NotificationDropdown({
 
         {preview.length > 0 ? (
           <ul className="divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
-            {preview.map((item) => (
-              <li key={statusKey(item)} className="px-4 py-3">
-                <p className={`text-xs font-medium ${item.status === "Action Resolved" ? "text-emerald-700 dark:text-emerald-300" : item.status === "Action Taken" ? "text-sky-700 dark:text-sky-300" : "text-slate-500 dark:text-slate-400"}`}>{item.status ?? item.priority}</p>
-                <p className="mt-0.5 text-sm font-semibold text-slate-900 dark:text-white">{item.title}</p>
-                <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{item.status === "Action Resolved" ? "Latest data confirms the issue is cleared." : item.reason}</p>
-              </li>
-            ))}
+            {preview.map((item) => {
+              const appearance = item.status && statusAppearance[item.status];
+              const StatusIcon = appearance?.icon;
+              return (
+                <li key={statusKey(item)} className={`border-s-2 py-3 ps-3.5 pe-4 ${appearance?.row ?? "border-s-transparent"}`}>
+                  {appearance && StatusIcon ? (
+                    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold leading-4 ${appearance.badge}`}>
+                      <StatusIcon aria-hidden="true" size={13} />
+                      {item.status}
+                    </span>
+                  ) : (
+                    <p className="text-xs font-medium text-slate-500 dark:text-slate-400">{item.priority}</p>
+                  )}
+                  <p className={`${appearance ? "mt-1.5" : "mt-0.5"} text-sm font-semibold text-slate-900 dark:text-white`}>{item.title}</p>
+                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{item.status === "Action Resolved" ? "Latest data confirms the issue is cleared." : item.reason}</p>
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p role="status" className="px-4 py-6 text-sm text-slate-600 dark:text-slate-300">
