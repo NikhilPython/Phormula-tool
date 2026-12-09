@@ -130,7 +130,7 @@ type Props = {
   data: PnlSummaryOverviewData;
   onNavigate: (tab: SummaryDestination) => void;
   hideSkuColumns?: boolean;
-  actionItems?: DashboardActionItemsPreview & { viewAllHref: string };
+  actionItems?: DashboardActionItemsPreview & { viewAllHref: string; settingsLink?: React.ReactNode };
 };
 
 const formatWholeNumber = (value: number) => {
@@ -1307,6 +1307,7 @@ export default function PnlSummaryOverview({
                   </p>
                 )}
               </div>
+              {isActionItemsSlide && actionItems?.settingsLink}
 
               {/* Section label */}
               {/* <span

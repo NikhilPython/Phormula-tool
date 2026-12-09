@@ -1,5 +1,6 @@
 import { API_BASE } from "@/config/env";
 import type { DashboardActionItem } from "@/components/dashboard/DashboardActionItemsTab";
+import type { ActionThresholds, ThresholdObservations } from "./actionThresholds";
 
 const MONTH_NAMES = [
   "January", "February", "March", "April", "May", "June",
@@ -53,6 +54,8 @@ export function openActionItemsOnCurrentPage(event: {
 type ActionItemsPayload<Inventory> = {
   items: DashboardActionItem[];
   verified_action_ids: string[];
+  threshold_observations: ThresholdObservations;
+  action_item_thresholds?: ActionThresholds;
   inventory_summary_overview?: Inventory;
   source_metrics?: { tacos?: unknown; ads_spend?: unknown; net_sales?: unknown };
 };
@@ -80,6 +83,7 @@ export async function loadDashboardActionItems<Inventory = unknown>({
     item.id !== "referral-fee-variance" && item.id !== "fee-variance"
   );
   const verified = Array.isArray(payload.verified_action_ids) ? [...payload.verified_action_ids] : [];
+  const observations: ThresholdObservations = { ...payload.threshold_observations };
   const userId = decodeJwtUserId(token);
   const country = params.get("country_key");
   const month = params.get("month_name")?.toLowerCase();
@@ -98,10 +102,13 @@ export async function loadDashboardActionItems<Inventory = unknown>({
       const report = result.ok ? await result.json() : null;
       if (report && report.success !== false) {
         const { buildReconciledFeeAction } = await import("./reconciledFeeAction");
-        if (signal.aborted) return { ...payload, items, verified_action_ids: verified };
+        if (signal.aborted) return { ...payload, items, verified_action_ids: verified, threshold_observations: observations };
         const currency = country === "global" ? homeCurrency : MARKETPLACE_CURRENCIES[country] ?? "USD";
-        const { item, checks } = buildReconciledFeeAction(report, currency);
+        const { item, checks, observations: fees } = buildReconciledFeeAction(
+          report, currency, payload.action_item_thresholds?.fee_variance_percent
+        );
         verified.push(...checks);
+        Object.assign(observations, fees);
         if (item) {
           items.push({
             ...item,
@@ -114,5 +121,5 @@ export async function loadDashboardActionItems<Inventory = unknown>({
       // The reconciliation comparison is optional when the previous report is unavailable.
     }
   }
-  return { ...payload, items, verified_action_ids: verified };
+  return { ...payload, items, verified_action_ids: verified, threshold_observations: observations };
 }

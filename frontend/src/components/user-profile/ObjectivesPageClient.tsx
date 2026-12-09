@@ -13,6 +13,8 @@ import { useConnectedPlatforms } from "@/lib/utils/useConnectedPlatforms";
 import type { PlatformId } from "@/lib/utils/platforms";
 import SegmentedToggle from "../ui/SegmentedToggle";
 import WorkspaceSetupOnboarding from "@/components/user-profile/WorkspaceSetupOnboarding";
+import BusinessOverviewInfoCard from "./BusinessOverviewInfoCard";
+import ActionItemThresholdsCard from "./ActionItemThresholdsCard";
 import WarehouseStockControls from "@/components/user-profile/WarehouseStockControls";
 import TargetVsSalesChart from "../objectives/TargetVsSalesChart";
 import ObjectiveMoMChart from "../objectives/ObjectiveMoMChart";
@@ -319,35 +321,6 @@ const countryToPlatform = (country: string): PlatformId => {
   if (c === "ca") return "amazon-ca";
   return "shopify";
 };
-
-function InfoCard({
-  title,
-  children,
-  action,
-  className = "",
-  contentClassName = "",
-}: {
-  title: React.ReactNode;
-  children: React.ReactNode;
-  action?: React.ReactNode;
-  className?: string;
-  contentClassName?: string;
-}) {
-  return (
-    <section
-      className={`relative flex h-full flex-col overflow-hidden rounded-2xl border border-[#E3E8E5] bg-white shadow-[0_12px_34px_rgba(39,49,64,0.055)] transition-all duration-300 ${className}`}
-    >
-      <div className="flex min-h-[58px] items-center justify-between gap-3 border-b border-[#E8ECEA] px-5 py-3">
-        <h2 className="flex min-w-0 items-center text-sm font-bold text-[#37455F] 2xl:text-base">
-          {title}
-        </h2>
-        {action && <div className="shrink-0">{action}</div>}
-      </div>
-
-      <div className={`flex-1 p-5 ${contentClassName}`}>{children}</div>
-    </section>
-  );
-}
 
 function InfoItem({ label, value }: { label: string; value: React.ReactNode }) {
   return (
@@ -992,7 +965,7 @@ function ObjectivesPager({ view }: { view: ObjectivesViewProps }) {
   if (!activeCountry) return null;
 
   return (
-    <InfoCard
+    <BusinessOverviewInfoCard
       title="Objectives"
       action={<ObjectiveEditActions view={view} country={activeCountry} />}
       className="h-full"
@@ -1102,7 +1075,7 @@ function ObjectivesPager({ view }: { view: ObjectivesViewProps }) {
           </button>
         </div>
       )}
-    </InfoCard>
+    </BusinessOverviewInfoCard>
   );
 }
 
@@ -2610,9 +2583,17 @@ export default function ObjectivesPageClient({
               />
             </section>
 
+            {!isPreviewMode && (
+              <ActionItemThresholdsCard
+                currentCountry={country || resolvedTargetCountry}
+                countries={visibleObjectiveCountries}
+                canEdit={canEditBusinessOverview}
+              />
+            )}
+
             {/* Card 3 */}
             {/* <section className="flex h-full flex-col">
-              <InfoCard
+              <BusinessOverviewInfoCard
                 title="Currency Rates"
                 action={
                   <DownloadIconButton
@@ -2626,14 +2607,14 @@ export default function ObjectivesPageClient({
                   Download the latest currency exchange rates and formats for your
                   marketplace reporting.
                 </p>
-              </InfoCard>
+              </BusinessOverviewInfoCard>
             </section> */}
           </div>
         )}
 
         {activeTab === "business_summary" && (
           <div className="grid grid-cols-1 gap-4">
-            <InfoCard
+            <BusinessOverviewInfoCard
               title="Business Summary"
               action={
                 canEditBusinessOverview ? (
@@ -2809,9 +2790,9 @@ export default function ObjectivesPageClient({
                   )}
                 </div>
               </>
-            </InfoCard>
+            </BusinessOverviewInfoCard>
 
-            <InfoCard
+            <BusinessOverviewInfoCard
               title="Business Journey"
             >
               <BusinessJourneyPanel
@@ -2819,12 +2800,12 @@ export default function ObjectivesPageClient({
                 loading={isFetchingBusinessJourney}
                 error={businessJourneyError}
               />
-            </InfoCard>
+            </BusinessOverviewInfoCard>
 
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               {(expandedChart === null || expandedChart === "targetSales") && (
                 <div className={expandedChart === "targetSales" ? "lg:col-span-2" : ""}>
-                  <InfoCard
+                  <BusinessOverviewInfoCard
                     title="Target vs Monthwise Sales"
                     action={
                       <button
@@ -2862,13 +2843,13 @@ export default function ObjectivesPageClient({
                         currencySymbol={getCurrencySymbol(chartCurrencyCode)}
                       />
                     </div>
-                  </InfoCard>
+                  </BusinessOverviewInfoCard>
                 </div>
               )}
 
               {(expandedChart === null || expandedChart === "objectiveMoM") && (
                 <div className={expandedChart === "objectiveMoM" ? "lg:col-span-2" : ""}>
-                  <InfoCard
+                  <BusinessOverviewInfoCard
                     title="Objective MoM"
                     action={
                       <button
@@ -2912,7 +2893,7 @@ export default function ObjectivesPageClient({
                         ]}
                       />
                     </div>
-                  </InfoCard>
+                  </BusinessOverviewInfoCard>
                 </div>
               )}
             </div>

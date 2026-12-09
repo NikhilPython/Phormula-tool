@@ -1,11 +1,49 @@
 import jwt
 from flask import Blueprint, jsonify, request
+from sqlalchemy.exc import SQLAlchemyError
 
+from app import db
+from app.utils.action_item_thresholds import (
+    ACTION_ITEM_MARKETS, DEFAULT_ACTION_ITEM_THRESHOLDS, get_action_item_thresholds,
+    save_action_item_thresholds, validate_action_item_thresholds,
+)
 from app.utils.dashboard_action_items_utils import get_dashboard_action_items
 from app.utils.token_utils import get_effective_user_id_from_token
 
 
 dashboard_action_items_bp = Blueprint("dashboard_action_items", __name__)
+
+
+@dashboard_action_items_bp.route("/dashboard/action-item-thresholds/<country>", methods=["GET", "PUT", "OPTIONS"])
+def action_item_thresholds(country):
+    if request.method == "OPTIONS":
+        return "", 204
+
+    auth = request.headers.get("Authorization", "")
+    if not auth.startswith("Bearer "):
+        return jsonify({"error": "Authorization token is missing or invalid"}), 401
+    try:
+        _, user_id, member_id = get_effective_user_id_from_token(auth.split(" ", 1)[1])
+    except (jwt.InvalidTokenError, TypeError, ValueError):
+        return jsonify({"error": "Authorization token is invalid or expired"}), 401
+
+    if country not in ACTION_ITEM_MARKETS:
+        return jsonify({"error": "Unsupported marketplace"}), 400
+    try:
+        if request.method == "PUT":
+            if member_id is not None:
+                return jsonify({"error": "Only the account owner can edit alert thresholds"}), 403
+            body = request.get_json(silent=True)
+            thresholds = validate_action_item_thresholds(body.get("thresholds") if isinstance(body, dict) else None)
+            save_action_item_thresholds(user_id, country, thresholds)
+        else:
+            thresholds = get_action_item_thresholds(user_id, country)
+        return jsonify({"thresholds": thresholds, "defaults": DEFAULT_ACTION_ITEM_THRESHOLDS})
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except SQLAlchemyError:
+        db.session.rollback()
+        return jsonify({"error": "Could not load or save alert thresholds"}), 503
 
 
 @dashboard_action_items_bp.route("/dashboard/action-items", methods=["GET", "OPTIONS"])

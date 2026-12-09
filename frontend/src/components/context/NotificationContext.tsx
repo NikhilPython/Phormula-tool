@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import type { DashboardActionItem } from "@/components/dashboard/DashboardActionItemsTab";
 import { decodeJwtUserId, getActionItemsHref, loadDashboardActionItems } from "@/lib/dashboard/actionItems";
 import { displayActionHistory, markActionTaken, reconcileActionHistory, type ActionHistory } from "@/lib/dashboard/actionLifecycle";
+import type { ThresholdObservations } from "@/lib/dashboard/actionThresholds";
 
 type ActionSnapshot = {
   items: DashboardActionItem[];
@@ -17,7 +18,7 @@ type ActionSnapshot = {
 type NotificationContextType = ActionSnapshot & {
   resolvedItems: DashboardActionItem[];
   setActionTaken: (item: DashboardActionItem, taken: boolean) => void;
-  verifyDashboardActions: (href: string, items: DashboardActionItem[], checks: string[], checkedAt: number) => void;
+  verifyDashboardActions: (href: string, items: DashboardActionItem[], checks: string[], checkedAt: number, observations: ThresholdObservations) => void;
   publishDashboardActions: (snapshot: ActionSnapshot) => void;
   refreshNotifications: () => Promise<void>;
 };
@@ -87,8 +88,8 @@ export function NotificationProvider({
     setStoredHistory({ href, history: next });
   }, []);
 
-  const verifyDashboardActions = useCallback((href: string, items: DashboardActionItem[], checks: string[], checkedAt: number) => {
-    updateHistory(href, (history) => reconcileActionHistory(history, items, checks, checkedAt, Date.now()));
+  const verifyDashboardActions = useCallback((href: string, items: DashboardActionItem[], checks: string[], checkedAt: number, observations: ThresholdObservations) => {
+    updateHistory(href, (history) => reconcileActionHistory(history, items, checks, checkedAt, Date.now(), observations));
   }, [updateHistory]);
 
   const publishDashboardActions = useCallback((snapshot: ActionSnapshot) => {
@@ -110,9 +111,9 @@ export function NotificationProvider({
     const params = new URLSearchParams({ country_key: country, month_name: month, year, start_day: "1", end_day: currentDay });
     const checkedAt = Date.now();
     try {
-      const { items, verified_action_ids } = await loadDashboardActionItems({ params, token, signal: controller.signal, homeCurrency });
+      const { items, verified_action_ids, threshold_observations } = await loadDashboardActionItems({ params, token, signal: controller.signal, homeCurrency });
       if (!controller.signal.aborted) {
-        verifyDashboardActions(viewAllHref, items, verified_action_ids, checkedAt);
+        verifyDashboardActions(viewAllHref, items, verified_action_ids, checkedAt, threshold_observations);
         setStandalone({ scope, items, viewAllHref, loading: false });
       }
     } catch {

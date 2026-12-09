@@ -1,8 +1,8 @@
 import type { DashboardActionItem } from "@/components/dashboard/DashboardActionItemsTab";
 import { buildReferralFeeDetails } from "../excel/exportCurrentInventoryExcel";
-import { getExpenseFeeReportInputs, isGrandTotalLabel, toNumberSafe, type ExpenseFeeReport } from "../expenseFeeReport";
+import { getExpenseFeeReportInputs, isGrandTotalLabel, type ExpenseFeeReport } from "../expenseFeeReport";
+import { DEFAULT_ACTION_THRESHOLDS, type ThresholdObservations } from "./actionThresholds";
 
-const DEFAULT_VARIANCE_THRESHOLD = 5;
 const CURRENCY_SYMBOLS: Record<string, string> = { USD: "$", GBP: "£", CAD: "CA$", EUR: "€", INR: "₹" };
 
 function amountInCents(value: unknown) {
@@ -11,7 +11,7 @@ function amountInCents(value: unknown) {
   return Number.isFinite(amount) ? Math.round(amount * 100) : null;
 }
 
-export function buildReconciledFeeAction(report: ExpenseFeeReport, currency: string) {
+export function buildReconciledFeeAction(report: ExpenseFeeReport, currency: string, configuredThreshold?: number) {
   const inputs = getExpenseFeeReportInputs(report);
   const grandTotal = inputs.netFeeRows.find((row) => isGrandTotalLabel(row.sku));
   const details = buildReferralFeeDetails(inputs);
@@ -32,20 +32,25 @@ export function buildReconciledFeeAction(report: ExpenseFeeReport, currency: str
       applicable: hasCompleteFbaDetails ? amountInCents(details.total.applicable) : null,
     },
   ];
-  const threshold = report.fee_variance_threshold_percent ?? DEFAULT_VARIANCE_THRESHOLD;
+  const threshold = configuredThreshold ?? report.fee_variance_threshold_percent ?? DEFAULT_ACTION_THRESHOLDS.fee_variance_percent;
   const code = currency.toUpperCase();
   const symbol = CURRENCY_SYMBOLS[code] ?? `${code} `;
   const formatMoney = (cents: number) => `${symbol}${(cents / 100).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
   const metrics: DashboardActionItem["metrics"] = [];
   const differences: string[] = [];
   const checks: string[] = [];
+  const observations: ThresholdObservations = {};
+  const triggerThresholds: Record<string, number> = {};
   for (const { label, charged, applicable } of fees) {
     if (charged === null || applicable === null || applicable <= 0) continue;
-    checks.push(`fee-variance:${label} variance`);
+    const key = `fee-variance:${label} variance`;
+    checks.push(key);
 
     const chargedMagnitude = Math.abs(charged);
     const difference = chargedMagnitude - applicable;
-    if (Math.abs(difference) * 100 < applicable * threshold) continue;
+    observations[key] = Math.abs(difference) * 100 / applicable;
+    if (difference === 0 || Math.abs(difference) * 100 < applicable * threshold) continue;
+    triggerThresholds[key] = threshold;
 
     const percent = (Math.abs(difference) * 100 / applicable).toFixed(2);
     if (label === "FBA fees") {
@@ -63,6 +68,7 @@ export function buildReconciledFeeAction(report: ExpenseFeeReport, currency: str
     reason: differences.join(" "),
     metrics,
     action: "Review fees",
+    triggerThresholds,
   } : null;
-  return { item, checks };
+  return { item, checks, observations };
 }

@@ -259,6 +259,14 @@ class UserPnlColumnLayout(db.Model):
     )
 
 
+class UserActionItemThresholds(db.Model):
+    __tablename__ = "user_action_item_thresholds"
+
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id", ondelete="CASCADE"), primary_key=True)
+    country = db.Column(db.String(16), primary_key=True)
+    thresholds = db.Column(db.JSON, nullable=False)
+
+
 class Category(db.Model):
     __tablename__ = 'category'
     __bind_key__ = 'superadmin'

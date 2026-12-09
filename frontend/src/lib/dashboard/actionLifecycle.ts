@@ -1,4 +1,5 @@
 import type { DashboardActionItem } from "@/components/dashboard/DashboardActionItemsTab";
+import { DEFAULT_ACTION_THRESHOLDS, type ThresholdObservations } from "./actionThresholds";
 
 export type ActionStatus = "Action Taken" | "Action Resolved";
 export type ActionStatusEntry = { item: DashboardActionItem; status: ActionStatus; updatedAt: number };
@@ -11,22 +12,38 @@ function matchesAction(previous: DashboardActionItem, current: DashboardActionIt
     previous.affected_skus?.some((sku) => current.affected_skus?.includes(sku)));
 }
 
-function canVerify(item: DashboardActionItem, checks: Set<string>) {
+const ORIGINAL_DEFAULTS: Record<string, number> = {
+  "ads-efficiency": DEFAULT_ACTION_THRESHOLDS.tacos_percent,
+  "promotional-rebates": DEFAULT_ACTION_THRESHOLDS.promotional_rebate_percent,
+  "high-return-rate": DEFAULT_ACTION_THRESHOLDS.return_rate_percent,
+};
+
+function canVerify(item: DashboardActionItem, checks: Set<string>, observations: ThresholdObservations) {
+  const cleared = (key: string, defaultThreshold?: number, exclusive = false) => {
+    if (!checks.has(key)) return false;
+    const savedThreshold = item.triggerThresholds?.[key];
+    const original = savedThreshold ?? defaultThreshold;
+    const reading = observations[key];
+    if (original === undefined || !Number.isFinite(reading)) return savedThreshold === undefined;
+    return reading === 0 || (exclusive ? reading <= original : reading < original);
+  };
   if (item.id === "fee-variance") {
     const varianceMetrics = item.metrics.filter(({ label }) => label.endsWith(" variance"));
-    return varianceMetrics.length > 0 && varianceMetrics.every(({ label }) => checks.has(`fee-variance:${label}`));
+    return varianceMetrics.length > 0 && varianceMetrics.every(({ label }) =>
+      cleared(`fee-variance:${label}`, DEFAULT_ACTION_THRESHOLDS.fee_variance_percent)
+    );
   }
   const skuGroup = item.id.match(/^new-skus-(uk|us|ca)-/)?.[0];
-  return checks.has(skuGroup ? skuGroup.slice(0, -1) : item.id);
+  return cleared(skuGroup ? skuGroup.slice(0, -1) : item.id, ORIGINAL_DEFAULTS[item.id], item.id === "high-return-rate");
 }
 
-export function reconcileActionHistory(history: ActionHistory, items: DashboardActionItem[], verified: string[], checkedAt: number, now: number) {
+export function reconcileActionHistory(history: ActionHistory, items: DashboardActionItem[], verified: string[], checkedAt: number, now: number, observations: ThresholdObservations = {}) {
   let next = history;
   const checks = new Set(verified);
   for (const [id, entry] of Object.entries(history)) {
     if (entry.updatedAt > checkedAt) continue;
     const active = items.some((item) => matchesAction(entry.item, item));
-    if (entry.status === "Action Taken" && !active && canVerify(entry.item, checks)) {
+    if (entry.status === "Action Taken" && !active && canVerify(entry.item, checks, observations)) {
       if (next === history) next = { ...history };
       next[id] = { ...entry, status: "Action Resolved", updatedAt: now };
     } else if (entry.status === "Action Resolved" && active) {
