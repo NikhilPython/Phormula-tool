@@ -4,6 +4,7 @@ export type CurrencyCode = "GBP" | "USD" | "CAD";
 
 export type DailyPoint = {
   date: string;
+  period_date?: string;
   net_sales?: number | null;
   quantity?: number | null;
   gross_sales?: number | null;
@@ -441,6 +442,7 @@ export function mapLast30SalesDashboard(view: MtdView, response: MtdDashboardApi
       .sort((a: any, b: any) => String(a.date).localeCompare(String(b.date)))
       .map((point: any, index: number) => ({
         ...point,
+        period_date: String(point.date),
         date: `2001-01-${String(index + 1).padStart(2, "0")}`,
       })) as DailyPoint[];
   };

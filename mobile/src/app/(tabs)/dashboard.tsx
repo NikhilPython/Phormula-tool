@@ -17,6 +17,8 @@ import { Ionicons } from "@expo/vector-icons";
 import DashboardHeader from "../../components/navigation/DashboardHeader";
 import MtdRangePicker from "../../components/dashboard/MtdRangePicker";
 import Svg, {
+    Defs,
+    ClipPath,
     Path,
     Line,
     Circle,
@@ -430,11 +432,6 @@ function DailySalesChart({
     const hasMetricValue = (point: DailyPoint) => valueFor(point) != null && Number.isFinite(valueFor(point));
     const currentPoints = series.current_mtd.filter((point) => point.date && hasMetricValue(point));
     const previousPoints = series.previous.filter((point) => point.date && hasMetricValue(point));
-    useEffect(() => {
-        setZoomScale(1);
-        setVisibleStartDay(1);
-        setSelectedPoint(null);
-    }, [comparisonPeriod]);
     const maxDay = Math.max(1, ...currentPoints.map(dayFor), ...previousPoints.map(dayFor));
     const zoomRef = useRef(zoomScale);
     const startDayRef = useRef(visibleStartDay);
@@ -445,6 +442,16 @@ function DailySalesChart({
     startDayRef.current = visibleStartDay;
     maxDayRef.current = maxDay;
     innerWRef.current = innerW;
+    useEffect(() => {
+        const initialSpan = Math.min(7, maxDay);
+        const initialZoom = initialSpan > 1 ? (maxDay - 1) / (initialSpan - 1) : 1;
+        const initialStart = Math.max(1, maxDay - initialSpan + 1);
+        zoomRef.current = initialZoom;
+        startDayRef.current = initialStart;
+        setZoomScale(initialZoom);
+        setVisibleStartDay(initialStart);
+        setSelectedPoint(null);
+    }, [comparisonPeriod, maxDay]);
     const distanceBetweenTouches = (touches: readonly { pageX: number; pageY: number }[]) => {
         if (touches.length < 2) return 0;
         return Math.hypot(touches[0].pageX - touches[1].pageX, touches[0].pageY - touches[1].pageY);
@@ -464,7 +471,7 @@ function DailySalesChart({
             const touches = event.nativeEvent.touches;
             const start = gestureRef.current;
             if (touches.length > 1 && start.startDistance > 0) {
-                const nextZoom = Math.max(1, Math.min(5, start.startZoom * distanceBetweenTouches(touches) / start.startDistance));
+                const nextZoom = Math.max(1, Math.min(Math.max(1, maxDayRef.current - 1), start.startZoom * distanceBetweenTouches(touches) / start.startDistance));
                 const span = (maxDayRef.current - 1) / nextZoom + 1;
                 const nextStart = Math.min(Math.max(start.startDay, 1), Math.max(1, maxDayRef.current - span + 1));
                 zoomRef.current = nextZoom;
@@ -487,6 +494,10 @@ function DailySalesChart({
     const visibleDaySpan = (maxDay - 1) / zoomScale + 1;
     const maxStartDay = Math.max(1, maxDay - visibleDaySpan + 1);
     const clampedStartDay = Math.min(maxStartDay, Math.max(1, visibleStartDay));
+    const defaultSpan = Math.min(7, maxDay);
+    const defaultZoom = defaultSpan > 1 ? (maxDay - 1) / (defaultSpan - 1) : 1;
+    const defaultStart = Math.max(1, maxDay - defaultSpan + 1);
+    const isDefaultView = Math.abs(zoomScale - defaultZoom) < 0.01 && Math.abs(clampedStartDay - defaultStart) < 0.1;
     const days = Array.from({ length: maxDay }, (_, index) => index + 1);
     const visibleValues = [
         ...(showCurrent ? currentPoints.map((point) => valueFor(point) ?? 0) : []),
@@ -533,9 +544,19 @@ function DailySalesChart({
     const currentStartDay = Math.min(currentEndDay, ...currentPoints.map(dayFor));
     const previousLabel = comparisonPeriod === "last30" ? "Previous 30 days" : `${previousMonthLabel} ${currentStartDay}-${currentEndDay}`;
     const currentLabel = comparisonPeriod === "last30" ? "Last 30 days" : `${currentMonthLabel} ${currentStartDay}-${currentEndDay}`;
-    const labelStep = Math.max(1, Math.ceil(maxDay / 5));
-    const xLabels = days.filter((day) => day >= clampedStartDay && day <= clampedStartDay + visibleDaySpan - 1)
-        .filter((day) => day === Math.ceil(clampedStartDay) || (day - Math.ceil(clampedStartDay)) % labelStep === 0 || day === Math.floor(clampedStartDay + visibleDaySpan - 1));
+    const labelStep = Math.max(1, Math.ceil(visibleDaySpan / 5));
+    const visibleDays = days.filter((day) => day >= clampedStartDay && day <= clampedStartDay + visibleDaySpan - 1);
+    const xLabels = isDefaultView
+        ? visibleDays
+        : visibleDays.filter((day) => day === Math.ceil(clampedStartDay) || (day - Math.ceil(clampedStartDay)) % labelStep === 0 || day === Math.floor(clampedStartDay + visibleDaySpan - 1));
+    const dateLabelForDay = (day: number) => {
+        const point = currentPoints.find((candidate) => dayFor(candidate) === day);
+        const iso = point?.period_date;
+        if (comparisonPeriod !== "last30" || !iso) return String(day);
+        const [year, month, date] = iso.split("-").map(Number);
+        return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
+            .format(new Date(Date.UTC(year, month - 1, date)));
+    };
     const formatAxisValue = (value: number) => formatInt(value);
     const valueAtDay = (points: DailyPoint[], day: number) => {
         const point = points.find((candidate) => dayFor(candidate) === day);
@@ -550,8 +571,8 @@ function DailySalesChart({
             ?? 0;
         setPointTooltip(day, xForDay(day), yFor(value));
     };
-    const tooltipWidth = 148;
-    const tooltipHeight = 72;
+    const tooltipWidth = comparisonPeriod === "last30" ? Math.min(width - 16, 200) : 148;
+    const tooltipHeight = comparisonPeriod === "last30" ? 66 : 72;
     const tooltipLeft = selectedPoint
         ? Math.max(4, Math.min(width - tooltipWidth - 4, selectedPoint.x > width - tooltipWidth - 12 ? selectedPoint.x - tooltipWidth - 8 : selectedPoint.x + 8))
         : 0;
@@ -571,20 +592,6 @@ function DailySalesChart({
                     ]}
                     onChange={setMetric}
                 />
-                {zoomScale > 1 && (
-                    <TouchableOpacity
-                        accessibilityRole="button"
-                        accessibilityLabel="Reset chart zoom"
-                        onPress={() => {
-                            zoomRef.current = 1;
-                            startDayRef.current = 1;
-                            setZoomScale(1);
-                            setVisibleStartDay(1);
-                        }}
-                    >
-                        <Text style={styles.chartResetText}>Reset</Text>
-                    </TouchableOpacity>
-                )}
             </View>
 
             <View style={styles.chartLegend}>
@@ -594,6 +601,11 @@ function DailySalesChart({
 
             <View style={{ width, height, position: "relative" }} {...chartPanResponder.panHandlers}>
             <Svg width={width} height={height}>
+                <Defs>
+                    <ClipPath id="performance-trend-plot-clip">
+                        <Rect x={padding.left} y={padding.top} width={innerW} height={innerH} />
+                    </ClipPath>
+                </Defs>
                 {yTicks.map((v, i) => (
                     <G key={`yt-${i}`}>
                         <Line
@@ -646,6 +658,7 @@ function DailySalesChart({
                     {metric === "quantity" ? "Units" : `(${CURRENCY_SYMBOL[currency]})`}
                 </SvgText>
 
+                <G clipPath="url(#performance-trend-plot-clip)">
                 {prevPath ? (
                     <Path
                         d={prevPath}
@@ -683,9 +696,10 @@ function DailySalesChart({
                         fill={COLORS.orange}
                     />
                 ))}
+                </G>
 
                 {days.filter((day) => day >= clampedStartDay && day <= clampedStartDay + visibleDaySpan - 1).map((day) => {
-                    const touchWidth = maxDay <= 1 ? innerW : innerW / (maxDay - 1);
+                    const touchWidth = visibleDaySpan <= 1 ? innerW : innerW / (visibleDaySpan - 1);
                     const touchLeft = Math.max(padding.left, xForDay(day) - touchWidth / 2);
                     const touchRight = Math.min(width - padding.right, xForDay(day) + touchWidth / 2);
                     return (
@@ -706,18 +720,20 @@ function DailySalesChart({
                         key={`x-label-${day}`}
                         x={xForDay(day)}
                         y={height - 8}
-                        fontSize={10}
+                        fontSize={comparisonPeriod === "last30" ? 8 : 10}
                         fontFamily="Lato"
                         fill={COLORS.mutedText}
-                        textAnchor="middle"
+                        textAnchor={comparisonPeriod === "last30"
+                            ? day === xLabels[0] ? "start" : day === xLabels[xLabels.length - 1] ? "end" : "middle"
+                            : "middle"}
                     >
-                        {day}
+                        {dateLabelForDay(day)}
                     </SvgText>
                 ))}
             </Svg>
             {selectedPoint && (
-                <View pointerEvents="none" style={[styles.chartTooltip, { left: tooltipLeft, top: tooltipTop }]}>
-                    <Text style={styles.chartTooltipTitle}>Day {selectedPoint.day}</Text>
+                <View pointerEvents="none" style={[styles.chartTooltip, { width: tooltipWidth, minHeight: tooltipHeight, left: tooltipLeft, top: tooltipTop }]}>
+                    <Text style={styles.chartTooltipTitle}>{comparisonPeriod === "last30" ? dateLabelForDay(selectedPoint.day) : `Day ${selectedPoint.day}`}</Text>
                     {showCurrent && valueAtDay(currentPoints, selectedPoint.day) != null && (
                         <View style={styles.chartTooltipRow}>
                             <View style={[styles.chartTooltipDot, { backgroundColor: COLORS.orange }]} />
@@ -1331,7 +1347,6 @@ const styles = StyleSheet.create({
         marginBottom: 7,
     },
     chartTitle: { fontSize: 15, fontWeight: "700", color: COLORS.darkText, flexShrink: 1 },
-    chartResetText: { color: COLORS.green, fontSize: 11, fontWeight: "700" },
     chartLegend: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 12, marginBottom: 4 },
     chartLegendOption: { flexDirection: "row", alignItems: "center", gap: 4, maxWidth: "50%" },
     chartLegendBox: { width: 13, height: 13, alignItems: "center", justifyContent: "center", borderWidth: 1, borderRadius: 4 },
