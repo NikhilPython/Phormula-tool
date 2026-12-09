@@ -928,7 +928,7 @@ export default function DashboardScreen() {
     const maxSelectableDay = Math.max(1, asOfDay - 1);
     const monthTitle = dashboardData.monthLabel.match(/^([A-Za-z]+)/)?.[1]?.slice(0, 3) ?? "MTD";
     const yearTitle = dashboardData.monthLabel.match(/'(\d+)$/)?.[1] ?? "";
-    const countryTitle = view === "global" ? globalMtdView.toUpperCase() : view.toUpperCase();
+    const countryTitle = view === "global" ? "Global" : view.toUpperCase();
     const periodTitle = `${monthTitle}'${yearTitle}`;
     const previousCardsLabel = selectedStartDay != null && selectedEndDay != null
         ? `${dashboardData.previousMonthLabel} ${selectedStartDay}-${selectedEndDay}`

@@ -467,6 +467,29 @@ async function runBrowserOwnedRefresh(
       biParams.set("end_day_us", String(datePartsFor("America/Los_Angeles").day));
     }
     const liveBi = await getOptionalJson(new URL(`${API_BASE_URL}/live_mtd_bi?${biParams}`), token, signal);
+    // Match DashboardClient: refresh Last 30 Days from its own endpoint and
+    // persist that exact response in the dashboard save snapshot.
+    const last30Params = new URLSearchParams({
+      countryName: view.toLowerCase(),
+      as_of: period.asOf,
+      promotions_placement: promotionsPlacement,
+      amazon_fees_placement: amazonFeesPlacement,
+    });
+    if (view === "global") last30Params.set("data_only_refresh", "true");
+    const last30Url = new URL(`${API_BASE_URL}/live_last_30_days?${last30Params}`);
+    const last30Response = await fetch(last30Url.toString(), {
+      method: "GET",
+      headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+      cache: "no-store",
+      signal,
+    });
+    const last30BiPayload = await last30Response.json().catch(() => null);
+    if (!last30Response.ok || last30BiPayload?.success === false) {
+      throw new Error(last30BiPayload?.error || `Last 30 days comparison failed (${last30Response.status}).`);
+    }
+    if (!last30BiPayload?.aligned_totals) {
+      throw new Error("Last 30 days response is missing aligned_totals.");
+    }
     await trackBrowserRefreshStep(token, refreshId, activeStep, "completed", undefined, signal);
     activeStep = null;
 
@@ -534,6 +557,7 @@ async function runBrowserOwnedRefresh(
       data: transactions,
       previousSkuwiseGlobalData,
       liveBiPayload: liveBi,
+      last30BiPayload,
       biPeriods: liveBi?.periods ?? null,
       biDailySeries: liveBi?.daily_series ?? null,
       biAlignedTotals: liveBi?.aligned_totals ?? null,

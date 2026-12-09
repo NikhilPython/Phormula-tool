@@ -166,8 +166,10 @@ function cardMetricsFor(view: MtdView, response: MtdDashboardApiResponse) {
   const payload = response.transactions;
   if (view === "global") return payload?.dashboard_card_metrics ?? {};
   if (response.snapshotView === "global" && (view === "uk" || view === "us")) {
-    return countryCardMetricsFromRows(view, response)
-      ?? payload?.dashboard_card_metrics_by_country?.[view]
+    // DashboardClient uses this backend card contract for the Global UK/US
+    // MTD selector. It includes previous Cost of Ads, TACoS, and CM2 values.
+    return payload?.dashboard_card_metrics_by_country?.[view]
+      ?? countryCardMetricsFromRows(view, response)
       ?? {};
   }
   return payload?.dashboard_card_metrics ?? {};
@@ -376,11 +378,63 @@ export function mapLast30SalesDashboard(view: MtdView, response: MtdDashboardApi
     const result = Number(value);
     return Number.isFinite(result) ? result : 0;
   };
-  const globalSnapshotUk = response.snapshotView === "global" && scope === "uk";
-  const exchangeRate = n(response.transactions?.conversion?.rate ?? response.transactions?.skuwise_tables?.uk?.conversion_rate);
-  const money = (value: unknown) => n(value) * (globalSnapshotUk && exchangeRate > 0 ? exchangeRate : 1);
+  const money = (value: unknown) => n(value);
   const set = (key: string, value: number) => { aligned[key] = value; };
-  if (current) {
+  if (current && scope === "uk") {
+    // UK Last 30 Days cards display the UK rows from the saved API response as
+    // supplied. Keep current/previous values and per-unit fields as payload data.
+    const currentUnits = n(current.total_quantity ?? current.net_quantity ?? current.quantity);
+    const previousUnits = n(previous?.total_quantity ?? previous?.net_quantity ?? previous?.quantity);
+    const currentAds = n(current.total_advertising_cost ?? current.advertising_total_final ?? current.total_ads ?? current.advertising_fees ?? current.ads_spend);
+    const previousAds = n(previous?.total_advertising_cost ?? previous?.advertising_total_final ?? previous?.total_ads ?? previous?.advertising_fees ?? previous?.ads_spend);
+    const assignRowValues = (prefix: "current" | "previous", row: Record<string, any> | undefined, units: number, ads: number) => {
+      const value = (key: string, fallback?: unknown) => n(row?.[key] ?? fallback);
+      set(`total_${prefix}_quantity`, units);
+      set(`total_${prefix}_net_sales`, value("net_sales"));
+      set(`total_${prefix}_net_sales_per_unit`, value("net_sales_per_unit"));
+      set(`total_${prefix}_gross_sales`, value("gross_sales"));
+      set(`total_${prefix}_gross_sales_per_unit`, value("gross_sales_per_unit"));
+      set(`total_${prefix}_asp`, value("asp"));
+      set(`total_${prefix}_advertising`, ads);
+      set(`total_${prefix}_cost_of_ads_per_unit`, value("cost_of_ads_per_unit"));
+      set(`total_${prefix}_tacos`, value("tacos_total_advertising_cost_of_sale", row?.tacos ?? row?.acos));
+      set(`total_${prefix}_profit_cm2`, value("total_cm2_profit", row?.cm2_profit));
+      set(`total_${prefix}_profit_percentage`, value("total_cm2_margins", row?.total_cm2_profit_percentage ?? row?.cm2_profit_percentage));
+      set(`total_${prefix}_promotional_rebates`, value("promotional_rebates"));
+      set(`total_${prefix}_promotional_rebates_percentage`, value("promotional_rebates_percentage"));
+    };
+    assignRowValues("current", current, currentUnits, currentAds);
+    assignRowValues("previous", previous, previousUnits, previousAds);
+    const delta = (now: number, before: number) => before ? (now - before) / Math.abs(before) * 100 : 0;
+    const currentValues = {
+      units: currentUnits,
+      asp: n(current.asp),
+      gross_sales: n(current.gross_sales),
+      net_sales: n(current.net_sales),
+      cost_of_ads: currentAds,
+      tacos: n(current.tacos_total_advertising_cost_of_sale ?? current.tacos ?? current.acos),
+      cm2_profit: n(current.total_cm2_profit ?? current.cm2_profit),
+      promotions: Math.abs(n(current.promotional_rebates)),
+    };
+    const previousValues = {
+      units: previousUnits,
+      asp: n(previous?.asp),
+      gross_sales: n(previous?.gross_sales),
+      net_sales: n(previous?.net_sales),
+      cost_of_ads: previousAds,
+      tacos: n(previous?.tacos_total_advertising_cost_of_sale ?? previous?.tacos ?? previous?.acos),
+      cm2_profit: n(previous?.total_cm2_profit ?? previous?.cm2_profit),
+      promotions: Math.abs(n(previous?.promotional_rebates)),
+    };
+    for (const [key, currentValue] of Object.entries(currentValues)) {
+      const previousValue = previousValues[key as keyof typeof previousValues];
+      const deltaKey = key === "cost_of_ads" ? "advertising_change_percentage"
+        : key === "cm2_profit" ? "cm2_profit_change_percentage"
+          : key === "promotions" ? "promotions_change_percentage"
+            : `${key}_change_percentage`;
+      set(deltaKey, delta(currentValue, previousValue));
+    }
+  } else if (current) {
     const previousOrAligned = (rowValue: unknown, alignedValue: unknown) => rowValue != null ? rowValue : alignedValue;
     const units = n(current.total_quantity ?? current.net_quantity ?? current.quantity);
     const previousUnits = n(previousOrAligned(previous?.total_quantity ?? previous?.net_quantity ?? previous?.quantity, alignedSource.total_previous_quantity));
@@ -489,6 +543,7 @@ export function mapLast30SalesDashboard(view: MtdView, response: MtdDashboardApi
   };
   return {
     ...mapped,
+    currency: scope === "uk" ? "GBP" : mapped.currency,
     previousMonthLabel: "Previous 30 days",
     series: {
       current_mtd: ordinalize(currentDailyRows, mapped.series.current_mtd),
