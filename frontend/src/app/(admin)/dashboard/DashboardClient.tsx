@@ -6462,6 +6462,20 @@ export default function DashboardPage() {
         }) ?? null;
     }, [comparisonPeriod, liveBiPayload, platform]);
 
+    const last30Cm2Metrics = useMemo(() => {
+        const current = toNumber(liveBiPayload?.last30_totals?.total_cm2_profit ?? last30CurrentSkuTotal?.total_cm2_profit ?? last30CurrentSkuTotal?.cm2_profit);
+        const previous = toNumber(last30PreviousSkuTotal?.total_cm2_profit ?? last30PreviousSkuTotal?.cm2_profit);
+        const currentSales = toNumber(last30CurrentSkuTotal?.net_sales);
+        const previousSales = toNumber(last30PreviousSkuTotal?.net_sales);
+        return {
+            current,
+            previous,
+            currentMargin: currentSales ? current / currentSales * 100 : 0,
+            previousMargin: previousSales ? previous / previousSales * 100 : 0,
+            delta: previous ? (current - previous) / Math.abs(previous) * 100 : 0,
+        };
+    }, [liveBiPayload, last30CurrentSkuTotal, last30PreviousSkuTotal]);
+
     const biCardKpis = useMemo(() => {
         const useLast30SkuTotals = comparisonPeriod === "last30" && last30CurrentSkuTotal;
         const rangeCurrent = biSelectedRangeTotals?.current;
@@ -6511,14 +6525,15 @@ export default function DashboardPage() {
 
         const prev = {
             units: toNumber(rangePrevious ? rangePrevious.units : biAlignedTotals?.total_previous_quantity ?? last30PreviousSkuTotal?.total_quantity ?? last30PreviousSkuTotal?.quantity),
-            netSales: toNumber(rangePrevious ? rangePrevious.netSales : biAlignedTotals?.total_previous_net_sales ?? last30PreviousSkuTotal?.net_sales),
-            netSalesPerUnit: toNumber(rangePrevious ? rangePrevious.netSalesPerUnit : biAlignedTotals?.total_previous_net_sales_per_unit ?? last30PreviousSkuTotal?.net_sales_per_unit),
-            grossSales: toNumber(rangePrevious ? rangePrevious.grossSales : biAlignedTotals?.total_previous_gross_sales ?? last30PreviousSkuTotal?.gross_sales),
-            grossSalesPerUnit: toNumber(rangePrevious ? rangePrevious.grossSalesPerUnit : biAlignedTotals?.total_previous_gross_sales_per_unit ?? last30PreviousSkuTotal?.gross_sales_per_unit),
+            // Match the previous-period SKU source used by the per-unit displays.
+            netSales: toNumber(rangePrevious ? rangePrevious.netSales : last30PreviousSkuTotal?.net_sales ?? biAlignedTotals?.total_previous_net_sales),
+            netSalesPerUnit: toNumber(rangePrevious ? rangePrevious.netSalesPerUnit : last30PreviousSkuTotal?.net_sales_per_unit ?? biAlignedTotals?.total_previous_net_sales_per_unit),
+            grossSales: toNumber(rangePrevious ? rangePrevious.grossSales : last30PreviousSkuTotal?.gross_sales ?? biAlignedTotals?.total_previous_gross_sales),
+            grossSalesPerUnit: toNumber(rangePrevious ? rangePrevious.grossSalesPerUnit : last30PreviousSkuTotal?.gross_sales_per_unit ?? biAlignedTotals?.total_previous_gross_sales_per_unit),
             profit: toNumber(rangePrevious ? rangePrevious.cm2Profit : biAlignedTotals?.total_previous_profit ?? last30PreviousSkuTotal?.profit),
-            cm2Profit: toNumber(rangePrevious ? rangePrevious.cm2Profit : biAlignedTotals?.total_previous_profit_cm2 ?? last30PreviousSkuTotal?.total_cm2_profit ?? last30PreviousSkuTotal?.cm2_profit),
+            cm2Profit: toNumber(rangePrevious ? rangePrevious.cm2Profit : comparisonPeriod === "last30" ? last30Cm2Metrics.previous : biAlignedTotals?.total_previous_profit_cm2),
             asp: toNumber(rangePrevious ? rangePrevious.netSalesPerUnit : biAlignedTotals?.total_previous_asp ?? last30PreviousSkuTotal?.asp),
-            profitPct: toNumber(rangePrevious ? rangePrevious.cm2Margin : biAlignedTotals?.total_previous_profit_percentage ?? last30PreviousSkuTotal?.total_cm2_margins),
+            profitPct: toNumber(rangePrevious ? rangePrevious.cm2Margin : comparisonPeriod === "last30" ? last30Cm2Metrics.previousMargin : biAlignedTotals?.total_previous_profit_percentage),
         };
         const changePct = (current: number, previous: number) =>
             Number.isFinite(current) && Number.isFinite(previous) && previous !== 0
@@ -6541,7 +6556,7 @@ export default function DashboardPage() {
                 profitPct: biSelectedRangeTotals ? changePct(curr.profitPct, prev.profitPct) : toNumber(biAlignedTotals?.cm2_margin_change_percentage),
             },
         };
-    }, [biAlignedTotals, comparisonPeriod, last30CurrentSkuTotal, last30PreviousSkuTotal, liveBiPayload, biSelectedRangeTotals]);
+    }, [biAlignedTotals, comparisonPeriod, last30CurrentSkuTotal, last30PreviousSkuTotal, last30Cm2Metrics, liveBiPayload, biSelectedRangeTotals]);
 
     const rangeActive = comparisonPeriod === "mtd" && selectedStartDay != null && selectedEndDay != null;
     const cacheFullMtdBiPayload = useCallback(() => {
@@ -10100,17 +10115,19 @@ export default function DashboardPage() {
             ? toNumber(biAlignedTotals?.total_previous_tacos)
             : toNumber(backendDashboardMetric("tacos").previous);
 
-    const mtdCm2ProfitCurrentForDelta = hasSelectedPeriodBiData
+    const mtdCm2ProfitCurrentForDelta = comparisonPeriod === "last30"
+        ? convertToDisplayCurrency(last30Cm2Metrics.current, platform === "global" ? "USD" : biSourceCurrency)
+        : hasSelectedPeriodBiData
         ? toNumber(
             biSelectedRangeTotals
                 ? biSelectedRangeTotals.current.cm2Profit
-                : comparisonPeriod === "last30"
-                ? liveBiPayload?.last30_totals?.total_cm2_profit ?? biAlignedTotals?.total_current_profit_cm2
                 : biAlignedTotals?.total_current_profit_cm2
         )
         : totalRowCm2Profit;
 
-    const mtdCm2ProfitPreviousForDelta = hasSelectedPeriodBiData
+    const mtdCm2ProfitPreviousForDelta = comparisonPeriod === "last30"
+        ? convertToDisplayCurrency(last30Cm2Metrics.previous, platform === "global" ? "USD" : biSourceCurrency)
+        : hasSelectedPeriodBiData
         ? toNumber(biSelectedRangeTotals?.previous.cm2Profit ?? biAlignedTotals?.total_previous_profit_cm2)
         : convertToDisplayCurrency(prev.cm2Profit ?? 0, amazonDataCurrency);
 
@@ -10502,43 +10519,31 @@ export default function DashboardPage() {
             label: "CM2 Profit",
             current: shouldShowDummyUi
                 ? dummyStatData.cm2Profit.current
-                : useGlobalLast30Totals
-                    ? convertToDisplayCurrency(
-                        liveBiPayload?.last30_totals?.total_cm2_profit ?? totalRowCm2Profit,
-                        biSourceCurrency
-                    )
+                : comparisonPeriod === "last30"
+                    ? mtdCm2ProfitCurrentForDelta
                 : biSelectedRangeTotals
                     ? convertToDisplayCurrency(biSelectedRangeTotals.current.cm2Profit, biSourceCurrency)
-                : isStickyGlobal && comparisonPeriod !== "last30"
+                : isStickyGlobal
                     ? stickyTableTotals.cm2Profit
-                    : comparisonPeriod === "last30"
-                        ? convertToDisplayCurrency(liveBiPayload?.last30_totals?.total_cm2_profit ?? totalRowCm2Profit, biSourceCurrency)
-                        : totalRowCm2Profit,
+                    : totalRowCm2Profit,
 
             previous: shouldShowDummyUi
                 ? dummyStatData.cm2Profit.previous
-                : useGlobalLast30Totals
-                    ? convertToDisplayCurrency(
-                        biAlignedTotals?.total_previous_profit_cm2 ?? 0,
-                        biSourceCurrency
-                    )
+                : comparisonPeriod === "last30"
+                    ? mtdCm2ProfitPreviousForDelta
                 : biSelectedRangeTotals
                     ? convertToDisplayCurrency(biSelectedRangeTotals.previous.cm2Profit, biSourceCurrency)
-                : isStickyGlobal && comparisonPeriod !== "last30"
+                : isStickyGlobal
                     ? stickyPreviousTotals.cm2Profit
-                    : comparisonPeriod === "last30"
-                        ? convertToDisplayCurrency(biAlignedTotals?.total_previous_profit_cm2 ?? 0, biSourceCurrency)
-                        : convertToDisplayCurrency(prev.cm2Profit ?? 0, amazonDataCurrency),
+                    : convertToDisplayCurrency(prev.cm2Profit ?? 0, amazonDataCurrency),
 
             deltaPct: shouldShowDummyUi
                 ? dummyStatData.cm2Profit.deltaPct
-                : useGlobalLast30Totals
-                    ? toNumber(biAlignedTotals?.cm2_profit_change_percentage)
-                : isStickyGlobal && comparisonPeriod !== "last30"
+                : comparisonPeriod === "last30"
+                    ? last30Cm2Metrics.delta
+                : isStickyGlobal
                     ? globalMtdCardData.cm2ProfitDelta
-                    : comparisonPeriod === "last30"
-                        ? toNumber(biAlignedTotals?.cm2_profit_change_percentage)
-                        : backendCardDeltas.mtd_cm2_profit ?? null,
+                    : backendCardDeltas.mtd_cm2_profit ?? null,
 
             loading: !shouldShowDummyUi && (
                 isStickyGlobal
@@ -10551,8 +10556,8 @@ export default function DashboardPage() {
                     val,
                     shouldShowDummyUi
                         ? dummyStatData.cm2ProfitPct.current
-                        : useGlobalLast30Totals
-                            ? toNumber(biAlignedTotals?.total_current_profit_percentage)
+                        : comparisonPeriod === "last30"
+                            ? last30Cm2Metrics.currentMargin
                         : isStickyGlobal
                             ? stickyTableTotals.cm2MarginPct
                             : hasSelectedPeriodBiData
@@ -10565,8 +10570,8 @@ export default function DashboardPage() {
                     val,
                     shouldShowDummyUi
                         ? dummyStatData.cm2ProfitPct.previous
-                        : useGlobalLast30Totals
-                            ? toNumber(biAlignedTotals?.total_previous_profit_percentage)
+                        : comparisonPeriod === "last30"
+                            ? last30Cm2Metrics.previousMargin
                         : isStickyGlobal
                             ? stickyPreviousTotals.cm2MarginPct
                             : hasSelectedPeriodBiData
@@ -10705,6 +10710,13 @@ export default function DashboardPage() {
             return finalBarLabels.map((label) => Math.round(toNumber(totals[label])));
         }
 
+        if (comparisonPeriod === "last30") {
+            const totals = getPnlGraphValues(last30CurrentSkuTotal ?? {});
+            return finalBarLabels.map((label) => Math.round(convertToDisplayCurrency(
+                toNumber(totals[label]), platform === "global" ? "USD" : biSourceCurrency
+            )));
+        }
+
         if (platform === "global") {
             return finalBarLabels.map((label) =>
                 Math.round(toNumber(globalCurrentGraphValues[label]))
@@ -10720,6 +10732,10 @@ export default function DashboardPage() {
         finalBarLabels,
         globalCurrentGraphValues,
         valuesPatched,
+        comparisonPeriod,
+        last30CurrentSkuTotal,
+        convertToDisplayCurrency,
+        biSourceCurrency,
     ]);
 
     const globalPreviousGraphValues = useMemo(() => {
@@ -10808,6 +10824,13 @@ export default function DashboardPage() {
             return finalBarLabels.map((label) => Math.round(toNumber(totals[label])));
         }
 
+        if (comparisonPeriod === "last30") {
+            const totals = getPnlGraphValues(last30PreviousSkuTotal ?? {});
+            return finalBarLabels.map((label) => Math.round(convertToDisplayCurrency(
+                toNumber(totals[label]), platform === "global" ? "USD" : biSourceCurrency
+            )));
+        }
+
         if (platform === "global") {
             return finalBarLabels.map((label) =>
                 Math.round(toNumber(globalPreviousGraphValues[label]))
@@ -10823,6 +10846,10 @@ export default function DashboardPage() {
         finalBarLabels,
         globalPreviousGraphValues,
         prevValues,
+        comparisonPeriod,
+        last30PreviousSkuTotal,
+        convertToDisplayCurrency,
+        biSourceCurrency,
     ]);
 
     const finalAllValuesZero = shouldShowDummyUi ? false : pnlMarketplace
@@ -11968,19 +11995,29 @@ export default function DashboardPage() {
         : netSalesPieData;
 
     const marketplacePnlPies = useMemo(() => {
-        if (!pnlMarketplaceFinancials) return null;
-        const { current, previous } = pnlMarketplaceFinancials;
+        const isLast30 = comparisonPeriod === "last30";
+        if (!pnlMarketplaceFinancials && !isLast30) return null;
+        const current: any[] = pnlMarketplaceFinancials?.current ?? (platform === "global"
+            ? liveBiPayload?.skuwise_items_global
+            : liveBiPayload?.skuwise_items) ?? [];
+        const previous: any[] = pnlMarketplaceFinancials?.previous ?? (platform === "global"
+            ? liveBiPayload?.previous_skuwise_items_global
+            : liveBiPayload?.previous_skuwise_items) ?? [];
+        // Marketplace rows are already in display currency; rolling country/global rows are not.
+        const displayAmount = (amount: number) => pnlMarketplaceFinancials
+            ? amount
+            : convertToDisplayCurrency(amount, platform === "global" ? "USD" : biSourceCurrency);
         const skuKey = (row: any) => String(row?.sku ?? "").trim().toUpperCase();
-        const previousBySku = new Map(previous.map((row) => [skuKey(row), row]));
+        const previousBySku = new Map<string, any>(previous.map((row: any) => [skuKey(row), row]));
         const total = findSkuwiseTotalRow(current);
-        const products = current.filter((row) =>
-            row !== total && skuKey(row) && !row.isOthers && !row.isTotal
+        const products = current.filter((row: any) =>
+            row !== total && skuKey(row) && !["TOTAL", "GRAND_TOTAL", "TOTAL_SEGMENT"].includes(skuKey(row)) && !row.isOthers && !row.isTotal
         );
 
         const buildPie = (amount: (row: any) => number): Cm1PieSlice[] => {
-            const slices = products.map((row) => {
-                const value = amount(row);
-                const prevValue = amount(previousBySku.get(skuKey(row)));
+            const slices = products.map((row: any) => {
+                const value = displayAmount(amount(row));
+                const prevValue = displayAmount(amount(previousBySku.get(skuKey(row))));
                 return {
                     name: getSkuwiseDisplayProductName(row),
                     value,
@@ -12000,9 +12037,9 @@ export default function DashboardPage() {
         return {
             netSales: buildPie((row) => toNumber(row?.net_sales)),
             cm1: buildPie((row) => toNumber(row?.profit ?? row?.cm1_profit)),
-            cm2: buildPie((row) => toNumber(row?.cm2_profit ?? row?.total_cm2_profit)),
+            cm2: buildPie((row) => toNumber(row?.total_cm2_profit ?? row?.cm2_profit)),
         };
-    }, [pnlMarketplaceFinancials]);
+    }, [pnlMarketplaceFinancials, comparisonPeriod, platform, liveBiPayload, convertToDisplayCurrency, biSourceCurrency]);
 
 
 
@@ -13161,11 +13198,13 @@ export default function DashboardPage() {
                 : 0)
             : Number(prev?.cm2Profit ?? 0);
 
-    const rangeCm2ProfitPctCurrent = comparisonPeriod === "last30" && liveBiPayload?.last30_totals?.total_cm2_margins != null
-        ? toNumber(liveBiPayload.last30_totals.total_cm2_margins)
+    const rangeCm2ProfitPctCurrent = comparisonPeriod === "last30"
+        ? last30Cm2Metrics.currentMargin
         : toNumber(biSelectedRangeTotals?.current.cm2Margin ?? biAlignedTotals?.total_current_profit_percentage);
 
-    const rangeCm2ProfitPctPrevious = toNumber(biSelectedRangeTotals?.previous.cm2Margin ?? biAlignedTotals?.total_previous_profit_percentage);
+    const rangeCm2ProfitPctPrevious = comparisonPeriod === "last30"
+        ? last30Cm2Metrics.previousMargin
+        : toNumber(biSelectedRangeTotals?.previous.cm2Margin ?? biAlignedTotals?.total_previous_profit_percentage);
 
     const mtdCm2ProfitCurrentDisplay = shouldShowDummyUi
         ? dummyStatData.cm2Profit.current
@@ -13178,21 +13217,18 @@ export default function DashboardPage() {
     const mtdCm2ProfitDelta = shouldShowDummyUi
         ? dummyStatData.cm2Profit.deltaPct
         : comparisonPeriod === "last30"
-            ? last30DeltaPct(
-                liveBiPayload?.last30_totals?.total_cm2_profit ?? last30CurrentSkuTotal?.total_cm2_profit ?? biAlignedTotals?.total_current_profit_cm2,
-                biAlignedTotals?.total_previous_profit_cm2
-            )
+            ? last30Cm2Metrics.delta
         : backendCardDeltas.mtd_cm2_profit ?? null;
 
     const mtdCm2ProfitPctCurrent = shouldShowDummyUi
         ? dummyStatData.cm2ProfitPct.current
-        : hasSelectedPeriodBiData
+        : comparisonPeriod === "last30" || hasSelectedPeriodBiData
             ? rangeCm2ProfitPctCurrent
             : toNumber(backendDashboardMetric("cm2_profit").current_percentage);
 
     const mtdCm2ProfitPctPrevious = shouldShowDummyUi
         ? dummyStatData.cm2ProfitPct.previous
-        : hasSelectedPeriodBiData
+        : comparisonPeriod === "last30" || hasSelectedPeriodBiData
             ? rangeCm2ProfitPctPrevious
             : toNumber(backendDashboardMetric("cm2_profit").previous_percentage);
 

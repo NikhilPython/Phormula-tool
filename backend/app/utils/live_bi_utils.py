@@ -824,6 +824,7 @@ def totals_from_daily_series(daily_series):
         "quantity": s("quantity"),
         "net_sales": s("net_sales"),
         "product_sales": s("product_sales"),
+        "gross_sales": s("gross_sales"),
         "promotional_rebates": s("promotional_rebates"),
         "profit": s("profit"),
         "platform_fee": s("platform_fee"),
