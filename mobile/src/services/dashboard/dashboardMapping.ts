@@ -176,6 +176,7 @@ function cardMetricsFor(view: MtdView, response: MtdDashboardApiResponse) {
 export function mapMtdDashboard(
   view: MtdView,
   response: MtdDashboardApiResponse,
+  comparisonPeriod: "mtd" | "last30" = "mtd",
 ): MtdDashboardData {
   const period = response.countryPeriods?.[view] ?? {
     asOf: response.asOf,
@@ -207,6 +208,7 @@ export function mapMtdDashboard(
     ? (refreshDate < period.asOf ? refreshDate : period.asOf)
     : period.asOf;
   const metrics = cardMetricsFor(view, response);
+  const exactGlobalMtdMetrics = view === "global" && comparisonPeriod === "mtd";
   const aligned = response.liveBi?.[`aligned_totals_${view}`]
     ?? (globalSnapshot && view !== "global" ? {} : response.liveBi?.aligned_totals)
     ?? {};
@@ -224,13 +226,19 @@ export function mapMtdDashboard(
     const metric = metrics[definition.key] ?? {};
     const fallback = alignedFallback[definition.key] ?? {};
     const alignedValue = (key: unknown) => key == null ? undefined : aligned[String(key)];
-    const current = number(metric.current ?? alignedValue(fallback.current));
-    const previous = number(metric.previous ?? alignedValue(fallback.previous));
+    const current = exactGlobalMtdMetrics
+      ? number(metric.current)
+      : number(metric.current ?? alignedValue(fallback.current));
+    const previous = exactGlobalMtdMetrics
+      ? number(metric.previous)
+      : number(metric.previous ?? alignedValue(fallback.previous));
     return {
       label: definition.label,
       current: definition.key === "promotions" ? Math.abs(current) : current,
       previous: definition.key === "promotions" ? Math.abs(previous) : previous,
-      deltaPct: metric.change_percentage == null && alignedValue(fallback.delta) == null
+      deltaPct: exactGlobalMtdMetrics
+        ? number(metric.change_percentage)
+        : metric.change_percentage == null && alignedValue(fallback.delta) == null
         ? null
         : number(metric.change_percentage ?? alignedValue(fallback.delta)),
       borderColor: definition.color,
@@ -238,13 +246,13 @@ export function mapMtdDashboard(
       isPercent: "isPercent" in definition ? definition.isPercent : false,
       isUnits: definition.key === "units",
       currentPerUnit: "perUnit" in definition && definition.perUnit
-        ? number(metric.current_per_unit ?? alignedValue(fallback.currentPerUnit)) : undefined,
+        ? exactGlobalMtdMetrics ? number(metric.current_per_unit) : number(metric.current_per_unit ?? alignedValue(fallback.currentPerUnit)) : undefined,
       previousPerUnit: "perUnit" in definition && definition.perUnit
-        ? number(metric.previous_per_unit ?? alignedValue(fallback.previousPerUnit)) : undefined,
+        ? exactGlobalMtdMetrics ? number(metric.previous_per_unit) : number(metric.previous_per_unit ?? alignedValue(fallback.previousPerUnit)) : undefined,
       secondaryPct: "showPercentage" in definition && definition.showPercentage
-        ? number(metric.current_percentage ?? alignedValue(fallback.currentPct)) : undefined,
+        ? exactGlobalMtdMetrics ? number(metric.current_percentage) : number(metric.current_percentage ?? alignedValue(fallback.currentPct)) : undefined,
       secondaryPrevPct: "showPercentage" in definition && definition.showPercentage
-        ? number(metric.previous_percentage ?? alignedValue(fallback.previousPct)) : undefined,
+        ? exactGlobalMtdMetrics ? number(metric.previous_percentage) : number(metric.previous_percentage ?? alignedValue(fallback.previousPct)) : undefined,
       secondaryIsAbsolute: "absolute" in definition && definition.absolute,
     } satisfies StatCardData;
   });
@@ -345,8 +353,7 @@ export function mapMtdDashboard(
   };
 }
 
-/** Matches DashboardClient's Last 30 Days card precedence: current totals use
- * the Last 30 Days SKU grand total, while comparison values prefer aligned totals. */
+/** Matches DashboardClient's Last 30 Days card mapping for the selected scope. */
 export function mapLast30SalesDashboard(view: MtdView, response: MtdDashboardApiResponse, scope: MtdView = view): MtdDashboardData {
   const liveBi = response.last30Bi;
   if (!liveBi) return mapMtdDashboard(view, response);
@@ -355,7 +362,7 @@ export function mapLast30SalesDashboard(view: MtdView, response: MtdDashboardApi
     ? rows.find((row: Record<string, any>) => {
       const sku = String(row?.sku ?? "").trim().toUpperCase();
       const name = String(row?.product_name ?? "").trim().toLowerCase();
-      return ["TOTAL", "GRAND_TOTAL"].includes(sku) || name === "total" || name === "grand total";
+      return ["TOTAL", "GRAND_TOTAL"].includes(sku) || name === "total" || name === "grand total" || Boolean(row?.isTotal);
     }) as Record<string, any> | undefined
     : undefined;
   const current = findTotal(scope === "global"
@@ -369,44 +376,76 @@ export function mapLast30SalesDashboard(view: MtdView, response: MtdDashboardApi
     const result = Number(value);
     return Number.isFinite(result) ? result : 0;
   };
+  const globalSnapshotUk = response.snapshotView === "global" && scope === "uk";
+  const exchangeRate = n(response.transactions?.conversion?.rate ?? response.transactions?.skuwise_tables?.uk?.conversion_rate);
+  const money = (value: unknown) => n(value) * (globalSnapshotUk && exchangeRate > 0 ? exchangeRate : 1);
+  const set = (key: string, value: number) => { aligned[key] = value; };
   if (current) {
-    const units = n(current.total_quantity ?? current.quantity ?? current.net_quantity);
-    const netSales = n(current.net_sales);
-    const grossSales = n(current.gross_sales);
-    const advertising = n(current.total_advertising_cost ?? current.total_ads ?? current.advertising_total ?? current.ads_spend);
-    const cm2Profit = n(liveBi.last30_totals?.total_cm2_profit ?? current.total_cm2_profit ?? current.cm2_profit ?? alignedSource.total_current_profit_cm2);
-    const cm2Pct = n(liveBi.last30_totals?.total_cm2_margins ?? current.total_cm2_margins ?? alignedSource.total_current_profit_percentage);
-    const promotions = Math.abs(n(current.promotional_rebates ?? current.total_promotional_rebates));
-    const set = (key: string, value: number) => { aligned[key] = value; };
-    set("total_current_quantity", units);
-    set("total_current_net_sales", netSales);
-    set("total_current_net_sales_per_unit", n(current.net_sales_per_unit ?? (units ? netSales / units : 0)));
-    set("total_current_gross_sales", grossSales);
-    set("total_current_gross_sales_per_unit", n(current.gross_sales_per_unit ?? (units ? grossSales / units : 0)));
-    set("total_current_asp", n(current.asp ?? (units ? netSales / units : 0)));
-    set("total_current_advertising", advertising);
-    set("total_current_cost_of_ads_per_unit", n(current.cost_of_ads_per_unit ?? (units ? advertising / units : 0)));
-    set("total_current_tacos", n(current.tacos_total_advertising_cost_of_sale ?? (netSales ? advertising / netSales * 100 : 0)));
-    set("total_current_profit_cm2", cm2Profit);
-    set("total_current_profit_percentage", cm2Pct);
-    set("total_current_promotional_rebates", promotions);
-    set("total_current_promotional_rebates_percentage", n(current.total_promotional_rebates_percentage ?? current.promotional_rebates_percentage));
+    const previousOrAligned = (rowValue: unknown, alignedValue: unknown) => rowValue != null ? rowValue : alignedValue;
+    const units = n(current.total_quantity ?? current.net_quantity ?? current.quantity);
+    const previousUnits = n(previousOrAligned(previous?.total_quantity ?? previous?.net_quantity ?? previous?.quantity, alignedSource.total_previous_quantity));
+    const netSales = money(current.net_sales);
+    const previousNet = money(previousOrAligned(previous?.net_sales, alignedSource.total_previous_net_sales));
+    const grossSales = money(current.gross_sales);
+    const previousGross = money(previousOrAligned(previous?.gross_sales, alignedSource.total_previous_gross_sales));
+    const asp = money(current.asp ?? (units ? n(current.net_sales) / units : 0));
+    const previousAsp = money(previousOrAligned(previous?.asp, alignedSource.total_previous_asp));
+    const advertisingValue = scope === "global"
+      ? current.total_advertising_cost ?? current.advertising_total_final ?? current.total_ads ?? current.advertising_total ?? current.ads_spend
+      : current.total_advertising_cost ?? current.advertising_total_final ?? current.total_ads ?? current.advertising_fees ?? current.ads_spend;
+    const previousAdvertisingValue = scope === "global"
+      ? previous?.total_advertising_cost ?? previous?.advertising_total_final ?? previous?.total_ads ?? previous?.advertising_total ?? previous?.ads_spend
+      : previous?.total_advertising_cost ?? previous?.advertising_total_final ?? previous?.total_ads ?? previous?.advertising_fees ?? previous?.ads_spend;
+    const advertising = money(advertisingValue);
+    const previousAdvertising = money(previousOrAligned(
+      previousAdvertisingValue,
+      alignedSource.total_previous_advertising,
+    ));
+    const currentCm2Source = scope === "global" ? liveBi.last30_totals?.total_cm2_profit : undefined;
+    const previousCm2Source = scope === "global" ? liveBi.previous_last30_totals?.total_cm2_profit : undefined;
+    const cm2Profit = money(currentCm2Source ?? current.total_cm2_profit ?? current.cm2_profit ?? alignedSource.total_current_profit_cm2);
+    const previousCm2 = money(previousCm2Source ?? previous?.total_cm2_profit ?? previous?.cm2_profit ?? alignedSource.total_previous_profit_cm2);
+    const cm2Pct = netSales ? cm2Profit / netSales * 100 : n(current.total_cm2_margins ?? alignedSource.total_current_profit_percentage);
+    const previousCm2Pct = previousNet ? previousCm2 / previousNet * 100 : n(previous?.total_cm2_margins ?? alignedSource.total_previous_profit_percentage);
+    const tacos = n(current.tacos_total_advertising_cost_of_sale ?? (scope === "global" ? alignedSource.total_current_tacos : current.tacos ?? current.acos) ?? (n(current.net_sales) ? n(advertisingValue) / n(current.net_sales) * 100 : 0));
+    const previousTacos = n(previousOrAligned(previous?.tacos_total_advertising_cost_of_sale ?? (scope === "global" ? undefined : previous?.tacos ?? previous?.acos), alignedSource.total_previous_tacos));
+    const promotions = Math.abs(money(current.promotional_rebates));
+    const previousPromotions = Math.abs(money(previousOrAligned(previous?.promotional_rebates, alignedSource.total_previous_promotional_rebates)));
     const delta = (now: number, before: number) => before ? (now - before) / Math.abs(before) * 100 : 0;
-    const previousUnits = n(aligned.total_previous_quantity ?? previous?.total_quantity ?? previous?.quantity);
-    const previousNet = n(aligned.total_previous_net_sales ?? previous?.net_sales);
-    const previousGross = n(aligned.total_previous_gross_sales ?? previous?.gross_sales);
-    const previousAsp = n(aligned.total_previous_asp ?? previous?.asp);
-    const previousCm2 = n(aligned.total_previous_profit_cm2 ?? previous?.total_cm2_profit ?? previous?.cm2_profit);
-    const previousAdvertising = n(aligned.total_previous_advertising);
-    const previousTacos = n(aligned.total_previous_tacos ?? previous?.tacos_total_advertising_cost_of_sale);
-    const previousPromotions = n(aligned.total_previous_promotional_rebates);
+
+    set("total_current_quantity", units);
+    set("total_previous_quantity", previousUnits);
+    set("total_current_net_sales", netSales);
+    set("total_previous_net_sales", previousNet);
+    set("total_current_net_sales_per_unit", money(current.net_sales_per_unit ?? (units ? n(current.net_sales) / units : 0)));
+    set("total_previous_net_sales_per_unit", money(previous?.net_sales_per_unit ?? (previousUnits ? n(previous?.net_sales) / previousUnits : 0)));
+    set("total_current_gross_sales", grossSales);
+    set("total_previous_gross_sales", previousGross);
+    set("total_current_gross_sales_per_unit", money(current.gross_sales_per_unit ?? (units ? n(current.gross_sales) / units : 0)));
+    set("total_previous_gross_sales_per_unit", money(previous?.gross_sales_per_unit ?? (previousUnits ? n(previous?.gross_sales) / previousUnits : 0)));
+    set("total_current_asp", asp);
+    set("total_previous_asp", previousAsp);
+    set("total_current_advertising", advertising);
+    set("total_previous_advertising", previousAdvertising);
+    set("total_current_cost_of_ads_per_unit", units ? advertising / units : 0);
+    set("total_previous_cost_of_ads_per_unit", previousUnits ? previousAdvertising / previousUnits : 0);
+    set("total_current_tacos", tacos);
+    set("total_previous_tacos", previousTacos);
+    set("total_current_profit_cm2", cm2Profit);
+    set("total_previous_profit_cm2", previousCm2);
+    set("total_current_profit_percentage", cm2Pct);
+    set("total_previous_profit_percentage", previousCm2Pct);
+    set("total_current_promotional_rebates", promotions);
+    set("total_previous_promotional_rebates", previousPromotions);
+    set("total_current_promotional_rebates_percentage", Math.abs(n(current.promotional_rebates_percentage)));
+    set("total_previous_promotional_rebates_percentage", Math.abs(n(previous?.promotional_rebates_percentage)));
     set("units_change_percentage", delta(units, previousUnits));
     set("net_sales_change_percentage", delta(netSales, previousNet));
     set("gross_sales_change_percentage", delta(grossSales, previousGross));
-    set("asp_change_percentage", delta(n(current.asp ?? (units ? netSales / units : 0)), previousAsp));
+    set("asp_change_percentage", delta(asp, previousAsp));
     set("cm2_profit_change_percentage", delta(cm2Profit, previousCm2));
     set("advertising_change_percentage", delta(advertising, previousAdvertising));
-    set("tacos_change_percentage", delta(n(current.tacos_total_advertising_cost_of_sale ?? (netSales ? advertising / netSales * 100 : 0)), previousTacos));
+    set("tacos_change_percentage", delta(tacos, previousTacos));
     set("promotions_change_percentage", delta(promotions, previousPromotions));
   }
   const mapped = mapMtdDashboard(view, {
@@ -426,7 +465,7 @@ export function mapLast30SalesDashboard(view: MtdView, response: MtdDashboardApi
       aligned_totals: aligned,
       [`aligned_totals_${scope}`]: aligned,
     },
-  });
+  }, "last30");
   const dailySeries = liveBi.daily_series ?? {};
   const alignedDailySeries = liveBi.daily_series_aligned ?? dailySeries;
   const currentDailyRows = alignedDailySeries[`current_mtd_${scope}`]
