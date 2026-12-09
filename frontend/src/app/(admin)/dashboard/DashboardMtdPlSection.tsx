@@ -156,6 +156,7 @@ export default function DashboardMtdPlSection({
                                                 loading={!shouldShowDummyUi && loading}
                                                 allValuesZero={finalAllValuesZero}
                                                 previewMode={shouldShowDummyUi}
+                                                comparisonPeriod={comparisonPeriod}
                                             />
                                         </div>
                                     </div>

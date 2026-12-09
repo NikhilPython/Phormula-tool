@@ -6992,8 +6992,10 @@ def live_mtd_vs_previous(period_mode=None):
                 return 0.0
             return ((current_value - previous_value) / abs(previous_value)) * 100.0
 
-        total_current_gross_sales = float(curr_aligned_totals.get("product_sales", 0) or 0)
-        total_previous_gross_sales = float(prev_aligned_totals.get("product_sales", 0) or 0)
+        # product_sales is net of refunds in the previous-period daily series.
+        # Use the explicit shipment sales total for the Gross Sales card.
+        total_current_gross_sales = float(curr_aligned_totals.get("gross_sales", 0) or 0)
+        total_previous_gross_sales = float(prev_aligned_totals.get("gross_sales", 0) or 0)
         total_current_gross_sales_per_unit = (
             total_current_gross_sales / total_current_quantity
             if total_current_quantity

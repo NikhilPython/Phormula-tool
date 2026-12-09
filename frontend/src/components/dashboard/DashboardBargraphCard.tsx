@@ -15,6 +15,7 @@ type DashboardBargraphCardProps = {
   loading: boolean;
   allValuesZero?: boolean;
   previewMode?: boolean;
+  comparisonPeriod?: "mtd" | "last30";
 };
 
 const DashboardBargraphCard: React.FC<DashboardBargraphCardProps> = ({
@@ -29,6 +30,7 @@ const DashboardBargraphCard: React.FC<DashboardBargraphCardProps> = ({
   expanded = false,
   allValuesZero = false,
   previewMode = false,
+  comparisonPeriod = "mtd",
 }) => {
   const normalizedLabels = useMemo(() => labels ?? [], [labels]);
 
@@ -125,8 +127,8 @@ const prevColors = useMemo(() => {
               prevValues={chartPrevValues}
               colors={normalizedColors}
               prevColors={prevColors}
-              currentLabel={`${formattedMonthYear} MTD`}
-              prevLabel="Previous MTD"
+              currentLabel={comparisonPeriod === "last30" ? "Last 30 days" : `${formattedMonthYear} MTD`}
+              prevLabel={comparisonPeriod === "last30" ? "Previous 30 days" : "Previous MTD"}
               yTitle={`Amount (${currencySymbol})`}
               showPrev={expanded}
               showDeltaInTooltip
