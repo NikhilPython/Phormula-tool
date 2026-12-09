@@ -15,7 +15,8 @@ type ActionSnapshot = {
   error?: string | null;
 };
 
-type NotificationContextType = ActionSnapshot & {
+type NotificationContextType = Omit<ActionSnapshot, "viewAllHref"> & {
+  viewAllHref: string | null;
   resolvedItems: DashboardActionItem[];
   setActionTaken: (item: DashboardActionItem, taken: boolean) => void;
   verifyDashboardActions: (href: string, items: DashboardActionItem[], checks: string[], checkedAt: number, observations: ThresholdObservations) => void;
@@ -54,7 +55,7 @@ export function NotificationProvider({
 }) {
   const pathname = usePathname();
   const isDashboard = pathname === "/dashboard" || pathname?.startsWith("/live-dashboard/");
-  const isPreview = routeMonth === "NA" || routeYear === "NA";
+  const isPreview = routeMonth?.toUpperCase() === "NA" || routeYear?.toUpperCase() === "NA";
   const [dashboard, setDashboard] = useState<(ActionSnapshot & { pathname: string }) | null>(null);
   const [standalone, setStandalone] = useState<(ActionSnapshot & { scope: string }) | null>(null);
   const requestRef = useRef<AbortController | null>(null);
@@ -149,14 +150,14 @@ export function NotificationProvider({
 
   const value = useMemo(() => ({
     ...displayActionHistory(snapshot?.items ?? EMPTY_ITEMS, history),
-    viewAllHref: activeHref,
+    viewAllHref: isPreview ? null : activeHref,
     loading: snapshot?.loading ?? false,
     error: snapshot?.error,
     publishDashboardActions,
     verifyDashboardActions,
     setActionTaken,
     refreshNotifications,
-  }), [snapshot, history, activeHref, publishDashboardActions, verifyDashboardActions, setActionTaken, refreshNotifications]);
+  }), [snapshot, history, activeHref, isPreview, publishDashboardActions, verifyDashboardActions, setActionTaken, refreshNotifications]);
 
   return <NotificationContext.Provider value={value}>{children}</NotificationContext.Provider>;
 }

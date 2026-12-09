@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useHomeCurrencyFromProfile } from "@/lib/utils/useHomeCurrencyFromProfile";
+import { PreviewLockedSection } from "@/app/(admin)/dashboard/DashboardAccessPanels";
 
 type CostKey =
   | "cogs"
@@ -165,6 +166,20 @@ const emptyCosts = (): CostInputs => ({
   otherFees: 0,
   shipping: 0,
 });
+
+const PREVIEW_HISTORY: HistoricalData = {
+  rows: [],
+  monthLabel: "March 2026",
+  units: 1200,
+  sales: 30000,
+  totalAds: 3600,
+  netTaxes: 900,
+  netCredits: 200,
+  costAmounts: { ...emptyCosts(), amazonFees: 7200 },
+  otherCharges: 1200,
+  sourceAvailable: true,
+};
+
 function costAmountsFromRow(row: Record<string, unknown>, isUkFormula: boolean, isUsFormula: boolean) {
   const cogs = readField(row, ["cost_of_unit_sold", "cogs", "cost_of_goods_sold", "product_cost"]);
   const directAmazon = readField(row, ["amazon_fee", "amazon_fees", "amazon_expense", "marketplace_fees"]);
@@ -468,37 +483,70 @@ export default function WhatIfSimulatorClient() {
   const countryName = decodeURIComponent(String(params?.countryName ?? "global"));
   const month = decodeURIComponent(String(params?.month ?? ""));
   const year = String(params?.year ?? "");
+  const isPreviewMode = month.toUpperCase() === "NA" && year.toUpperCase() === "NA";
+
+  return (
+    <WhatIfSimulator
+      key={isPreviewMode ? "preview" : "live"}
+      countryName={countryName}
+      month={month}
+      year={year}
+      isPreviewMode={isPreviewMode}
+    />
+  );
+}
+
+function WhatIfSimulator({
+  countryName,
+  month,
+  year,
+  isPreviewMode,
+}: {
+  countryName: string;
+  month: string;
+  year: string;
+  isPreviewMode: boolean;
+}) {
+  const router = useRouter();
   const previous = useMemo(() => previousMonth(month, year), [month, year]);
   const previousMonthName = previous?.month;
   const previousYear = previous?.year;
   const { profileHomeCurrency } = useHomeCurrencyFromProfile();
-  const country = countryName.toLowerCase();
-  const currency = country === "global"
+  const country = isPreviewMode ? "global" : countryName.toLowerCase();
+  const currency = isPreviewMode ? "USD" : country === "global"
     ? String(profileHomeCurrency || "USD").toUpperCase()
     : country === "india" ? "INR" : ["uk", "gb", "united kingdom"].includes(country) ? "GBP" : ["eu", "europe"].includes(country) ? "EUR" : country === "ca" ? "CAD" : "USD";
 
-  const [loading, setLoading] = useState(true);
+  const previewHistory = isPreviewMode ? PREVIEW_HISTORY : null;
+  const [loading, setLoading] = useState(!isPreviewMode);
   const [error, setError] = useState("");
-  const [history, setHistory] = useState<HistoricalData | null>(null);
+  const [history, setHistory] = useState<HistoricalData | null>(previewHistory);
   const [historicalMonths, setHistoricalMonths] = useState<HistoricalData[]>([]);
-  const [benchmarkLoading, setBenchmarkLoading] = useState(true);
+  const [benchmarkLoading, setBenchmarkLoading] = useState(!isPreviewMode);
   const [benchmarkError, setBenchmarkError] = useState("");
   const [inventoryPosition, setInventoryPosition] = useState<InventoryPosition | null>(null);
   const [inventoryLoading, setInventoryLoading] = useState(false);
   const [inventoryError, setInventoryError] = useState("");
-  const [overallInput, setOverallInput] = useState<ScenarioInput>({ units: 0, asp: 0 });
+  const [overallInput, setOverallInput] = useState<ScenarioInput>({
+    units: previewHistory?.units ?? 0,
+    asp: previewHistory ? previewHistory.sales / previewHistory.units : 0,
+  });
   const [changedInputs, setChangedInputs] = useState<Record<keyof ScenarioInput, boolean>>({ units: false, asp: false });
   const [inputDirections, setInputDirections] = useState<Record<keyof ScenarioInput, SliderDirection>>({ units: null, asp: null });
-  const [targetTacosGoal, setTargetTacosGoal] = useState("");
+  const [targetTacosGoal, setTargetTacosGoal] = useState(
+    previewHistory ? ((previewHistory.totalAds / previewHistory.sales) * 100).toFixed(2) : "",
+  );
   const [targetTacosChanged, setTargetTacosChanged] = useState(false);
-  const [additionalExpense, setAdditionalExpense] = useState(0);
+  const [additionalExpense, setAdditionalExpense] = useState(previewHistory?.otherCharges ?? 0);
   const [additionalExpenseChanged, setAdditionalExpenseChanged] = useState(false);
-  const [overallCosts, setOverallCosts] = useState<CostInputs>(emptyCosts());
+  const [overallCosts, setOverallCosts] = useState<CostInputs>(() => previewHistory?.costAmounts ?? emptyCosts());
   const [aiInsight, setAiInsight] = useState<AiScenarioInsight | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState("");
 
   useEffect(() => {
+    if (isPreviewMode) return;
+
     if (!previousMonthName || previousYear === undefined || !Number.isFinite(previousYear)) {
       setLoading(false);
       setHistory(null);
@@ -648,7 +696,7 @@ export default function WhatIfSimulatorClient() {
     };
     void load();
     return () => controller.abort();
-  }, [country, month, year, previousMonthName, previousYear, profileHomeCurrency]);
+  }, [country, month, year, isPreviewMode, previousMonthName, previousYear, profileHomeCurrency]);
 
   const calculateProfit = (
     sales: number,
@@ -819,6 +867,8 @@ export default function WhatIfSimulatorClient() {
   };
 
   const generateAiAnalysis = async () => {
+    if (isPreviewMode) return;
+
     setAiLoading(true);
     setAiError("");
     const requestSignature = scenarioSignature;
@@ -901,8 +951,8 @@ export default function WhatIfSimulatorClient() {
               <p className="mt-2 max-w-3xl text-sm text-charcoal-500">Set units, ASP, Target TACoS and any additional expense.</p>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm shadow-sm">
-              <span className="text-charcoal-400">Historical baseline</span>
-              <p className="mt-0.5 font-semibold text-charcoal-500">{history?.monthLabel ?? (previous ? `${previous.month} ${previous.year}` : "Previous month")} · {countryName.toUpperCase()}</p>
+              <span className="text-charcoal-400">{isPreviewMode ? "Sample baseline" : "Historical baseline"}</span>
+              <p className="mt-0.5 font-semibold text-charcoal-500">{history?.monthLabel ?? (previous ? `${previous.month} ${previous.year}` : "Previous month")} · {country.toUpperCase()}</p>
             </div>
           </div>
         </div>
@@ -910,163 +960,171 @@ export default function WhatIfSimulatorClient() {
         {error && <div className="mx-5 mt-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 md:mx-7">{error} The simulator will use zero historical cost assumptions until previous-month data loads.</div>}
         {!error && !loading && history && !history.sourceAvailable && <div className="mx-5 mt-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 md:mx-7">No previous-month data was found, so historical cost assumptions are zero.</div>}
 
-        <div className="space-y-5 p-4 md:p-6">
-          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-            <div><h2 className="font-semibold text-charcoal-500">Scenario inputs</h2><p className="mt-1 text-xs text-charcoal-400">Use sliders or enter exact values. Historical comparisons appear in scenario insights after you change an input.</p></div>
-            {loading && <p className="text-sm text-slate-500">Loading previous-month values…</p>}
-          </div>
-
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            <RangeSlider
-              label="Units"
-              value={overallInput.units}
-              baseline={history?.units ?? 0}
-              max={unitsSliderMax}
-              step={1}
-              format={formatNumber}
-              accent="border-[#FDD36F]"
-              onChange={(value) => updateOverallInput("units", value)}
-            />
-            <RangeSlider
-              label="ASP"
-              value={overallInput.asp}
-              baseline={baselineAsp}
-              max={aspSliderMax}
-              step={0.01}
-              format={(value) => formatCurrency(value, currency, 2)}
-              currencyPrefix={currency}
-              accent="border-[#B75A5A]"
-              onChange={(value) => updateOverallInput("asp", value)}
-            />
-            <RangeSlider
-              label="Target TACoS"
-              value={targetTacosGoalValue ?? 0}
-              baseline={baselineTargetTacos}
-              max={tacosSliderMax}
-              step={0.01}
-              format={(value) => `${value.toFixed(2)}%`}
-              suffix="%"
-              accent="border-[#3A8EA4]"
-              onChange={(value) => {
-                setTargetTacosGoal(value > 0 ? value.toFixed(2) : "0");
-                setTargetTacosChanged(true);
-                setAiError("");
-              }}
-            />
-            <RangeSlider
-              label="Additional expense"
-              value={additionalExpense}
-              baseline={baselineAdditionalExpense}
-              max={additionalExpenseSliderMax}
-              step={1}
-              format={(value) => formatCurrency(value, currency)}
-              currencyPrefix={currency}
-              accent="border-[#B8C78C]"
-              onChange={(value) => {
-                setAdditionalExpense(Math.round(value));
-                setAdditionalExpenseChanged(true);
-                setAiError("");
-              }}
-            />
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <MetricCard label="Projected sales" value={formatCurrency(result.sales, currency)} hint={`${formatNumber(result.units)} units × ASP`} accent="border-[#75BBDA]" />
-            <MetricCard label="Ads budget" value={formatCurrency(adsBudget, currency)} hint="Projected sales × Target TACoS" accent="border-[#C49466]" />
-            <MetricCard
-              label="Projected CM1"
-              value={
-                <span className="flex items-baseline flex-wrap gap-1.5">
-                  <span>{formatCurrency(result.cm1, currency)}</span>
-                  <span className="text-xs font-normal text-slate-500">
-                    ({cm1Margin.toFixed(1)}%)
-                  </span>
-                </span>
-              }
-              hint="Sales − prev. Amazon fees − net taxes − net credits"
-              accent="border-[#7B9A6D]"
-            />
-            <MetricCard
-              label="Projected CM2"
-              value={
-                <span className="flex items-baseline flex-wrap gap-1.5">
-                  <span>{formatCurrency(result.cm2, currency)}</span>
-                  <span className="text-xs font-normal text-slate-500">
-                    ({margin.toFixed(1)}%)
-                  </span>
-                </span>
-              }
-              hint="CM1 − ads budget − additional expense"
-              accent="border-[#B8C78C]"
-            />
-          </div>
-
-          {scenarioInputsChanged && (
-            <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-              <h2 className="font-semibold text-charcoal-500">Scenario insights</h2>
-              <p className="mt-1 text-xs text-charcoal-400">How your changed inputs compare with past results and affect this projection.</p>
-              {scenarioInsightsLoading
-                ? <p className="mt-4 text-sm text-slate-500">Comparing this scenario with your past results…</p>
-                : <ul className="mt-4 list-disc space-y-2 pl-5 text-sm leading-6 text-charcoal-500">
-                  {scenarioInsightPoints.map((point, index) => <li key={`${index}-${point}`}>{point}</li>)}
-                </ul>}
-            </section>
-          )}
-
-          <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <PreviewLockedSection
+          enabled={isPreviewMode}
+          title="Preview Mode"
+          description="This simulator shows sample data. Complete your profile and connect your Amazon account to run scenarios with your business data."
+          buttonText="Complete Setup"
+          onAction={() => router.push(`/profile/${encodeURIComponent(countryName)}/NA/NA`)}
+        >
+          <fieldset disabled={isPreviewMode} className="min-w-0 space-y-5 border-0 p-4 md:p-6">
             <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-              <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="font-semibold text-charcoal-500">AI scenario analysis</h2>
-                  <span className="rounded-full bg-[#F8EDCE] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#37455F]">AI</span>
-                </div>
-                <p className="mt-1 text-xs text-charcoal-400">Get an explanation of this projection compared with the previous-month baseline.</p>
-              </div>
-              <button
-                type="button"
-                onClick={generateAiAnalysis}
-                disabled={aiLoading || loading}
-                className="inline-flex min-w-[170px] items-center justify-center rounded-lg bg-[#37455F] px-4 py-2.5 text-sm font-semibold text-[#F8EDCE] shadow-sm transition hover:bg-[#2F3B52] focus:outline-none focus:ring-2 focus:ring-[#5EA68E] focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
-              >
-                {aiLoading ? "Analyzing scenario…" : aiInsightIsCurrent ? "Refresh AI analysis" : "Generate AI analysis"}
-              </button>
+              <div><h2 className="font-semibold text-charcoal-500">Scenario inputs</h2><p className="mt-1 text-xs text-charcoal-400">Use sliders or enter exact values. Historical comparisons appear in scenario insights after you change an input.</p></div>
+              {loading && <p className="text-sm text-slate-500">Loading previous-month values…</p>}
             </div>
-            {aiError && <p role="alert" className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{aiError}</p>}
-            {aiLoading && <p className="mt-4 text-sm text-charcoal-500">AI is reviewing the current units, ASP, ad budget and projected CM2…</p>}
-            {aiInsightIsCurrent && <p className="mt-4 whitespace-pre-line text-sm leading-6 text-charcoal-500">{aiInsight?.text}</p>}
-            {!aiLoading && aiInsight && !aiInsightIsCurrent && <p className="mt-4 text-sm text-charcoal-400">Inputs changed. Generate a fresh AI analysis for this scenario.</p>}
-            {!aiLoading && !aiInsight && !aiError && <p className="mt-4 text-sm text-charcoal-400">AI will explain the projected CM2 and margin movement and share up to two practical observations.</p>}
-            <p className="mt-3 text-[11px] text-slate-400">CM1 and CM2 figures above come from the simulator formulas; AI only explains the results.</p>
-          </section>
 
-          {/* <section className="rounded-2xl border border-slate-200 bg-white p-5">
-            <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
-              <div>
-                <h2 className="font-semibold text-slate-900">Scenario outlook</h2>
-                <p className="mt-1 text-xs text-slate-500">Projected CM2 compared with {history?.monthLabel ?? "the previous-month baseline"}.</p>
-              </div>
-              <div className={`text-sm font-semibold ${cm2Change >= 0 ? "text-emerald-700" : "text-rose-600"}`}>
-                {cm2Change >= 0 ? "+" : "−"}{formatCurrency(Math.abs(cm2Change), currency)} CM2 · {marginChange >= 0 ? "+" : "−"}{Math.abs(marginChange).toFixed(1)} pp margin
-              </div>
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+              <RangeSlider
+                label="Units"
+                value={overallInput.units}
+                baseline={history?.units ?? 0}
+                max={unitsSliderMax}
+                step={1}
+                format={formatNumber}
+                accent="border-[#FDD36F]"
+                onChange={(value) => updateOverallInput("units", value)}
+              />
+              <RangeSlider
+                label="ASP"
+                value={overallInput.asp}
+                baseline={baselineAsp}
+                max={aspSliderMax}
+                step={0.01}
+                format={(value) => formatCurrency(value, currency, 2)}
+                currencyPrefix={currency}
+                accent="border-[#B75A5A]"
+                onChange={(value) => updateOverallInput("asp", value)}
+              />
+              <RangeSlider
+                label="Target TACoS"
+                value={targetTacosGoalValue ?? 0}
+                baseline={baselineTargetTacos}
+                max={tacosSliderMax}
+                step={0.01}
+                format={(value) => `${value.toFixed(2)}%`}
+                suffix="%"
+                accent="border-[#3A8EA4]"
+                onChange={(value) => {
+                  setTargetTacosGoal(value > 0 ? value.toFixed(2) : "0");
+                  setTargetTacosChanged(true);
+                  setAiError("");
+                }}
+              />
+              <RangeSlider
+                label="Additional expense"
+                value={additionalExpense}
+                baseline={baselineAdditionalExpense}
+                max={additionalExpenseSliderMax}
+                step={1}
+                format={(value) => formatCurrency(value, currency)}
+                currencyPrefix={currency}
+                accent="border-[#B8C78C]"
+                onChange={(value) => {
+                  setAdditionalExpense(Math.round(value));
+                  setAdditionalExpenseChanged(true);
+                  setAiError("");
+                }}
+              />
             </div>
-            <div className="mt-5 space-y-4">
-              {[
-                { label: history?.monthLabel ?? "Previous-month baseline", value: baselineProfit.cm2, color: "bg-slate-300" },
-                { label: "Current scenario", value: result.cm2, color: result.cm2 >= 0 ? "bg-[#5EA68E]" : "bg-rose-400" },
-              ].map((item) => (
-                <div key={item.label}>
-                  <div className="mb-1.5 flex justify-between gap-3 text-xs">
-                    <span className="text-slate-600">{item.label}</span>
-                    <strong className="text-slate-800">{formatCurrency(item.value, currency)}</strong>
+
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <MetricCard label="Projected sales" value={formatCurrency(result.sales, currency)} hint={`${formatNumber(result.units)} units × ASP`} accent="border-[#75BBDA]" />
+              <MetricCard label="Ads budget" value={formatCurrency(adsBudget, currency)} hint="Projected sales × Target TACoS" accent="border-[#C49466]" />
+              <MetricCard
+                label="Projected CM1"
+                value={
+                  <span className="flex items-baseline flex-wrap gap-1.5">
+                    <span>{formatCurrency(result.cm1, currency)}</span>
+                    <span className="text-xs font-normal text-slate-500">
+                      ({cm1Margin.toFixed(1)}%)
+                    </span>
+                  </span>
+                }
+                hint="Sales − prev. Amazon fees − net taxes − net credits"
+                accent="border-[#7B9A6D]"
+              />
+              <MetricCard
+                label="Projected CM2"
+                value={
+                  <span className="flex items-baseline flex-wrap gap-1.5">
+                    <span>{formatCurrency(result.cm2, currency)}</span>
+                    <span className="text-xs font-normal text-slate-500">
+                      ({margin.toFixed(1)}%)
+                    </span>
+                  </span>
+                }
+                hint="CM1 − ads budget − additional expense"
+                accent="border-[#B8C78C]"
+              />
+            </div>
+
+            {scenarioInputsChanged && (
+              <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                <h2 className="font-semibold text-charcoal-500">Scenario insights</h2>
+                <p className="mt-1 text-xs text-charcoal-400">How your changed inputs compare with past results and affect this projection.</p>
+                {scenarioInsightsLoading
+                  ? <p className="mt-4 text-sm text-slate-500">Comparing this scenario with your past results…</p>
+                  : <ul className="mt-4 list-disc space-y-2 pl-5 text-sm leading-6 text-charcoal-500">
+                    {scenarioInsightPoints.map((point, index) => <li key={`${index}-${point}`}>{point}</li>)}
+                  </ul>}
+              </section>
+            )}
+
+            <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="font-semibold text-charcoal-500">AI scenario analysis</h2>
+                    <span className="rounded-full bg-[#F8EDCE] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#37455F]">AI</span>
                   </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-                    <div className={`h-full rounded-full ${item.color}`} style={{ width: `${Math.abs(item.value) / comparisonMax * 100}%` }} />
-                  </div>
+                  <p className="mt-1 text-xs text-charcoal-400">Get an explanation of this projection compared with the previous-month baseline.</p>
                 </div>
-              ))}
-            </div>
-          </section> */}
-        </div>
+                <button
+                  type="button"
+                  onClick={generateAiAnalysis}
+                  disabled={aiLoading || loading}
+                  className="inline-flex min-w-[170px] items-center justify-center rounded-lg bg-[#37455F] px-4 py-2.5 text-sm font-semibold text-[#F8EDCE] shadow-sm transition hover:bg-[#2F3B52] focus:outline-none focus:ring-2 focus:ring-[#5EA68E] focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
+                >
+                  {aiLoading ? "Analyzing scenario…" : aiInsightIsCurrent ? "Refresh AI analysis" : "Generate AI analysis"}
+                </button>
+              </div>
+              {aiError && <p role="alert" className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{aiError}</p>}
+              {aiLoading && <p className="mt-4 text-sm text-charcoal-500">AI is reviewing the current units, ASP, ad budget and projected CM2…</p>}
+              {aiInsightIsCurrent && <p className="mt-4 whitespace-pre-line text-sm leading-6 text-charcoal-500">{aiInsight?.text}</p>}
+              {!aiLoading && aiInsight && !aiInsightIsCurrent && <p className="mt-4 text-sm text-charcoal-400">Inputs changed. Generate a fresh AI analysis for this scenario.</p>}
+              {!aiLoading && !aiInsight && !aiError && <p className="mt-4 text-sm text-charcoal-400">AI will explain the projected CM2 and margin movement and share up to two practical observations.</p>}
+              <p className="mt-3 text-[11px] text-slate-400">CM1 and CM2 figures above come from the simulator formulas; AI only explains the results.</p>
+            </section>
+
+            {/* <section className="rounded-2xl border border-slate-200 bg-white p-5">
+              <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
+                <div>
+                  <h2 className="font-semibold text-slate-900">Scenario outlook</h2>
+                  <p className="mt-1 text-xs text-slate-500">Projected CM2 compared with {history?.monthLabel ?? "the previous-month baseline"}.</p>
+                </div>
+                <div className={`text-sm font-semibold ${cm2Change >= 0 ? "text-emerald-700" : "text-rose-600"}`}>
+                  {cm2Change >= 0 ? "+" : "−"}{formatCurrency(Math.abs(cm2Change), currency)} CM2 · {marginChange >= 0 ? "+" : "−"}{Math.abs(marginChange).toFixed(1)} pp margin
+                </div>
+              </div>
+              <div className="mt-5 space-y-4">
+                {[
+                  { label: history?.monthLabel ?? "Previous-month baseline", value: baselineProfit.cm2, color: "bg-slate-300" },
+                  { label: "Current scenario", value: result.cm2, color: result.cm2 >= 0 ? "bg-[#5EA68E]" : "bg-rose-400" },
+                ].map((item) => (
+                  <div key={item.label}>
+                    <div className="mb-1.5 flex justify-between gap-3 text-xs">
+                      <span className="text-slate-600">{item.label}</span>
+                      <strong className="text-slate-800">{formatCurrency(item.value, currency)}</strong>
+                    </div>
+                    <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+                      <div className={`h-full rounded-full ${item.color}`} style={{ width: `${Math.abs(item.value) / comparisonMax * 100}%` }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section> */}
+          </fieldset>
+        </PreviewLockedSection>
       </section>
     </div>
   );

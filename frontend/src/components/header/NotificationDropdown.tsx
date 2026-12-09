@@ -36,7 +36,7 @@ export default function NotificationDropdown({
   resolvedItems: DashboardActionItem[];
   loading: boolean;
   error?: string | null;
-  viewAllHref: string;
+  viewAllHref: string | null;
   isOpen: boolean;
   onToggle: (event: MouseEvent<HTMLElement>) => void;
   onClose: () => void;
@@ -118,17 +118,19 @@ export default function NotificationDropdown({
           </p>
         )}
 
-        <Link
-          href={viewAllHref}
-          onClick={(event) => {
-            setSeenIds((previous) => new Set([...previous, ...notifications.map(statusKey)]));
-            openActionItemsOnCurrentPage(event, viewAllHref);
-            onClose();
-          }}
-          className="block shrink-0 border-t border-slate-200 px-4 py-3 text-center text-sm font-semibold text-[#087764] hover:bg-slate-50 dark:border-slate-700 dark:text-[#8ED6C5] dark:hover:bg-slate-800"
-        >
-          View all
-        </Link>
+        {viewAllHref && (
+          <Link
+            href={viewAllHref}
+            onClick={(event) => {
+              setSeenIds((previous) => new Set([...previous, ...notifications.map(statusKey)]));
+              openActionItemsOnCurrentPage(event, viewAllHref);
+              onClose();
+            }}
+            className="block shrink-0 border-t border-slate-200 px-4 py-3 text-center text-sm font-semibold text-[#087764] hover:bg-slate-50 dark:border-slate-700 dark:text-[#8ED6C5] dark:hover:bg-slate-800"
+          >
+            View all
+          </Link>
+        )}
       </Dropdown>
     </div>
   );
