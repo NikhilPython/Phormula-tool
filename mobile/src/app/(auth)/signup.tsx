@@ -9,6 +9,7 @@ import {
     ScrollView,
 } from "react-native";
 import { Text, TextInput } from "../../components/typography";
+import Heading from "../../components/ui/Heading";
 import { Link } from "expo-router";
 
 export default function SignUpScreen() {
@@ -49,7 +50,7 @@ export default function SignUpScreen() {
                 keyboardShouldPersistTaps="handled"
             >
                 <Text style={styles.brand}>PHORMULA</Text>
-                <Text style={styles.heading}>Create Account</Text>
+                <Heading variant="auth">Create Account</Heading>
                 <Text style={styles.subtitle}>
                     Get started with your Phormula business dashboard.
                 </Text>
@@ -129,11 +130,6 @@ const styles = StyleSheet.create({
         fontWeight: "800",
         letterSpacing: 2,
         marginBottom: 28,
-    },
-    heading: {
-        fontSize: 29,
-        fontWeight: "700",
-        color: "#25332E",
     },
     subtitle: {
         color: "#7B8580",

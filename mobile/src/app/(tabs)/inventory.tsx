@@ -1,11 +1,12 @@
 import React from "react";
 import { View, StyleSheet } from "react-native";
 import { Text } from "../../components/typography";
+import Heading from "../../components/ui/Heading";
 
 export default function InventoryScreen() {
   return (
     <View style={styles.container}>
-      <Text style={styles.heading}>Inventory</Text>
+      <Heading variant="screen">Inventory</Heading>
       <Text style={styles.subtitle}>
         Your inventory overview will appear here.
       </Text>
@@ -19,11 +20,6 @@ const styles = StyleSheet.create({
     backgroundColor: "#F7F9F8",
     padding: 24,
     paddingTop: 55,
-  },
-  heading: {
-    fontSize: 28,
-    fontWeight: "700",
-    color: "#25332E",
   },
   subtitle: {
     color: "#7B8580",

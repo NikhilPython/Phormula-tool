@@ -4,6 +4,7 @@ frontend/public/infinitysmall.mov
 *.gif
 *.mov
 *.mp4
+!mobile/assets/images/infinityNew.gif
 
 # Env & secrets
 .env

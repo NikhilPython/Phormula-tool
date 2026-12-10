@@ -1,16 +1,12 @@
 import { Redirect } from "expo-router";
-import { ActivityIndicator, View } from "react-native";
 import { useAuth } from "../services/auth/AuthContext";
+import Loader from "../components/ui/Loader";
 
 export default function Index() {
   const { token, loading } = useAuth();
 
   if (loading) {
-    return (
-      <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
-        <ActivityIndicator color="#5EA68E" size="large" />
-      </View>
-    );
+    return <Loader fullscreen label="Loading your session…" />;
   }
 
   return token ? (

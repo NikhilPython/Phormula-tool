@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, PanResponder, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
+import { PanResponder, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 import Svg, { Circle, ClipPath, Defs, G, Path, Rect, Text as SvgText } from "react-native-svg";
 import { Text } from "../typography";
+import Heading from "../ui/Heading";
+import Loader from "../ui/Loader";
 import SegmentedToggle from "../ui/SegmentedToggle";
 import { COLORS } from "../../constants/colors";
 import { API_BASE_URL } from "../../constants/config";
@@ -89,18 +91,36 @@ export default function InventoryInsights({ token, view, globalCountry, onGlobal
   }, [selected.inv]);
   const isSplit = rows.some((r) => get(r, "inv-age-0-to-90-days") + get(r, "inv-age-91-to-180-days") > 0);
   const donut = useMemo(() => {
-    const summary = selected.inv?.inventory_age_summary?.columns;
-    if (summary && Object.keys(summary).length) {
-      const getSummary = (key: string) => n(summary[key]?.total ?? summary[key]);
-      const source = isSplit ? [
-        ["0–90 Days", getSummary("inv-age-0-to-90-days"), "#7B9A6D"], ["91–180 Days", getSummary("inv-age-91-to-180-days"), "#FDD36F"],
-      ] : [["0–180 Days", getSummary("inv-age-0-to-180-days"), "#7B9A6D"]];
-      return [...source, ["181–270 Days", getSummary("inv-age-181-to-270-days"), "#ED9F50"], ["271–365 Days", getSummary("inv-age-271-to-365-days"), "#C49466"], ["365+ Days", getSummary("inv-age-365-plus-days"), "#B75A5A"], ["Unsellable", getSummary("unfulfillable-quantity"), "#3A8EA4"]] as Array<[string, number, string]>;
-    }
-    const sum = (key: string) => rows.reduce((a, r) => a + get(r, key), 0);
-    return (isSplit ? [["0–90 Days", sum("inv-age-0-to-90-days"), "#7B9A6D"], ["91–180 Days", sum("inv-age-91-to-180-days"), "#FDD36F"]] : [["0–180 Days", sum("inv-age-0-to-180-days"), "#7B9A6D"]]).concat([["181–270 Days", sum("inv-age-181-to-270-days"), "#ED9F50"], ["271–365 Days", sum("inv-age-271-to-365-days"), "#C49466"], ["365+ Days", sum("inv-age-365-plus-days"), "#B75A5A"], ["Unsellable", sum("unfulfillable-quantity"), "#3A8EA4"]] as any);
+    const age = selected.inv?.inventory_age_summary;
+    const columns = age?.columns ?? {};
+    const value = (key: string) => age
+      ? n(columns[key]?.total)
+      : rows.reduce((sum, row) => sum + get(row, key), 0);
+    const firstRowValue = (row: Row, keys: string[]) => {
+      for (const key of keys) if (row?.[key] !== undefined && row?.[key] !== null && row?.[key] !== "") return n(row[key]);
+      return 0;
+    };
+    const unfulfillable = age
+      ? n(age?.unfulfillable_total ?? age?.total_units_summary?.unfulfillable?.total)
+      : rows.reduce((sum, row) => sum + firstRowValue(row, ["Unsellable Inventory FBA", "Unsellable FBA", "unfulfillable-quantity", "unfulfillable_quantity", "Unfulfillable Units"]) + firstRowValue(row, ["Unsellable Inventory AWD", "Unsellable AWD", "unsellable_awd", "unfulfillable_awd"]), 0);
+    const sellable = n(age?.sellable_total ?? age?.total_units_summary?.sellable?.total);
+    const firstPositive = (...values: number[]) => values.find((candidate) => candidate > 0) ?? 0;
+    const summaryTotal = firstPositive(n(age?.percentage_base_total), n(age?.total), sellable + unfulfillable);
+    const splitFirst180 = age
+      ? value("inv-age-0-to-90-days") > 0 || value("inv-age-91-to-180-days") > 0
+      : isSplit;
+    const ageBuckets = splitFirst180
+      ? [["0–90 Days", "inv-age-0-to-90-days", "#7B9A6D"], ["91–180 Days", "inv-age-91-to-180-days", "#FDD36F"]]
+      : [["0–180 Days", "inv-age-0-to-180-days", "#7B9A6D"]];
+    const definitions = [...ageBuckets, ["181–270 Days", "inv-age-181-to-270-days", "#ED9F50"], ["271–365 Days", "inv-age-271-to-365-days", "#C49466"], ["365+ Days", "inv-age-365-plus-days", "#B75A5A"]];
+    const computedTotal = definitions.reduce((sum, item) => sum + value(item[1]), 0) + unfulfillable;
+    const finalTotal = firstPositive(computedTotal, summaryTotal);
+    const items = definitions.map(([bucket, column, color]) => ({ bucket, units: value(column), color, percentageShare: finalTotal > 0 ? value(column) / finalTotal * 100 : undefined }));
+    items.push({ bucket: "Unsellable", units: unfulfillable, color: "#3A8EA4", percentageShare: finalTotal > 0 ? unfulfillable / finalTotal * 100 : undefined });
+    const chartTotal = firstPositive(items.reduce((sum, item) => sum + item.units, 0), n(age?.percentage_base_total), n(age?.total));
+    return { items, totalUnits: chartTotal };
   }, [selected.inv, rows, isSplit]);
-  const total = donut.reduce((sum, item) => sum + item[1], 0);
+  const total = donut.items.reduce((sum, item) => sum + item.units, 0);
   const actions = useMemo(() => {
     const count = (predicate: (r: Row) => boolean) => new Set(rows.filter(predicate).map((r) => String(r.sku ?? r.SKU ?? r["Seller SKU"] ?? ""))).size;
     const units = (predicate: (r: Row) => boolean, keys: string[]) => rows.filter(predicate).reduce((s, r) => s + keys.reduce((x, k) => x + get(r, k), 0), 0);
@@ -183,7 +203,7 @@ export default function InventoryInsights({ token, view, globalCountry, onGlobal
       }
     },
   })).current;
-  if (loading) return <View style={styles.loading}><ActivityIndicator color={COLORS.green} /><Text style={styles.muted}>Loading Inventory Insights…</Text></View>;
+  if (loading) return <View style={styles.loading}><Loader size={56} label="Loading Inventory Insights…" /></View>;
   if (error) return <Card title="Unable to Load Inventory Insights"><Text style={styles.muted}>{error}</Text></Card>;
   if (!response) return <Card title="Inventory Insights"><Text style={styles.muted}>No inventory insights found for this period.</Text></Card>;
   const visibleMonthSpan = (pointCount - 1) / trendZoom + 1;
@@ -210,17 +230,17 @@ export default function InventoryInsights({ token, view, globalCountry, onGlobal
     return d;
   };
   let angle = -Math.PI / 2;
-  const slices = donut.map(([label, value, color], i) => {
-    const next = angle + (total ? value / total : 0) * Math.PI * 2;
+  const slices = donut.items.map((item, i) => {
+    const next = angle + (total ? item.units / total : 0) * Math.PI * 2;
     const pt = (a: number, r: number) => [90 + Math.cos(a) * r, 90 + Math.sin(a) * r];
     const [x1, y1] = pt(angle, 78); const [x2, y2] = pt(next, 78); const [x3, y3] = pt(next, 48); const [x4, y4] = pt(angle, 48);
     const d = `M ${x1} ${y1} A 78 78 0 ${next-angle > Math.PI ? 1 : 0} 1 ${x2} ${y2} L ${x3} ${y3} A 48 48 0 ${next-angle > Math.PI ? 1 : 0} 0 ${x4} ${y4} Z`;
     angle = next;
-    return <Path key={`${label}-${i}`} d={d} fill={color} />;
+    return <Path key={`${item.bucket}-${i}`} d={d} fill={item.color} />;
   });
   return <View style={{ gap: 12 }}>
     {view === "global" ? <View style={styles.scope}><SegmentedToggle value={globalCountry} options={[{ value: "uk", label: "UK" }, { value: "us", label: "US" }]} onChange={onGlobalCountryChange} /></View> : null}
-    <Text style={styles.sectionTitle}>Inventory Insights</Text>
+    <Heading variant="dashboard">Inventory Insights</Heading>
     <View style={styles.grid}>{actions.map((a) => <View key={a.label} style={[styles.action, { width: actionCardWidth, borderColor: a.color, borderTopColor: a.color }]}><Text style={styles.actionTitle} numberOfLines={1}>{a.label}</Text><Text style={styles.actionDescription} numberOfLines={1}>{a.description}</Text><Text style={styles.actionValue}>{a.label === "Estimated Storage Cost" ? a.value : `${a.count.toLocaleString()} SKUs`}</Text>{a.label === "Estimated Storage Cost" && typeof a.deltaPercentage === "number" ? <Text style={[styles.actionDetail, { color: a.deltaPercentage <= 0 ? "#059669" : "#dc2626" }]}>{a.deltaPercentage <= 0 ? "▼" : "▲"} {Math.abs(a.deltaPercentage).toFixed(2)}%</Text> : a.label !== "High Alert" && a.label !== "Estimated Storage Cost" ? <Text style={styles.actionDetail}>{a.unitCount.toLocaleString()} Units</Text> : null}{a.suffix && a.label === "High Alert" ? <Text style={styles.actionDetail}>{a.suffix}</Text> : null}</View>)}</View>
     <Card title="FBA Inventory Ageing Trend Over Time" titleSize={19}>
       <View style={styles.trendLegend}>{buckets.map((item) => {
@@ -245,8 +265,20 @@ export default function InventoryInsights({ token, view, globalCountry, onGlobal
         {visibleTrendIndices.map((i: number) => <Rect key={`point-hit-${i}`} x={Math.max(plot.left, chartX(i, trend.length) - plotW / Math.max(1, visibleTrendIndices.length - 1) / 2)} y={plot.top} width={Math.max(18, plotW / Math.max(1, visibleTrendIndices.length - 1))} height={plotH} fill="rgba(0,0,0,0.01)" onPress={() => setSelectedTrendPoint(i)} />)}
       </Svg>{selectedTrendPoint != null && <View pointerEvents="none" style={[styles.trendTooltip, { left: Math.max(3, Math.min(chartW - 158, chartX(selectedTrendPoint, trend.length) > chartW - 165 ? chartX(selectedTrendPoint, trend.length) - 154 : chartX(selectedTrendPoint, trend.length) + 6)), top: Math.max(3, chartY(Math.max(...trendSeries.map((s) => s.data[selectedTrendPoint]?.value ?? 0))) - 62) }]}><Text style={styles.trendTooltipTitle}>{months[monthIndex(trend[selectedTrendPoint]?.label)] ?? trend[selectedTrendPoint]?.label}</Text>{trendSeries.filter((series) => selectedTrendKeys.includes(series.key)).map((series) => <View key={series.key} style={styles.trendTooltipRow}><View style={[styles.trendTooltipDot, { backgroundColor: series.color }]} /><Text style={styles.trendTooltipText}>{series.label}: <Text style={styles.trendTooltipValue}>{(series.data[selectedTrendPoint]?.value ?? 0).toLocaleString("en-GB")} units</Text></Text></View>)}</View>}</View> : <Text style={styles.muted}>Ageing history is unavailable.</Text>}
     </Card>
-    <Card title="FBA Ageing Donut Chart"><View style={styles.donutWrap}><Svg width={180} height={180}>{slices}<SvgText x="90" y="85" textAnchor="middle" fontSize="11" fill="#64748b">Total Units</SvgText><SvgText x="90" y="106" textAnchor="middle" fontSize="17" fontWeight="700" fill="#263238">{total.toLocaleString()}</SvgText></Svg><View style={{flex:1,gap:8}}>{donut.map(([label,value,color])=><View key={label} style={styles.legendRow}><Text style={{color,fontSize:14}}>●</Text><Text style={[styles.muted,{flex:1}]}>{label}</Text><Text style={styles.small}>{value.toLocaleString()} ({total ? (value/total*100).toFixed(2):"0.00"}%)</Text></View>)}</View></View></Card>
+    <Card title="FBA Ageing Donut Chart">
+      <View style={styles.donutStack}>
+        <View style={styles.pieChartWrap}><Svg width={200} height={200} viewBox="0 0 180 180">{slices}<SvgText x="90" y="84" textAnchor="middle" fontSize="11" fill="#64748b">Total Units</SvgText><SvgText x="90" y="107" textAnchor="middle" fontSize="18" fontWeight="700" fill="#263238">{donut.totalUnits.toLocaleString()}</SvgText></Svg></View>
+        <View style={styles.donutTable}>
+          <View style={styles.donutTableHeader}><Text style={[styles.donutMetric, styles.donutHeaderText]}>Metric</Text><Text style={[styles.donutUnits, styles.donutHeaderText, styles.donutCentered]}>Units</Text><Text style={[styles.donutPercent, styles.donutHeaderText, styles.donutCentered]}>% of Total</Text></View>
+          {donut.items.map((item) => {
+            const percentage = typeof item.percentageShare === "number" ? item.percentageShare : donut.totalUnits > 0 ? item.units / donut.totalUnits * 100 : 0;
+            return <View key={item.bucket} style={styles.donutTableRow}><View style={[styles.donutMetric, styles.donutMetricValue]}><View style={[styles.donutColorDot, { backgroundColor: item.color }]} /><Text style={styles.donutCellText} numberOfLines={1}>{item.bucket}</Text></View><Text style={[styles.donutUnits, styles.donutCellText, styles.donutCentered]}>{item.units.toLocaleString("en-GB")}</Text><Text style={[styles.donutPercent, styles.donutCellText, styles.donutCentered]}>{percentage.toFixed(2)}%</Text></View>;
+          })}
+          <View style={[styles.donutTableRow, styles.donutTotalRow]}><Text style={[styles.donutMetric, styles.donutTotalText]}>Total</Text><Text style={[styles.donutUnits, styles.donutTotalText, styles.donutCentered]}>{donut.totalUnits.toLocaleString("en-GB")}</Text><Text style={[styles.donutPercent, styles.donutTotalText, styles.donutCentered]}>{donut.totalUnits > 0 ? "100%" : "0.00%"}</Text></View>
+        </View>
+      </View>
+    </Card>
   </View>;
 }
 
-const styles=StyleSheet.create({card:{backgroundColor:COLORS.bgCard,borderRadius:14,borderWidth:1,borderColor:COLORS.lightGray,padding:14,marginBottom:0},title:{fontSize:17,fontWeight:"700",color:COLORS.darkText,marginBottom:12},sectionTitle:{fontSize:19,fontWeight:"700",color:COLORS.darkText,marginTop:3},muted:{fontSize:12,color:COLORS.charcoal},small:{fontSize:10,color:COLORS.charcoal},loading:{minHeight:220,alignItems:"center",justifyContent:"center",gap:10},scope:{alignItems:"flex-start"},grid:{flexDirection:"row",flexWrap:"wrap",gap:8},action:{minHeight:100,padding:10,borderRadius:8,borderWidth:1,borderTopWidth:4,alignItems:"center",justifyContent:"flex-start",backgroundColor:"#ffffff"},actionTitle:{fontWeight:"500",fontSize:10,color:COLORS.charcoal,textAlign:"center",width:"100%"},actionDescription:{fontSize:10,lineHeight:16,height:16,color:COLORS.charcoal,textAlign:"center",width:"100%",marginTop:4},actionValue:{fontSize:14,fontWeight:"600",lineHeight:18,color:COLORS.charcoal,marginTop:8,textAlign:"center"},actionDetail:{fontSize:10,fontWeight:"600",lineHeight:14,color:COLORS.charcoal,textAlign:"center",marginTop:5},trendLegend:{flexDirection:"row",flexWrap:"wrap",justifyContent:"center",alignItems:"center",columnGap:12,rowGap:4,marginTop:-2,marginBottom:8},trendLegendItem:{flexDirection:"row",alignItems:"center",gap:5},trendLegendText:{fontSize:10,fontWeight:"600",color:COLORS.charcoal},trendCheckbox:{width:14,height:14,borderWidth:1,borderRadius:4,alignItems:"center",justifyContent:"center"},checkmark:{fontSize:10,lineHeight:12,color:"#fff",fontWeight:"700"},trendTooltip:{position:"absolute",width:154,padding:8,borderRadius:6,backgroundColor:"#fff",borderWidth:1,borderColor:"#D1D5DB",shadowColor:"#000",shadowOpacity:0.16,shadowRadius:6,elevation:4},trendTooltipTitle:{fontSize:11,fontWeight:"700",color:COLORS.darkText,marginBottom:4},trendTooltipRow:{flexDirection:"row",alignItems:"center",gap:5,marginTop:2},trendTooltipDot:{width:7,height:7,borderRadius:4},trendTooltipText:{flex:1,fontSize:9,color:COLORS.charcoal},trendTooltipValue:{fontWeight:"700",color:COLORS.darkText},bucketToggle:{marginBottom:8},donutWrap:{flexDirection:"row",alignItems:"center",gap:8},legendRow:{flexDirection:"row",alignItems:"center",gap:6}});
+const styles=StyleSheet.create({card:{backgroundColor:COLORS.bgCard,borderRadius:14,borderWidth:1,borderColor:COLORS.lightGray,padding:14,marginBottom:0},title:{fontSize:17,fontWeight:"700",color:COLORS.darkText,marginBottom:12},muted:{fontSize:12,color:COLORS.charcoal},small:{fontSize:10,color:COLORS.charcoal},loading:{minHeight:220,alignItems:"center",justifyContent:"center",gap:10},scope:{alignItems:"flex-start"},grid:{flexDirection:"row",flexWrap:"wrap",gap:8},action:{minHeight:100,padding:10,borderRadius:8,borderWidth:1,borderTopWidth:4,alignItems:"center",justifyContent:"flex-start",backgroundColor:"#ffffff"},actionTitle:{fontWeight:"500",fontSize:10,color:COLORS.charcoal,textAlign:"center",width:"100%"},actionDescription:{fontSize:10,lineHeight:16,height:16,color:COLORS.charcoal,textAlign:"center",width:"100%",marginTop:4},actionValue:{fontSize:14,fontWeight:"600",lineHeight:18,color:COLORS.charcoal,marginTop:8,textAlign:"center"},actionDetail:{fontSize:10,fontWeight:"600",lineHeight:14,color:COLORS.charcoal,textAlign:"center",marginTop:5},trendLegend:{flexDirection:"row",flexWrap:"wrap",justifyContent:"center",alignItems:"center",columnGap:12,rowGap:4,marginTop:-2,marginBottom:8},trendLegendItem:{flexDirection:"row",alignItems:"center",gap:5},trendLegendText:{fontSize:10,fontWeight:"600",color:COLORS.charcoal},trendCheckbox:{width:14,height:14,borderWidth:1,borderRadius:4,alignItems:"center",justifyContent:"center"},checkmark:{fontSize:10,lineHeight:12,color:"#fff",fontWeight:"700"},trendTooltip:{position:"absolute",width:154,padding:8,borderRadius:6,backgroundColor:"#fff",borderWidth:1,borderColor:"#D1D5DB",shadowColor:"#000",shadowOpacity:0.16,shadowRadius:6,elevation:4},trendTooltipTitle:{fontSize:11,fontWeight:"700",color:COLORS.darkText,marginBottom:4},trendTooltipRow:{flexDirection:"row",alignItems:"center",gap:5,marginTop:2},trendTooltipDot:{width:7,height:7,borderRadius:4},trendTooltipText:{flex:1,fontSize:9,color:COLORS.charcoal},trendTooltipValue:{fontWeight:"700",color:COLORS.darkText},donutStack:{flexDirection:"column",gap:12},pieChartWrap:{width:"100%",alignItems:"center",justifyContent:"center"},donutTable:{width:"100%"},donutTableHeader:{flexDirection:"row",alignItems:"center",paddingHorizontal:8,paddingVertical:6},donutTableRow:{flexDirection:"row",alignItems:"center",minHeight:34,borderTopWidth:1,borderTopColor:"#E2E8F0",paddingHorizontal:8,paddingVertical:6},donutMetric:{width:"48%",flexDirection:"row",alignItems:"center",gap:7},donutUnits:{width:"24%"},donutPercent:{width:"28%"},donutHeaderText:{fontSize:11,fontWeight:"700",color:COLORS.charcoal},donutMetricValue:{minHeight:20},donutCellText:{fontSize:11,color:COLORS.charcoal},donutCentered:{textAlign:"center"},donutColorDot:{width:10,height:10,borderRadius:5},donutTotalRow:{borderTopColor:"#CBD5E1"},donutTotalText:{fontSize:11,fontWeight:"700",color:COLORS.charcoal},bucketToggle:{marginBottom:8}});

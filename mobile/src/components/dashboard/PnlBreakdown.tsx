@@ -3,6 +3,7 @@ import { ActivityIndicator, Alert, Platform, StyleSheet, TouchableOpacity, View,
 import Svg, { Circle, Line, Path, Rect, Text as SvgText } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
 import { Text } from "../typography";
+import Heading from "../ui/Heading";
 import SegmentedToggle from "../ui/SegmentedToggle";
 import { COLORS } from "../../constants/colors";
 import type { PnlDashboardData, PnlRow } from "../../services/dashboard/pnlMapping";
@@ -528,8 +529,7 @@ export default function PnlBreakdown({ data, loading, countryLabel, companyName 
     <>
       <View style={styles.sectionCard}>
         <View style={styles.sectionHeading}>
-          <View style={{ flex: 1 }}><Text style={styles.sectionTitle}>{data.comparisonPeriod === "last30" ? "Last 30 Days P&L" : "MTD P&L"}</Text>
-          {/* <Text style={styles.sectionSubtitle}>{countryLabel} · {periodLabel} · {data.currency}</Text> */}
+          <View style={{ flex: 1 }}><Heading variant="section">{data.comparisonPeriod === "last30" ? "Last 30 Days P&L" : "MTD P&L"}</Heading>
           </View>
           <TouchableOpacity
             accessibilityRole="button"
@@ -554,7 +554,7 @@ export default function PnlBreakdown({ data, loading, countryLabel, companyName 
 
       <View style={styles.sectionCard}>
         <View style={styles.sectionHeading}>
-          <View style={{ flex: 1, minWidth: 0 }}><Text style={styles.sectionTitle} numberOfLines={1}>{pieMode === "net_sales" ? "Sales Breakdown" : pieMode === "cm1" ? "CM1 Breakdown" : "CM2 Breakdown"}</Text></View>
+          <View style={{ flex: 1, minWidth: 0 }}><Heading variant="section" numberOfLines={1}>{pieMode === "net_sales" ? "Sales Breakdown" : pieMode === "cm1" ? "CM1 Breakdown" : "CM2 Breakdown"}</Heading></View>
           <SegmentedToggle compact value={pieMode} options={[
             { value: "net_sales", label: "Net Sales" },
             { value: "cm1", label: "CM1" },
@@ -573,7 +573,7 @@ export default function PnlBreakdown({ data, loading, countryLabel, companyName 
 
       <View style={styles.sectionCard}>
         <View style={styles.tableHeading}>
-          <View style={{ flex: 1, minWidth: 0 }}><Text style={styles.sectionTitle}>P&L Productwise Breakdown</Text></View>
+          <View style={{ flex: 1, minWidth: 0 }}><Heading variant="section">P&L Productwise Breakdown</Heading></View>
           <TouchableOpacity onPress={exportExcel} disabled={exporting || empty} style={[styles.exportButton, (exporting || empty) && styles.exportButtonDisabled]} accessibilityRole="button" accessibilityLabel="Download P&L Excel workbook">
             {exporting ? <ActivityIndicator size="small" color={COLORS.green} /> : <Ionicons name="download-outline" size={18} color={COLORS.green} />}
             {/* <Text style={styles.exportButtonText}>{exporting ? "Preparing" : "Download Excel"}</Text> */}
@@ -596,7 +596,6 @@ export default function PnlBreakdown({ data, loading, countryLabel, companyName 
 const styles = StyleSheet.create({
   sectionCard: { marginBottom: 12, padding: 14, borderRadius: 16, backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.lightGray, shadowColor: "#25332E", shadowOpacity: 0.05, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
   sectionHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 9, marginBottom: 13 },
-  sectionTitle: { fontSize: 17, lineHeight: 22, fontWeight: "700", color: COLORS.darkText },
   sectionSubtitle: { marginTop: 2, color: COLORS.mutedText, fontSize: 11 },
   verticalChartWrap: { alignItems: "center", width: "100%" },
   pnlChartTooltip: { position: "absolute", zIndex: 2, borderWidth: 1, borderColor: "#E1E6E9", borderRadius: 7, backgroundColor: COLORS.white, paddingHorizontal: 8, paddingVertical: 6, shadowColor: "#0F172A", shadowOpacity: 0.14, shadowRadius: 5, shadowOffset: { width: 0, height: 2 }, elevation: 5 },

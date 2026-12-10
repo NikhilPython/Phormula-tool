@@ -10,6 +10,8 @@ import {
     PanResponder,
 } from "react-native";
 import { Text } from "../../components/typography";
+import Heading from "../../components/ui/Heading";
+import Loader from "../../components/ui/Loader";
 import AmazonStatCard from "../../components/dashboard/AmazonStatCard";
 import PnlBreakdown from "../../components/dashboard/PnlBreakdown";
 import InventoryInsights from "../../components/dashboard/InventoryInsights";
@@ -168,7 +170,7 @@ function SalesMetricsCard({
     return (
         <View style={styles.metricsCard}>
             <View style={styles.metricsHeader}>
-                <Text style={styles.metricsTitle}>Sales Metrics</Text>
+                <Heading variant="section">Sales Metrics</Heading>
                 {showEditIcon && (
                     <Ionicons name="create-outline" size={19} color={COLORS.charcoal} style={styles.metricsEditIcon} />
                 )}
@@ -584,7 +586,7 @@ function DailySalesChart({
     return (
         <View style={styles.chartCard}>
             <View style={styles.chartHeader}>
-                <Text style={styles.chartTitle}>Performance Trend</Text>
+                <Heading variant="section" style={styles.chartTitle}>Performance Trend</Heading>
                 <SegmentedToggle
                     value={metric}
                     options={[
@@ -981,10 +983,10 @@ export default function DashboardScreen() {
                         <Text style={styles.brandGreeting} numberOfLines={1}>
                             Let’s get started, <Text style={styles.brandName}>{brandName}!</Text>
                         </Text>
-                        <Text style={styles.dashboardTitle} numberOfLines={2}>
+                        <Heading variant="dashboard" numberOfLines={2}>
                             Sales Dashboard - Amazon <Text style={styles.dashboardTitleAccent}>{countryTitle}</Text>
                             {" - "}<Text style={styles.dashboardTitleAccent}>{periodTitle}</Text>
-                        </Text>
+                        </Heading>
                     </View>
                     <View style={styles.pageHeadingActions}>
                         <TouchableOpacity
@@ -1053,7 +1055,7 @@ export default function DashboardScreen() {
                 {/* ---------- MTD Sales card group ---------- */}
                 <View style={styles.mtdSalesContainer}>
                     <View style={styles.mtdSalesHeader}>
-                        <Text style={styles.mtdSalesTitle}>{salesComparisonPeriod === "last30" ? "Last 30 Days Sales" : "MTD Sales"}</Text>
+                        <Heading variant="section">{salesComparisonPeriod === "last30" ? "Last 30 Days Sales" : "MTD Sales"}</Heading>
                         {view !== "global" && salesComparisonPeriod === "mtd" ? (
                             <MtdRangePicker
                                 asOf={sourceDashboardData.asOf}
@@ -1175,7 +1177,7 @@ export default function DashboardScreen() {
                             />
                         ) : (
                             <View style={styles.pnlLoadingCard}>
-                                {loading ? <ActivityIndicator color={COLORS.green} size="large" /> : <Text style={styles.warningText}>P&L data is unavailable in the saved dashboard.</Text>}
+                                {loading ? <Loader size={52} label="Loading P&L data…" /> : <Text style={styles.warningText}>P&L data is unavailable in the saved dashboard.</Text>}
                             </View>
                         )}
                     </>
@@ -1197,7 +1199,6 @@ const styles = StyleSheet.create({
     pageHeadingCopy: { flex: 1, minWidth: 0 },
     brandGreeting: { color: COLORS.charcoal, fontSize: 14 },
     brandName: { color: COLORS.green, fontSize: 14, fontWeight: "700" },
-    dashboardTitle: { color: COLORS.darkText, fontSize: 19, fontWeight: "700", marginTop: 3 },
     dashboardTitleAccent: { color: COLORS.green },
     pageHeadingActions: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
     refreshButton: {
@@ -1357,7 +1358,7 @@ const styles = StyleSheet.create({
         gap: 8,
         marginBottom: 7,
     },
-    chartTitle: { fontSize: 15, fontWeight: "700", color: COLORS.darkText, flexShrink: 1 },
+    chartTitle: { flexShrink: 1 },
     chartLegend: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 12, marginBottom: 4 },
     chartLegendOption: { flexDirection: "row", alignItems: "center", gap: 4, maxWidth: "50%" },
     chartLegendBox: { width: 13, height: 13, alignItems: "center", justifyContent: "center", borderWidth: 1, borderRadius: 4 },

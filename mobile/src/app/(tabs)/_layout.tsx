@@ -1,10 +1,11 @@
 import { Tabs, Redirect, useRouter } from "expo-router";
 import { useAuth } from "../../services/auth/AuthContext";
-import { ActivityIndicator, View, StyleSheet, TouchableOpacity } from "react-native";
+import { View, StyleSheet, TouchableOpacity } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons, MaterialIcons } from "@expo/vector-icons";
 import { COLORS } from "../../constants/colors";
 import { SidebarDrawerProvider } from "../../components/navigation/SidebarDrawerContext";
+import Loader from "../../components/ui/Loader";
 
 import {
   WalletIcon,
@@ -99,11 +100,7 @@ export default function TabsLayout() {
   const { token, loading } = useAuth();
 
   if (loading) {
-    return (
-      <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
-        <ActivityIndicator color="#5EA68E" size="large" />
-      </View>
-    );
+    return <Loader fullscreen label="Loading your dashboard…" />;
   }
 
   if (!token) {

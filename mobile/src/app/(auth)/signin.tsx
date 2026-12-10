@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { Text, TextInput } from "../../components/typography";
+import Heading from "../../components/ui/Heading";
 import { Link, useRouter } from "expo-router";
 import { useAuth } from "../../services/auth/AuthContext";
 
@@ -47,7 +48,7 @@ export default function SignInScreen() {
     >
       <View style={styles.content}>
         <Text style={styles.brand}>PHORMULA</Text>
-        <Text style={styles.heading}>Welcome Back</Text>
+        <Heading variant="auth">Welcome Back</Heading>
         <Text style={styles.subtitle}>
           Sign in to continue to your business dashboard.
         </Text>
@@ -115,11 +116,6 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     letterSpacing: 2,
     marginBottom: 36,
-  },
-  heading: {
-    fontSize: 29,
-    fontWeight: "700",
-    color: "#25332E",
   },
   subtitle: {
     color: "#7B8580",
