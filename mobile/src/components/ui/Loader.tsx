@@ -1,5 +1,5 @@
-import React from "react";
-import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
+import React, { useState } from "react";
+import { ActivityIndicator, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { Image } from "expo-image";
 
 const loaderImage = require("../../../assets/images/infinityNew.gif");
@@ -20,6 +20,9 @@ export default function Loader({
   fullscreen = false,
   style,
 }: LoaderProps) {
+  const [imageReady, setImageReady] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
+
   return (
     <View
       accessible
@@ -32,12 +35,25 @@ export default function Loader({
         style,
       ]}
     >
-      <Image
-        source={loaderImage}
-        accessible={false}
-        contentFit="contain"
-        style={{ width: size * 0.82, height: size * 0.82 }}
-      />
+      {!imageReady || imageFailed ? (
+        <ActivityIndicator
+          color="#5AA88F"
+          size={Math.max(24, Math.round(size * 0.45))}
+          style={StyleSheet.absoluteFillObject}
+          accessible={false}
+        />
+      ) : null}
+      {!imageFailed ? (
+        <Image
+          source={loaderImage}
+          accessible={false}
+          contentFit="contain"
+          autoplay
+          onLoad={() => setImageReady(true)}
+          onError={() => setImageFailed(true)}
+          style={{ width: size * 0.82, height: size * 0.82 }}
+        />
+      ) : null}
     </View>
   );
 }

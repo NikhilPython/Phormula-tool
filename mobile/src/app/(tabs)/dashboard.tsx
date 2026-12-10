@@ -1,6 +1,7 @@
 // src/app/(tabs)/dashboard.tsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+    Animated,
     View,
     StyleSheet,
     TouchableOpacity,
@@ -53,6 +54,8 @@ import {
     type TargetData,
 } from "../../services/dashboard/dashboardMapping";
 import { mapPnlDashboard } from "../../services/dashboard/pnlMapping";
+
+const DASHBOARD_PAGES = ["MTD Sales", "P&L Breakdown", "Inventory Insights"] as const;
 
 /* =========================================================
    FORMATTERS
@@ -791,6 +794,66 @@ export default function DashboardScreen() {
     const [selectedEndDay, setSelectedEndDay] = useState<number | null>(null);
     const [globalMtdView, setGlobalMtdView] = useState<"global" | "uk" | "us">("global");
     const [activeDashboardTab, setActiveDashboardTab] = useState<"MTD Sales" | "P&L Breakdown" | "Inventory Insights">("MTD Sales");
+    const activeDashboardTabRef = useRef(activeDashboardTab);
+    activeDashboardTabRef.current = activeDashboardTab;
+    const dashboardPageTranslateX = useRef(new Animated.Value(0)).current;
+    const { width: screenWidth } = useWindowDimensions();
+    const dashboardPageWidth = Math.max(0, screenWidth - 32);
+    const dashboardSwipeResponder = useMemo(() => PanResponder.create({
+        onMoveShouldSetPanResponder: (_event, gesture) =>
+            Math.abs(gesture.dx) > 55 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.35,
+        onPanResponderMove: (_event, gesture) => {
+            dashboardPageTranslateX.setValue(gesture.dx);
+        },
+        onPanResponderRelease: (_event, gesture) => {
+            if (Math.abs(gesture.dx) < 65) {
+                Animated.spring(dashboardPageTranslateX, {
+                    toValue: 0,
+                    useNativeDriver: true,
+                    speed: 22,
+                    bounciness: 5,
+                }).start();
+                return;
+            }
+            const step = gesture.dx < 0 ? 1 : -1;
+            const currentIndex = DASHBOARD_PAGES.indexOf(activeDashboardTabRef.current);
+            const nextPage = DASHBOARD_PAGES[currentIndex + step];
+            if (!nextPage) {
+                Animated.spring(dashboardPageTranslateX, {
+                    toValue: 0,
+                    useNativeDriver: true,
+                    speed: 22,
+                    bounciness: 5,
+                }).start();
+                return;
+            }
+            Animated.timing(dashboardPageTranslateX, {
+                toValue: -step * dashboardPageWidth,
+                duration: 150,
+                useNativeDriver: true,
+            }).start(({ finished }) => {
+                if (!finished) return;
+                setActiveDashboardTab(nextPage);
+                dashboardPageTranslateX.setValue(step * dashboardPageWidth);
+                requestAnimationFrame(() => {
+                    Animated.spring(dashboardPageTranslateX, {
+                        toValue: 0,
+                        useNativeDriver: true,
+                        speed: 20,
+                        bounciness: 3,
+                    }).start();
+                });
+            });
+        },
+        onPanResponderTerminate: () => {
+            Animated.spring(dashboardPageTranslateX, {
+                toValue: 0,
+                useNativeDriver: true,
+                speed: 22,
+                bounciness: 5,
+            }).start();
+        },
+    }), [dashboardPageTranslateX, dashboardPageWidth]);
     const [pnlComparisonPeriod, setPnlComparisonPeriod] = useState<"mtd" | "last30">("mtd");
     const [salesComparisonPeriod, setSalesComparisonPeriod] = useState<"mtd" | "last30">("mtd");
 
@@ -1021,6 +1084,8 @@ export default function DashboardScreen() {
                     />
                 </View>
 
+                <View style={{ width: "100%", overflow: "hidden" }} {...dashboardSwipeResponder.panHandlers}>
+                <Animated.View style={{ width: "100%", transform: [{ translateX: dashboardPageTranslateX }] }}>
                 {activeDashboardTab === "Inventory Insights" ? (
                     <InventoryInsights
                         token={token}
@@ -1182,6 +1247,8 @@ export default function DashboardScreen() {
                         )}
                     </>
                 )}
+                </Animated.View>
+                </View>
             </ScrollView>
 
         </View>

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { ActivityIndicator, Alert, Platform, StyleSheet, TouchableOpacity, View, useWindowDimensions } from "react-native";
+import { StyleSheet, TouchableOpacity, View, useWindowDimensions } from "react-native";
 import Svg, { Circle, Line, Path, Rect, Text as SvgText } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
 import { Text } from "../typography";
@@ -7,7 +7,6 @@ import Heading from "../ui/Heading";
 import SegmentedToggle from "../ui/SegmentedToggle";
 import { COLORS } from "../../constants/colors";
 import type { PnlDashboardData, PnlRow } from "../../services/dashboard/pnlMapping";
-import { buildPnlProductwiseMtdWorkbook } from "../../services/dashboard/pnlExcelExport";
 
 type Props = { data: PnlDashboardData; loading: boolean; countryLabel: string; companyName?: string; brandName?: string };
 type PieMode = "net_sales" | "cm1" | "cm2";
@@ -393,14 +392,14 @@ function PieChart({ rows, previousRows, mode, currency, pieRowsByMode, globalVie
   );
 }
 
-export default function PnlBreakdown({ data, loading, countryLabel, companyName = "", brandName = "" }: Props) {
-  const [exporting, setExporting] = useState(false);
+export default function PnlBreakdown({ data, loading, countryLabel }: Props) {
+
   const [comparePrevious, setComparePrevious] = useState(false);
   const [pieMode, setPieMode] = useState<PieMode>("net_sales");
   const allRows = data.rows.filter((row) => !row.isTotal && !["total", "grand total"].includes(row.product_name.toLowerCase()));
   const total = getTotal(data.rows);
   const previousTotal = getTotal(data.previousRows);
-  const periodLabel = data.comparisonPeriod === "last30" ? "Last 30 days" : `${data.monthLabel} MTD`;
+
   const currentChartValue = (label: string, fallback: number) => data.chartCurrentValues?.[label] ?? fallback;
   const previousChartValue = (label: string, fallback: number) => data.chartPreviousValues?.[label] ?? fallback;
   const barValues: Array<{ label: string; current: number; previous: number }> = [
@@ -413,117 +412,6 @@ export default function PnlBreakdown({ data, loading, countryLabel, companyName 
     { label: "Others", current: currentChartValue("Others", total.platform_fee ?? total.other_transactions), previous: previousChartValue("Others", previousTotal.platform_fee ?? previousTotal.other_transactions) },
     { label: "CM2 Profit", current: currentChartValue("CM2 Profit", total.cm2_profit), previous: previousChartValue("CM2 Profit", previousTotal.cm2_profit) },
   ];
-  const empty = data.rows.length === 0;
-  const exportExcel = async () => {
-    if (exporting || empty) return;
-    setExporting(true);
-    try {
-      const isGlobal = countryLabel.toLowerCase() === "global";
-      const sourceRows = allRows
-        .filter((row) => !row.isOthers && row.sku.trim().toUpperCase() !== "OTHERS" && row.product_name.trim().toLowerCase() !== "others")
-        .sort((a, b) => (Number(b.net_sales) || 0) - (Number(a.net_sales) || 0));
-      const exportTotal = data.rows.find((row) => row.isTotal || ["TOTAL", "GRAND_TOTAL"].includes(row.sku.trim().toUpperCase())) ?? total;
-      const n = (value: unknown) => Number(value ?? 0) || 0;
-      const mapExportRow = (row: PnlRow, index: number, isTotalRow = false) => {
-        const fallbackOtherTransactions = n(row.other_transactions);
-        const otherTransactions = n(row.credits) + n(row.misc_transaction) - Math.abs(n(row.tax));
-        const mapped: Record<string, unknown> = {
-          "Sno.": isTotalRow ? "" : index + 1,
-          "Product Name": isTotalRow ? "Total" : row.product_name,
-          ...(!isGlobal ? { SKU: isTotalRow ? "-" : row.sku || "-" } : {}),
-          "Units Sold": n(row.quantity),
-          Return: n(row.return_quantity),
-          "Net Units Sold": n(row.total_quantity ?? (n(row.quantity) - n(row.return_quantity))),
-          ASP: n(row.asp),
-          "Gross Sales": n(row.gross_sales),
-          "Sales - Refund": n(row.refund_sales),
-          Promotions: Math.abs(n(row.promotional_rebates)),
-          "Net Sales": n(row.net_sales),
-          "Promotions %": Math.abs(n(row.promotional_rebates_percentage)),
-          COGS: n(row.cogs),
-          "Selling Fees": Math.abs(n(row.selling_fees)),
-          "FBA Fees": Math.abs(n(row.fba_fees)),
-          "Total Fees": Math.abs(n(row.fba_fees)) + Math.abs(n(row.selling_fees)),
-          "Net Taxes": Math.abs(n(row.tax)),
-          "Net Credits": n(row.credits),
-          "Misc. Transactions": Math.abs(n(row.misc_transaction)),
-          "Other Transactions": otherTransactions !== 0 || fallbackOtherTransactions === 0 ? otherTransactions : fallbackOtherTransactions,
-          "CM1 Profit": n(row.profit),
-          "CM1 Profit Per Unit": n(row.cm1_profit_per_unit),
-          "CM1 Profit %": n(row.cm1_profit_per),
-          "Sponsored Product": n(row.product_spend),
-          "Sponsored Display": n(row.display_spend),
-          "Ads Spend": n(row.ads_spend),
-          "ACOS %": n(row.acos),
-          "CM2 Profit": n(row.cm2_profit),
-          "CM2 Profit Per Unit": n(row.cm2_profit_per_unit),
-          "CM2 Profit %": n(row.cm2_profit_per),
-        };
-        return mapped;
-      };
-      const dataRows = [
-        ...sourceRows.map((row, index) => mapExportRow(row, index)),
-        mapExportRow(exportTotal, sourceRows.length, true),
-      ];
-      const periodLabel = data.comparisonPeriod === "last30"
-        ? "Last 30 days"
-        : `${data.monthLabel.replace(/\s+MTD$/i, "").split(/\s+/)[0]?.slice(0, 3) ?? ""}'${data.monthLabel.match(/(?:'|\u2019)(\d{2,4})/)?.[1]?.slice(-2) ?? ""}`;
-      const safePeriod = periodLabel.replace(/[^a-zA-Z0-9']+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
-      const titleCountry = countryLabel.toLowerCase() === "global" ? "Global" : countryLabel.toUpperCase();
-      const filename = `Amazon-PnL-Productwise-MTD-${isGlobal ? "" : `${titleCountry}-`}${safePeriod}.xlsx`;
-      const exportColumnOrder = [
-        "Sno.", "Product Name", ...(!isGlobal ? ["SKU"] : []), "Units Sold", "Return", "Net Units Sold", "ASP",
-        "Gross Sales", "Sales - Refund", "Promotions", "Net Sales", "Promotions %", "COGS", "Selling Fees", "FBA Fees",
-        "Total Fees", "Net Taxes", "Net Credits", "Misc. Transactions", "Other Transactions", "CM1 Profit",
-        "CM1 Profit Per Unit", "CM1 Profit %", "Sponsored Product", "Sponsored Display", "Ads Spend", "ACOS %",
-        "CM2 Profit", "CM2 Profit Per Unit", "CM2 Profit %",
-      ];
-      const exportHeaderGroups = { Promotions: "Sales", "Promotions %": null };
-      const { base64 } = buildPnlProductwiseMtdWorkbook({
-        filename,
-        titleLine: `Amazon ${titleCountry} - P&L Productwise Breakdown MTD - ${periodLabel}`,
-        countryName: countryLabel.toLowerCase(),
-        titleCountry,
-        platformLabel: "Phormula",
-        periodLabel,
-        companyName,
-        brandName,
-        homeCurrencyCode: data.currency,
-        isUsLayout: true,
-        columnOrder: exportColumnOrder,
-        headerGroups: exportHeaderGroups,
-        dataRows,
-      });
-
-      if (Platform.OS === "web") {
-        const bytes = Uint8Array.from(globalThis.atob(base64), (character) => character.charCodeAt(0));
-        const url = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
-        const anchor = document.createElement("a");
-        anchor.href = url;
-        anchor.download = filename;
-        anchor.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      } else {
-        const { Directory, File, Paths } = await import("expo-file-system");
-        if (Platform.OS === "android") {
-          const directory = await Directory.pickDirectoryAsync();
-          const file = directory.createFile(filename, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-          await file.write(base64, { encoding: "base64" });
-          Alert.alert("Download complete", `${filename} was saved to ${directory.name}.`);
-        } else {
-          const file = new File(Paths.document, filename);
-          file.create({ intermediates: true, overwrite: true });
-          await file.write(base64, { encoding: "base64" });
-          Alert.alert("Download complete", `${filename} was saved to Files › On My iPhone › Mobile.`);
-        }
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Could not create the Excel workbook.";
-      if (!/cancel/i.test(message)) Alert.alert("Excel download failed", message);
-    } finally {
-      setExporting(false);
-    }
-  };
 
   return (
     <>
@@ -572,22 +460,16 @@ export default function PnlBreakdown({ data, loading, countryLabel, companyName 
       </View>
 
       <View style={styles.sectionCard}>
-        <View style={styles.tableHeading}>
+        <View style={styles.sectionHeading}>
           <View style={{ flex: 1, minWidth: 0 }}><Heading variant="section">P&L Productwise Breakdown</Heading></View>
-          <TouchableOpacity onPress={exportExcel} disabled={exporting || empty} style={[styles.exportButton, (exporting || empty) && styles.exportButtonDisabled]} accessibilityRole="button" accessibilityLabel="Download P&L Excel workbook">
-            {exporting ? <ActivityIndicator size="small" color={COLORS.green} /> : <Ionicons name="download-outline" size={18} color={COLORS.green} />}
-            {/* <Text style={styles.exportButtonText}>{exporting ? "Preparing" : "Download Excel"}</Text> */}
-          </TouchableOpacity>
         </View>
-        {loading && empty ? <Text style={styles.emptyText}>Loading productwise P&L…</Text> : empty ? <Text style={styles.emptyText}>No P&L product data is available for export.</Text> : (
-          <View style={styles.exportMessage}>
-            <View style={styles.exportMessageIcon}><Ionicons name="desktop-outline" size={20} color={COLORS.green} /></View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.exportMessageTitle}>View the table on desktop</Text>
-              <Text style={styles.exportMessageText}>To see the full productwise table, open this section on desktop. On mobile, download the Excel sheet to review all product and P&L values.</Text>
-            </View>
+        <View style={styles.exportMessage}>
+          <View style={styles.exportMessageIcon}><Ionicons name="desktop-outline" size={20} color={COLORS.green} /></View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.exportMessageTitle}>View the table on desktop</Text>
+            <Text style={styles.exportMessageText}>To see the full table, open this section on desktop.</Text>
           </View>
-        )}
+        </View>
       </View>
     </>
   );
@@ -624,11 +506,7 @@ const styles = StyleSheet.create({
   contributionTileName: { flexShrink: 1, minWidth: 0, color: COLORS.charcoal, fontSize: 10, lineHeight: 13, fontWeight: "600", textAlign: "center" },
   contributionTileValues: { marginTop: 0, color: COLORS.darkText, fontSize: 8, lineHeight: 11, fontWeight: "600", textAlign: "center", alignSelf: "stretch" },
   legendDot: { width: 7, height: 7, borderRadius: 4, flexShrink: 0 },
-  tableHeading: { flexDirection: "row", alignItems: "center", gap: 8 },
   expandButton: { width: 34, height: 34, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 8 },
-  exportButton: { minHeight: 36, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 10, borderWidth: 1, borderColor: "#B6D4C8", borderRadius: 8, backgroundColor: "#F4FAF7" },
-  exportButtonDisabled: { opacity: 0.55 },
-  exportButtonText: { color: COLORS.green, fontSize: 10, fontWeight: "700" },
   exportMessage: { flexDirection: "row", alignItems: "flex-start", gap: 11, padding: 13, borderWidth: 1, borderColor: "#DCEBE5", borderRadius: 11, backgroundColor: "#F7FBF9" },
   exportMessageIcon: { width: 34, height: 34, alignItems: "center", justifyContent: "center", borderRadius: 17, backgroundColor: "#E6F2ED" },
   exportMessageTitle: { color: COLORS.darkText, fontSize: 12, fontWeight: "700" },
