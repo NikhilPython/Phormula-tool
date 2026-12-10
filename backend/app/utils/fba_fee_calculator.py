@@ -11,9 +11,12 @@ Unsupported dates, products and missing inputs must remain unavailable (None).
 Never use the actual charged fee as an expected fee or use a referral percentage.
 """
 from datetime import date, datetime
-from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
-from pathlib import Path
+from app.utils.fba_rate_repository import load_fba_rates, lookup_fba_rate
+
+# Rate data lives in admin_db.fba_category; JSON is used only to seed new rows.
+# No runtime fallback: missing or overlapping rate rows return unavailable.
 
 
 D = Decimal
@@ -24,31 +27,6 @@ NON_APPAREL_TYPES = {
     "BEAUTY", "CONDITIONER", "SKIN_CLEANING_AGENT", "SKIN_CLEANING_WIPE",
     "SKIN_MOISTURIZER", "SKIN_TREATMENT_MASK", "TOPICAL_HAIR_REGROWTH_TREATMENT",
 }
-# Each row: upper shipping weight in ounces, under-$10 fee, $10-$50 fee.
-# The >$50 standard-size fee is $0.26 more than the $10-$50 fee.
-SMALL_NON_PEAK = [
-    (2, "2.43", "3.32"), (4, "2.49", "3.42"), (6, "2.56", "3.45"),
-    (8, "2.66", "3.54"), (10, "2.77", "3.68"), (12, "2.82", "3.78"),
-    (14, "2.92", "3.91"), (16, "2.95", "3.96"),
-]
-SMALL_PEAK = [
-    (2, "2.62", "3.51"), (4, "2.68", "3.61"), (6, "2.76", "3.65"),
-    (8, "2.86", "3.74"), (10, "2.98", "3.89"), (12, "3.03", "3.99"),
-    (14, "3.14", "4.13"), (16, "3.17", "4.18"),
-]
-LARGE_NON_PEAK = [
-    (4, "2.91", "3.73"), (8, "3.13", "3.95"), (12, "3.38", "4.20"),
-    (16, "3.78", "4.60"), (20, "4.22", "5.04"), (24, "4.60", "5.42"),
-    (28, "4.75", "5.57"), (32, "5.00", "5.82"), (36, "5.10", "5.92"),
-    (40, "5.28", "6.10"), (44, "5.44", "6.26"), (48, "5.85", "6.67"),
-]
-LARGE_PEAK = [
-    (4, "3.15", "3.97"), (8, "3.39", "4.21"), (12, "3.66", "4.48"),
-    (16, "4.07", "4.89"), (20, "4.52", "5.34"), (24, "4.91", "5.73"),
-    (28, "5.07", "5.89"), (32, "5.33", "6.15"), (36, "5.47", "6.29"),
-    (40, "5.67", "6.49"), (44, "5.84", "6.66"), (48, "6.26", "7.08"),
-]
-
 
 def number(value):
     try:
@@ -140,11 +118,13 @@ def resolve_fba_measurements(product, fee_preview=None):
 
 
 def estimate_uk_fba_fee(product, *, quantity, unit_price, shipped_on,
-                        fulfillment_channel=None, transaction_type="order"):
-    """UK domestic 2026 non-apparel envelope/parcel rates, in GBP.
+                        fulfillment_channel=None, transaction_type="order", rate_rows=None):
+    """UK domestic 2024-2026 non-apparel envelope/parcel rates, in GBP.
 
-    Beauty retains the VAT-inclusive GBP10 Low-Price FBA boundary. Rates are
-    from Amazon's Europe 2026 rate card (pages 5-7), before fuel surcharge:
+    Beauty retains the VAT-inclusive GBP10 Low-Price FBA boundary. Dated
+    2023-2025 cards cover historical shipments; each database row records its
+    source URL. The old small-envelope tier and dimensional-weight limits
+    apply before February 1, 2025. Current rates are from (pages 5-7):
     https://m.media-amazon.com/images/G/02/sell/images/261014-FBA-Rate-Card-EN.pdf
     Current package measurements remain historical estimates; do not reuse a
     single current preview amount for transactions in different price bands.
@@ -167,7 +147,7 @@ def estimate_uk_fba_fee(product, *, quantity, unit_price, shipped_on,
         return None, "missing_product_for_marketplace"
     if isinstance(shipped_on, datetime):
         shipped_on = shipped_on.date()
-    if not isinstance(shipped_on, date) or not date(2026, 1, 1) <= shipped_on <= date(2027, 1, 14):
+    if not isinstance(shipped_on, date) or not date(2024, 1, 1) <= shipped_on <= date(2027, 1, 14):
         return None, "unsupported_rate_date"
     if str(product.get("product_type") or "").upper() not in NON_APPAREL_TYPES:
         return None, "unsupported_product_type"
@@ -189,56 +169,37 @@ def estimate_uk_fba_fee(product, *, quantity, unit_price, shipped_on,
     longest, median, shortest = sorted((side * D("2.54") for side in inches), reverse=True)
     grams = pounds * D("453.59237")
     low = price <= 10
-    previous_peak = shipped_on < date(2026, 1, 15)
-    peak = previous_peak or shipped_on >= date(2026, 10, 15)
-    base = None
+    legacy_sizes = shipped_on < date(2025, 2, 1)
+    tier = None
+    shipping_grams = grams
     dim_grams = longest * median * shortest / D(5)
-    if longest <= 33 and median <= 23 and shortest <= D("2.5") and grams <= 460:
-        rates = [(20, "1.46", "1.83"), (40, "1.50", "1.87"), (60, "1.52", "1.89"),
-                 (80, "1.67", "2.07"), (100, "1.70", "2.08"), (210, "1.73", "2.10"),
-                 (460, "1.87", "2.16")]
-        base = next((D(row[1 if low else 2]) for row in rates if grams <= row[0]), None)
+    if legacy_sizes and longest <= 20 and median <= 15 and shortest <= 1 and grams <= 80:
+        tier = "small_envelope"
+    elif longest <= 33 and median <= 23 and shortest <= D("2.5") and grams <= 460:
+        tier = "envelope"
     elif longest <= 33 and median <= 23 and shortest <= 6 and grams <= 960:
-        if shortest <= 4:
-            base = D("2.42") if low else D("2.77" if previous_peak else "2.79" if peak else "2.72")
-        else:
-            base = D("2.65") if low else D("3.00" if previous_peak else "3.01" if peak else "2.94")
+        tier = "large_envelope" if shortest <= 4 else "extra_large_envelope"
     elif (longest <= 35 and median <= 25 and shortest <= 12 and grams <= 3900
-          and ((low and grams <= 400) or dim_grams <= 2100)):
+          and ((low and grams <= 400) or dim_grams <= (3900 if legacy_sizes else 2100))):
         if low and grams <= 400:
-            base = D("2.67" if grams <= 150 else "2.70")
-        elif dim_grams <= 2100:
-            shipping_grams = max(grams, dim_grams)
-            parcel_rates = [(150, "2.91", "3.02"), (400, "3.00", "3.11"),
-                            (900, "3.04", "3.15"), (1400, "3.05", "3.16"),
-                            (1900, "3.25", "3.37"), (3900, "3.27", "3.39")]
-            if previous_peak:
-                parcel_rates = [(150, "2.91", "3.00"), (400, "3.00", "3.09"),
-                                (900, "3.04", "3.13"), (1400, "3.05", "3.14"),
-                                (1900, "3.25", "3.34"), (3900, "5.10", "5.25")]
-            base = next((D(row[2 if peak else 1]) for row in parcel_rates if shipping_grams <= row[0]), None)
+            tier = "low_price_small_parcel"
+        elif dim_grams <= (3900 if legacy_sizes else 2100):
+            tier, shipping_grams = "small_parcel", max(grams, dim_grams)
     elif longest <= 45 and median <= 34 and shortest <= 26 and grams <= 11900:
-        dim_grams = longest * median * shortest / D(5)
-        if dim_grams <= 7960:
-            shipping_grams = max(grams, dim_grams)
-            parcel_rates = [(150, "2.94", "3.05"), (400, "3.01", "3.12"),
-                            (900, "3.06", "3.18"), (1400, "3.26", "3.38"),
-                            (1900, "3.48", "3.61"), (2900, "3.49", "3.62"),
-                            (3900, "3.54", "3.67"), (5900, "3.56", "3.69"),
-                            (8900, "3.57", "3.70"), (11900, "3.58", "3.71")]
-            if previous_peak:
-                parcel_rates = [(150, "2.94", "3.03"), (400, "3.01", "3.10"),
-                                (900, "3.06", "3.15"), (1400, "3.26", "3.36"),
-                                (1900, "3.48", "3.58"), (2900, "4.73", "4.87"),
-                                (3900, "5.16", "5.32"), (5900, "5.19", "5.34"),
-                                (8900, "5.57", "5.74"), (11900, "5.77", "5.95")]
-            base = next((D(row[2 if peak else 1]) for row in parcel_rates if shipping_grams <= row[0]), None)
-    if base is None:
+        if dim_grams <= (11900 if legacy_sizes else 7960):
+            tier, shipping_grams = "standard_parcel", max(grams, dim_grams)
+    if tier is None:
         return None, "unsupported_uk_size_or_weight"
-    surcharge = D("1.02") if shipped_on >= date(2026, 11, 2) else D("1.015") if shipped_on >= date(2026, 4, 17) else D(1)
-    basis = ("uk_2025_peak_package_rate_card_historical_estimate" if previous_peak
+    base = lookup_fba_rate(
+        load_fba_rates(UK_MARKETPLACE) if rate_rows is None else rate_rows,
+        size_tier=tier, price=price, weight=shipping_grams, shipped_on=shipped_on,
+    )
+    if base is None:
+        return None, "missing_or_ambiguous_fba_category_rate"
+    basis = ("uk_historical_package_rate_card_estimate" if shipped_on < date(2026, 1, 1)
+             else "uk_2025_peak_package_rate_card_historical_estimate" if shipped_on < date(2026, 1, 15)
              else "uk_2026_package_rate_card_historical_estimate")
-    return float((base * surcharge).quantize(D("0.01"), rounding=ROUND_HALF_UP) * units), basis
+    return float(base.quantize(D("0.01"), rounding=ROUND_HALF_UP) * units), basis
 
 
 def estimate_delivery_chargeback(row, *, marketplace_id=US_MARKETPLACE):
@@ -263,7 +224,7 @@ def estimate_delivery_chargeback(row, *, marketplace_id=US_MARKETPLACE):
 
 
 def estimate_fba_fee(product, *, quantity, unit_price, shipped_on, marketplace_id,
-                     fulfillment_channel=None, transaction_type="order"):
+                     fulfillment_channel=None, transaction_type="order", rate_rows=None):
     """Return (total currency amount or None, explanation). Quantity is sold units.
 
     Uses package measurements from public.products, not unpackaged item measures.
@@ -295,7 +256,7 @@ def estimate_fba_fee(product, *, quantity, unit_price, shipped_on, marketplace_i
         shipped_on = shipped_on.date()
     if not isinstance(shipped_on, date):
         return None, "missing_shipment_date"
-    if not date(2026, 1, 15) <= shipped_on <= date(2027, 1, 14):
+    if not date(2024, 1, 1) <= shipped_on <= date(2027, 1, 14):
         return None, "unsupported_rate_date"
     if str(product.get("product_type") or "").upper() not in NON_APPAREL_TYPES:
         return None, "unsupported_product_type"
@@ -339,19 +300,13 @@ def estimate_fba_fee(product, *, quantity, unit_price, shipped_on, marketplace_i
             return None, "invalid_verified_shipping_weight"
     if not small and not (longest <= 18 and median <= 14 and shortest <= 8 and shipping_weight <= 20):
         return None, "unsupported_oversize_rate_card"
-    peak = shipped_on >= date(2026, 10, 15)
-    rates = (SMALL_PEAK if peak else SMALL_NON_PEAK) if small else (LARGE_PEAK if peak else LARGE_NON_PEAK)
-    band = 1 if price < 10 else 2
-    base = next((D(row[band]) for row in rates if shipping_weight * 16 <= row[0]), None)
+    base = lookup_fba_rate(
+        load_fba_rates(US_MARKETPLACE) if rate_rows is None else rate_rows,
+        size_tier="small_standard" if small else "large_standard",
+        price=price, weight=shipping_weight * 16, shipped_on=shipped_on,
+    )
     if base is None:
-        intervals = ((shipping_weight - 3) * 4).to_integral_value(rounding=ROUND_CEILING)
-        base = D("6.69" if peak else "6.15") + D("0.08") * intervals
-        if price >= 10:
-            base += D("0.82")
-    if price > 50:
-        base += D("0.26")
-    if shipped_on >= date(2026, 4, 17):
-        base *= D("1.035") 
+        return None, "missing_or_ambiguous_fba_category_rate"
     per_unit = base.quantize(D("0.01"), rounding=ROUND_HALF_UP)
     return float(per_unit * units), (
         "amazon_measurements_2026_09_01_assumed_for_september"
