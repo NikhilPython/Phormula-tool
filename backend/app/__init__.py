@@ -159,7 +159,10 @@ def create_app():
     app.register_blueprint(customer_feedback_bp)
     app.register_blueprint(dashboard_action_items_bp)
     with app.app_context():
+        from app.models.fba_category import FbaCategory
         db.create_all()
+        from app.utils.fba_rate_repository import seed_fba_categories
+        seed_fba_categories()
 
         from sqlalchemy import inspect
         inspector = inspect(db.engine)
