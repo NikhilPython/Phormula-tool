@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, StyleSheet, View, useWindowDimensions } from "react-native";
-import Svg, { Circle, Path, Polyline, Text as SvgText } from "react-native-svg";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, PanResponder, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
+import Svg, { Circle, ClipPath, Defs, G, Path, Rect, Text as SvgText } from "react-native-svg";
 import { Text } from "../typography";
 import SegmentedToggle from "../ui/SegmentedToggle";
 import { COLORS } from "../../constants/colors";
@@ -19,15 +19,25 @@ const buckets = [
 const n = (v: any) => Number(String(v ?? 0).replace(/,/g, "")) || 0;
 const get = (r: Row, k: string) => n(r[k]);
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const monthIndex = (value: any) => {
+  const raw = String(value ?? "").trim().toLowerCase();
+  const idx = months.findIndex((m) => raw.startsWith(m.toLowerCase()));
+  if (idx >= 0) return idx;
+  const num = Number(value);
+  return Number.isFinite(num) && num >= 1 && num <= 12 ? num - 1 : -1;
+};
 
-function Card({ title, children }: { title: string; children: React.ReactNode }) {
-  return <View style={styles.card}><Text style={styles.title}>{title}</Text>{children}</View>;
+function Card({ title, children, titleSize }: { title: string; children: React.ReactNode; titleSize?: number }) {
+  return <View style={styles.card}><Text style={[styles.title, titleSize ? { fontSize: titleSize } : null]}>{title}</Text>{children}</View>;
 }
 
 export default function InventoryInsights({ token, view, globalCountry, onGlobalCountryChange, month, year }: Props) {
   const [response, setResponse] = useState<any>(null);
   const [ageSummary, setAgeSummary] = useState<any>(null);
   const [selectedTrendKeys, setSelectedTrendKeys] = useState<string[]>(buckets.map((b) => b.key));
+  const [trendZoom, setTrendZoom] = useState(1);
+  const [trendStart, setTrendStart] = useState(0);
+  const [selectedTrendPoint, setSelectedTrendPoint] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const scope = view === "global" ? "global" : view;
@@ -124,18 +134,81 @@ export default function InventoryInsights({ token, view, globalCountry, onGlobal
   const trendSeries = useMemo(() => {
     const summary = selected.age?.month_summary;
     const history = Array.isArray(summary) ? summary : Array.isArray(selected.inv?.history) ? selected.inv.history : [];
-    return buckets.map((item) => ({ ...item, data: history.slice(-6).map((point: Row) => ({ label: String(point.month ?? point.label ?? ""), value: get(point.totals ?? point, item.key) })) }));
+    const orderedHistory = [...history].sort((a: Row, b: Row) => {
+      const am = monthIndex(a.month_number ?? a.month ?? a.label);
+      const bm = monthIndex(b.month_number ?? b.month ?? b.label);
+      return (Number(a.year ?? 0) - Number(b.year ?? 0)) || am - bm;
+    });
+    return buckets.map((item) => ({ ...item, data: orderedHistory.map((point: Row) => ({ label: String(point.month ?? point.label ?? ""), value: get(point.totals ?? point, item.key) })) }));
   }, [selected.inv, selected.age]);
   const trend = trendSeries[0]?.data ?? [];
   const { width } = useWindowDimensions();
   const actionColumns = 2;
   const actionCardWidth = (width - 32 - 8 * (actionColumns - 1)) / actionColumns;
+  const chartW = Math.max(240, width - 64), chartH = 250;
+  const plot = { left: 44, right: 8, top: 12, bottom: 30 };
+  const plotW = chartW - plot.left - plot.right, plotH = chartH - plot.top - plot.bottom;
+  const pointCount = Math.max(1, trend.length);
+  const zoomRef = useRef(trendZoom);
+  const startRef = useRef(trendStart);
+  const pointCountRef = useRef(pointCount);
+  const plotWRef = useRef(plotW);
+  const gestureRef = useRef({ startDistance: 0, startZoom: 1, startIndex: 0 });
+  zoomRef.current = trendZoom; startRef.current = trendStart; pointCountRef.current = pointCount; plotWRef.current = plotW;
+  useEffect(() => {
+    const initialSpan = Math.min(6, pointCount);
+    const initialZoom = initialSpan > 1 ? (pointCount - 1) / (initialSpan - 1) : 1;
+    const initialStart = Math.max(0, pointCount - initialSpan);
+    zoomRef.current = initialZoom;
+    startRef.current = initialStart;
+    setTrendZoom(initialZoom);
+    setTrendStart(initialStart);
+    setSelectedTrendPoint(null);
+  }, [pointCount]);
+  const distanceBetweenTouches = (touches: readonly { pageX: number; pageY: number }[]) => touches.length < 2 ? 0 : Math.hypot(touches[0].pageX - touches[1].pageX, touches[0].pageY - touches[1].pageY);
+  const trendPanResponder = useRef(PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (event, gesture) => event.nativeEvent.touches.length > 1 || (zoomRef.current > 1 && Math.abs(gesture.dx) > 3 && Math.abs(gesture.dx) > Math.abs(gesture.dy)),
+    onPanResponderGrant: (event) => { gestureRef.current = { startDistance: distanceBetweenTouches(event.nativeEvent.touches), startZoom: zoomRef.current, startIndex: startRef.current }; },
+    onPanResponderMove: (event, gesture) => {
+      const count = pointCountRef.current; const start = gestureRef.current; const maxZoom = Math.max(1, count - 1);
+      if (event.nativeEvent.touches.length > 1 && start.startDistance > 0) {
+        const nextZoom = Math.max(1, Math.min(maxZoom, start.startZoom * distanceBetweenTouches(event.nativeEvent.touches) / start.startDistance));
+        const span = (count - 1) / nextZoom + 1; const nextStart = Math.min(Math.max(0, start.startIndex), Math.max(0, count - span));
+        zoomRef.current = nextZoom; startRef.current = nextStart; setTrendZoom(nextZoom); setTrendStart(nextStart); setSelectedTrendPoint(null); return;
+      }
+      if (zoomRef.current > 1) {
+        const span = (count - 1) / zoomRef.current + 1; const maxStart = Math.max(0, count - span);
+        const nextStart = Math.min(maxStart, Math.max(0, start.startIndex - gesture.dx / Math.max(1, plotWRef.current) * span));
+        startRef.current = nextStart; setTrendStart(nextStart); setSelectedTrendPoint(null);
+      }
+    },
+  })).current;
   if (loading) return <View style={styles.loading}><ActivityIndicator color={COLORS.green} /><Text style={styles.muted}>Loading Inventory Insights…</Text></View>;
   if (error) return <Card title="Unable to Load Inventory Insights"><Text style={styles.muted}>{error}</Text></Card>;
   if (!response) return <Card title="Inventory Insights"><Text style={styles.muted}>No inventory insights found for this period.</Text></Card>;
-  const chartW = Math.max(260, width - 64), chartH = 180;
-  const maxTrend = Math.max(1, ...trendSeries.flatMap((series) => series.data.map((p: any) => p.value)));
-  const linePoints = (series: typeof trendSeries[number]) => series.data.map((p: any, i: number) => `${12 + (chartW - 24) * i / Math.max(1, series.data.length - 1)},${chartH - 28 - p.value / maxTrend * (chartH - 55)}`).join(" ");
+  const visibleMonthSpan = (pointCount - 1) / trendZoom + 1;
+  const maxTrendStart = Math.max(0, pointCount - visibleMonthSpan);
+  const clampedTrendStart = Math.min(maxTrendStart, Math.max(0, trendStart));
+  const visibleTrendIndices = trend.map((_: any, i: number) => i).filter((i: number) => i >= clampedTrendStart && i <= clampedTrendStart + visibleMonthSpan - 1);
+  const visibleTrendValues = trendSeries.filter((s) => selectedTrendKeys.includes(s.key)).flatMap((s) => visibleTrendIndices.map((i: number) => s.data[i]?.value ?? 0));
+  const largestTrend = Math.max(1, ...visibleTrendValues);
+  const magnitude = 10 ** Math.floor(Math.log10(largestTrend));
+  const step = largestTrend < 10 ? 1 : largestTrend / magnitude <= 10 ? magnitude : 2 * magnitude;
+  const yMax = Math.max(step, Math.ceil(largestTrend / step) * step);
+  const yTicks = Array.from({ length: Math.round(yMax / step) + 1 }, (_, i) => i * step);
+  const chartX = (i: number, count: number) => plot.left + (count <= 1 ? plotW / 2 : plotW * (i - clampedTrendStart) / Math.max(0.001, visibleMonthSpan - 1));
+  const chartY = (value: number) => plot.top + plotH * (1 - value / yMax);
+  const smoothPath = (values: number[]) => {
+    const points = values.map((value, i) => [chartX(i, values.length), chartY(value)] as const);
+    if (points.length < 2) return points.length ? `M ${points[0][0]} ${points[0][1]}` : "";
+    let d = `M ${points[0][0]} ${points[0][1]}`;
+    for (let i = 0; i < points.length - 1; i++) {
+      const [x0, y0] = points[i]; const [x1, y1] = points[i + 1];
+      const mid = (x0 + x1) / 2;
+      d += ` C ${mid} ${y0}, ${mid} ${y1}, ${x1} ${y1}`;
+    }
+    return d;
+  };
   let angle = -Math.PI / 2;
   const slices = donut.map(([label, value, color], i) => {
     const next = angle + (total ? value / total : 0) * Math.PI * 2;
@@ -149,12 +222,31 @@ export default function InventoryInsights({ token, view, globalCountry, onGlobal
     {view === "global" ? <View style={styles.scope}><SegmentedToggle value={globalCountry} options={[{ value: "uk", label: "UK" }, { value: "us", label: "US" }]} onChange={onGlobalCountryChange} /></View> : null}
     <Text style={styles.sectionTitle}>Inventory Insights</Text>
     <View style={styles.grid}>{actions.map((a) => <View key={a.label} style={[styles.action, { width: actionCardWidth, borderColor: a.color, borderTopColor: a.color }]}><Text style={styles.actionTitle} numberOfLines={1}>{a.label}</Text><Text style={styles.actionDescription} numberOfLines={1}>{a.description}</Text><Text style={styles.actionValue}>{a.label === "Estimated Storage Cost" ? a.value : `${a.count.toLocaleString()} SKUs`}</Text>{a.label === "Estimated Storage Cost" && typeof a.deltaPercentage === "number" ? <Text style={[styles.actionDetail, { color: a.deltaPercentage <= 0 ? "#059669" : "#dc2626" }]}>{a.deltaPercentage <= 0 ? "▼" : "▲"} {Math.abs(a.deltaPercentage).toFixed(2)}%</Text> : a.label !== "High Alert" && a.label !== "Estimated Storage Cost" ? <Text style={styles.actionDetail}>{a.unitCount.toLocaleString()} Units</Text> : null}{a.suffix && a.label === "High Alert" ? <Text style={styles.actionDetail}>{a.suffix}</Text> : null}</View>)}</View>
-    <Card title="FBA Inventory Ageing Trend Over Time">
-      <View style={styles.legend}>{buckets.map((item) => <Text key={item.key} onPress={() => setSelectedTrendKeys((current) => current.includes(item.key) ? current.length > 1 ? current.filter((key) => key !== item.key) : current : [...current, item.key])} style={[styles.small, { color: selectedTrendKeys.includes(item.key) ? item.color : "#94a3b8" }]}>{selectedTrendKeys.includes(item.key) ? "☑" : "□"} {item.label}</Text>)}</View>
-      {trend.length ? <Svg width={chartW} height={chartH}>{trendSeries.filter((s) => selectedTrendKeys.includes(s.key)).map((series) => <React.Fragment key={series.key}><Polyline points={linePoints(series)} fill="none" stroke={series.color} strokeWidth={2.5} />{series.data.map((p:any,i:number)=><Circle key={i} cx={12+(chartW-24)*i/Math.max(1,series.data.length-1)} cy={chartH-28-p.value/maxTrend*(chartH-55)} r={3} fill={series.color}/>)}</React.Fragment>)}{trend.map((p:any,i:number)=><SvgText key={i} x={12+(chartW-24)*i/Math.max(1,trend.length-1)} y={chartH-8} fontSize={10} textAnchor="middle" fill="#64748b">{months[Number(p.label.slice(5,7))-1] ?? p.label.slice(0,3)}</SvgText>)}</Svg> : <Text style={styles.muted}>Ageing history is unavailable.</Text>}
+    <Card title="FBA Inventory Ageing Trend Over Time" titleSize={19}>
+      <View style={styles.trendLegend}>{buckets.map((item) => {
+        const checked = selectedTrendKeys.includes(item.key);
+        return <Pressable key={item.key} onPress={() => setSelectedTrendKeys((current) => checked ? current.length > 1 ? current.filter((key) => key !== item.key) : current : [...current, item.key])} style={styles.trendLegendItem}>
+          <View style={[styles.trendCheckbox, { borderColor: item.color, backgroundColor: checked ? item.color : "#fff" }]}>{checked ? <Text style={styles.checkmark}>✓</Text> : null}</View>
+          <Text style={styles.trendLegendText}>{item.label}</Text>
+        </Pressable>;
+      })}</View>
+      {trend.length ? <View style={{ width: chartW, height: chartH, position: "relative" }} {...trendPanResponder.panHandlers}><Svg width={chartW} height={chartH}>
+        <Defs><ClipPath id="inventory-age-trend-clip"><Rect x={plot.left} y={plot.top} width={plotW} height={plotH} /></ClipPath></Defs>
+        {yTicks.map((tick, i) => <React.Fragment key={`tick-${i}`}><Path d={`M ${plot.left} ${chartY(tick)} H ${chartW - plot.right}`} stroke="#E5E7EB" strokeWidth={1} /><SvgText x={plot.left - 5} y={chartY(tick) + 4} fontSize={10} textAnchor="end" fill="#6B7280">{Math.round(tick).toLocaleString("en-GB")}</SvgText></React.Fragment>)}
+        <Path d={`M ${plot.left} ${chartY(0)} H ${chartW - plot.right}`} stroke="#D1D5DB" strokeWidth={1} />
+        <Path d={`M ${plot.left} ${plot.top} V ${chartY(0)}`} stroke="#D1D5DB" strokeWidth={1} />
+        {visibleTrendIndices.map((i: number) => <SvgText key={`month-${i}`} x={chartX(i, trend.length)} y={chartH - 7} fontSize={10} textAnchor="middle" fill="#6B7280">{months[monthIndex(trend[i].label)] ?? trend[i].label.slice(0, 3)}</SvgText>)}
+        <G clipPath="url(#inventory-age-trend-clip)">{trendSeries.filter((series) => selectedTrendKeys.includes(series.key) && series.data.length).map((series) => {
+          const values = series.data.map((point: any) => point.value);
+          const path = smoothPath(values);
+          const area = `${path} L ${chartX(values.length - 1, values.length)} ${chartY(0)} L ${chartX(0, values.length)} ${chartY(0)} Z`;
+          return <React.Fragment key={series.key}><Path d={area} fill={series.color} opacity={0.08} /><Path d={path} fill="none" stroke={series.color} strokeWidth={2} />{values.map((value, i) => <Circle key={i} cx={chartX(i, values.length)} cy={chartY(value)} r={3.5} fill={series.color} />)}</React.Fragment>;
+        })}</G>
+        {visibleTrendIndices.map((i: number) => <Rect key={`point-hit-${i}`} x={Math.max(plot.left, chartX(i, trend.length) - plotW / Math.max(1, visibleTrendIndices.length - 1) / 2)} y={plot.top} width={Math.max(18, plotW / Math.max(1, visibleTrendIndices.length - 1))} height={plotH} fill="rgba(0,0,0,0.01)" onPress={() => setSelectedTrendPoint(i)} />)}
+      </Svg>{selectedTrendPoint != null && <View pointerEvents="none" style={[styles.trendTooltip, { left: Math.max(3, Math.min(chartW - 158, chartX(selectedTrendPoint, trend.length) > chartW - 165 ? chartX(selectedTrendPoint, trend.length) - 154 : chartX(selectedTrendPoint, trend.length) + 6)), top: Math.max(3, chartY(Math.max(...trendSeries.map((s) => s.data[selectedTrendPoint]?.value ?? 0))) - 62) }]}><Text style={styles.trendTooltipTitle}>{months[monthIndex(trend[selectedTrendPoint]?.label)] ?? trend[selectedTrendPoint]?.label}</Text>{trendSeries.filter((series) => selectedTrendKeys.includes(series.key)).map((series) => <View key={series.key} style={styles.trendTooltipRow}><View style={[styles.trendTooltipDot, { backgroundColor: series.color }]} /><Text style={styles.trendTooltipText}>{series.label}: <Text style={styles.trendTooltipValue}>{(series.data[selectedTrendPoint]?.value ?? 0).toLocaleString("en-GB")} units</Text></Text></View>)}</View>}</View> : <Text style={styles.muted}>Ageing history is unavailable.</Text>}
     </Card>
     <Card title="FBA Ageing Donut Chart"><View style={styles.donutWrap}><Svg width={180} height={180}>{slices}<SvgText x="90" y="85" textAnchor="middle" fontSize="11" fill="#64748b">Total Units</SvgText><SvgText x="90" y="106" textAnchor="middle" fontSize="17" fontWeight="700" fill="#263238">{total.toLocaleString()}</SvgText></Svg><View style={{flex:1,gap:8}}>{donut.map(([label,value,color])=><View key={label} style={styles.legendRow}><Text style={{color,fontSize:14}}>●</Text><Text style={[styles.muted,{flex:1}]}>{label}</Text><Text style={styles.small}>{value.toLocaleString()} ({total ? (value/total*100).toFixed(2):"0.00"}%)</Text></View>)}</View></View></Card>
   </View>;
 }
 
-const styles=StyleSheet.create({card:{backgroundColor:COLORS.bgCard,borderRadius:14,borderWidth:1,borderColor:COLORS.lightGray,padding:14,marginBottom:0},title:{fontSize:17,fontWeight:"700",color:COLORS.darkText,marginBottom:12},sectionTitle:{fontSize:19,fontWeight:"700",color:COLORS.darkText,marginTop:3},muted:{fontSize:12,color:COLORS.charcoal},small:{fontSize:10,color:COLORS.charcoal},loading:{minHeight:220,alignItems:"center",justifyContent:"center",gap:10},scope:{alignItems:"flex-start"},grid:{flexDirection:"row",flexWrap:"wrap",gap:8},action:{minHeight:100,padding:10,borderRadius:8,borderWidth:1,borderTopWidth:4,alignItems:"center",justifyContent:"flex-start",backgroundColor:"#ffffff"},actionTitle:{fontWeight:"500",fontSize:10,color:COLORS.charcoal,textAlign:"center",width:"100%"},actionDescription:{fontSize:10,lineHeight:16,height:16,color:COLORS.charcoal,textAlign:"center",width:"100%",marginTop:4},actionValue:{fontSize:14,fontWeight:"600",lineHeight:18,color:COLORS.charcoal,marginTop:8,textAlign:"center"},actionDetail:{fontSize:10,fontWeight:"600",lineHeight:14,color:COLORS.charcoal,textAlign:"center",marginTop:5},bucketToggle:{marginBottom:8},donutWrap:{flexDirection:"row",alignItems:"center",gap:8},legendRow:{flexDirection:"row",alignItems:"center",gap:6}});
+const styles=StyleSheet.create({card:{backgroundColor:COLORS.bgCard,borderRadius:14,borderWidth:1,borderColor:COLORS.lightGray,padding:14,marginBottom:0},title:{fontSize:17,fontWeight:"700",color:COLORS.darkText,marginBottom:12},sectionTitle:{fontSize:19,fontWeight:"700",color:COLORS.darkText,marginTop:3},muted:{fontSize:12,color:COLORS.charcoal},small:{fontSize:10,color:COLORS.charcoal},loading:{minHeight:220,alignItems:"center",justifyContent:"center",gap:10},scope:{alignItems:"flex-start"},grid:{flexDirection:"row",flexWrap:"wrap",gap:8},action:{minHeight:100,padding:10,borderRadius:8,borderWidth:1,borderTopWidth:4,alignItems:"center",justifyContent:"flex-start",backgroundColor:"#ffffff"},actionTitle:{fontWeight:"500",fontSize:10,color:COLORS.charcoal,textAlign:"center",width:"100%"},actionDescription:{fontSize:10,lineHeight:16,height:16,color:COLORS.charcoal,textAlign:"center",width:"100%",marginTop:4},actionValue:{fontSize:14,fontWeight:"600",lineHeight:18,color:COLORS.charcoal,marginTop:8,textAlign:"center"},actionDetail:{fontSize:10,fontWeight:"600",lineHeight:14,color:COLORS.charcoal,textAlign:"center",marginTop:5},trendLegend:{flexDirection:"row",flexWrap:"wrap",justifyContent:"center",alignItems:"center",columnGap:12,rowGap:4,marginTop:-2,marginBottom:8},trendLegendItem:{flexDirection:"row",alignItems:"center",gap:5},trendLegendText:{fontSize:10,fontWeight:"600",color:COLORS.charcoal},trendCheckbox:{width:14,height:14,borderWidth:1,borderRadius:4,alignItems:"center",justifyContent:"center"},checkmark:{fontSize:10,lineHeight:12,color:"#fff",fontWeight:"700"},trendTooltip:{position:"absolute",width:154,padding:8,borderRadius:6,backgroundColor:"#fff",borderWidth:1,borderColor:"#D1D5DB",shadowColor:"#000",shadowOpacity:0.16,shadowRadius:6,elevation:4},trendTooltipTitle:{fontSize:11,fontWeight:"700",color:COLORS.darkText,marginBottom:4},trendTooltipRow:{flexDirection:"row",alignItems:"center",gap:5,marginTop:2},trendTooltipDot:{width:7,height:7,borderRadius:4},trendTooltipText:{flex:1,fontSize:9,color:COLORS.charcoal},trendTooltipValue:{fontWeight:"700",color:COLORS.darkText},bucketToggle:{marginBottom:8},donutWrap:{flexDirection:"row",alignItems:"center",gap:8},legendRow:{flexDirection:"row",alignItems:"center",gap:6}});
