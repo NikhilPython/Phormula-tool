@@ -23,7 +23,7 @@ type AppSidebarProps = {
   onCountryChange: (country: MtdView) => void;
   activeItem?: string;
   activeSection?: string;
-  onDashboardTabChange?: (tab: "MTD Sales" | "P&L Breakdown") => void;
+  onDashboardTabChange?: (tab: "MTD Sales" | "P&L Breakdown" | "Inventory Insights") => void;
 };
 
 const COUNTRY_LABEL: Record<MtdView, string> = {
@@ -215,7 +215,7 @@ export default function AppSidebar({
                         accessibilityRole="button"
                         accessibilityState={{ selected: isCurrent }}
                         onPress={() => {
-                          if (section.title === "LIVE DASHBOARD" && (item === "MTD Sales" || item === "P&L Breakdown")) {
+                          if (section.title === "LIVE DASHBOARD" && (item === "MTD Sales" || item === "P&L Breakdown" || item === "Inventory Insights")) {
                             close();
                             onDashboardTabChange?.(item);
                           }

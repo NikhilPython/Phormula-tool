@@ -12,6 +12,7 @@ import {
 import { Text } from "../../components/typography";
 import AmazonStatCard from "../../components/dashboard/AmazonStatCard";
 import PnlBreakdown from "../../components/dashboard/PnlBreakdown";
+import InventoryInsights from "../../components/dashboard/InventoryInsights";
 import SegmentedToggle from "../../components/ui/SegmentedToggle";
 import { Ionicons } from "@expo/vector-icons";
 import DashboardHeader from "../../components/navigation/DashboardHeader";
@@ -787,7 +788,7 @@ export default function DashboardScreen() {
     const [selectedStartDay, setSelectedStartDay] = useState<number | null>(null);
     const [selectedEndDay, setSelectedEndDay] = useState<number | null>(null);
     const [globalMtdView, setGlobalMtdView] = useState<"global" | "uk" | "us">("global");
-    const [activeDashboardTab, setActiveDashboardTab] = useState<"MTD Sales" | "P&L Breakdown">("MTD Sales");
+    const [activeDashboardTab, setActiveDashboardTab] = useState<"MTD Sales" | "P&L Breakdown" | "Inventory Insights">("MTD Sales");
     const [pnlComparisonPeriod, setPnlComparisonPeriod] = useState<"mtd" | "last30">("mtd");
     const [salesComparisonPeriod, setSalesComparisonPeriod] = useState<"mtd" | "last30">("mtd");
 
@@ -981,7 +982,7 @@ export default function DashboardScreen() {
                             Let’s get started, <Text style={styles.brandName}>{brandName}!</Text>
                         </Text>
                         <Text style={styles.dashboardTitle} numberOfLines={2}>
-                            Sales Dashboard - Amazon <Text style={styles.dashboardTitleAccent}>{countryTitle}</Text>
+                            {activeDashboardTab === "Inventory Insights" ? "Inventory Insights - Amazon " : "Sales Dashboard - Amazon "}<Text style={styles.dashboardTitleAccent}>{countryTitle}</Text>
                             {" - "}<Text style={styles.dashboardTitleAccent}>{periodTitle}</Text>
                         </Text>
                     </View>
@@ -1012,12 +1013,22 @@ export default function DashboardScreen() {
                         options={[
                             { value: "MTD Sales", label: "MTD Sales" },
                             { value: "P&L Breakdown", label: "P&L Breakdown" },
+                            { value: "Inventory Insights", label: "Inventory" },
                         ]}
                         onChange={setActiveDashboardTab}
                     />
                 </View>
 
-                {activeDashboardTab === "MTD Sales" ? (
+                {activeDashboardTab === "Inventory Insights" ? (
+                    <InventoryInsights
+                        token={token}
+                        view={view}
+                        globalCountry={globalMtdView === "us" ? "us" : "uk"}
+                        onGlobalCountryChange={(country) => setGlobalMtdView(country)}
+                        month={savedResponse?.monthName ?? new Intl.DateTimeFormat("en-US", { month: "long" }).format(new Date())}
+                        year={savedResponse?.year ?? new Date().getFullYear()}
+                    />
+                ) : activeDashboardTab === "MTD Sales" ? (
                     <>
                 <View style={styles.pnlScopeControls}>
                     <View>

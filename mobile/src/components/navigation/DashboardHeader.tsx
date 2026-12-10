@@ -12,7 +12,7 @@ type DashboardHeaderProps = {
   userName: string;
   activeItem?: string;
   activeSection?: string;
-  onDashboardTabChange?: (tab: "MTD Sales" | "P&L Breakdown") => void;
+  onDashboardTabChange?: (tab: "MTD Sales" | "P&L Breakdown" | "Inventory Insights") => void;
 };
 
 export default function DashboardHeader({
