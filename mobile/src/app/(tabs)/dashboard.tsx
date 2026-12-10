@@ -982,7 +982,7 @@ export default function DashboardScreen() {
                             Let’s get started, <Text style={styles.brandName}>{brandName}!</Text>
                         </Text>
                         <Text style={styles.dashboardTitle} numberOfLines={2}>
-                            {activeDashboardTab === "Inventory Insights" ? "Inventory Insights - Amazon " : "Sales Dashboard - Amazon "}<Text style={styles.dashboardTitleAccent}>{countryTitle}</Text>
+                            Sales Dashboard - Amazon <Text style={styles.dashboardTitleAccent}>{countryTitle}</Text>
                             {" - "}<Text style={styles.dashboardTitleAccent}>{periodTitle}</Text>
                         </Text>
                     </View>

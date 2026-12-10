@@ -63,7 +63,19 @@ export default function InventoryInsights({ token, view, globalCountry, onGlobal
   const rows: Row[] = useMemo(() => {
     const categoryRows = selected.inv?.categories ? Object.values(selected.inv.categories).flatMap((category: any) => Array.isArray(category?.items) ? category.items : []) : [];
     const merged = [...(Array.isArray(selected.inv?.rows) ? selected.inv.rows : []), ...categoryRows];
-    return merged.filter((r: Row) => !r?.is_total && !r?.is_percentage && !/^(total|percentage)$/i.test(String(r?.product_name ?? r?.["Product Name"] ?? r?.SKU ?? r?.sku ?? "")));
+    const bySku = new Map<string, Row>();
+    merged.forEach((row) => {
+      const sku = String(row?.sku ?? row?.SKU ?? row?.["Seller SKU"] ?? "").trim().toLowerCase();
+      const product = String(row?.product_name ?? row?.["Product Name"] ?? "").trim().toLowerCase();
+      const key = sku || product;
+      if (!key || ["total", "grand total", "percentage", "% of total"].includes(key) || row?.is_total || row?.is_percentage) return;
+      const next = { ...(bySku.get(key) ?? {}) };
+      Object.entries(row).forEach(([field, value]) => {
+        if (value !== null && value !== undefined && value !== "" && !["nan", "none", "null"].includes(String(value).trim().toLowerCase())) next[field] = value;
+      });
+      bySku.set(key, next);
+    });
+    return [...bySku.values()];
   }, [selected.inv]);
   const isSplit = rows.some((r) => get(r, "inv-age-0-to-90-days") + get(r, "inv-age-91-to-180-days") > 0);
   const donut = useMemo(() => {
@@ -84,17 +96,30 @@ export default function InventoryInsights({ token, view, globalCountry, onGlobal
     const units = (predicate: (r: Row) => boolean, keys: string[]) => rows.filter(predicate).reduce((s, r) => s + keys.reduce((x, k) => x + get(r, k), 0), 0);
     const old = ["inv-age-181-to-270-days", "inv-age-271-to-365-days", "inv-age-365-plus-days"];
     const active = (r: Row) => !!(r.sku ?? r.SKU ?? r["Seller SKU"]);
+    const ageRows = rows.filter((r) => ["inv-age-0-to-90-days", "inv-age-91-to-180-days", "inv-age-0-to-180-days", ...old, "unfulfillable-quantity"].some((key) => get(r, key) > 0));
     const data = isSplit ? [
       ["Healthy", "Stock aged 0–90 days", "#7B9A6D", "inv-age-0-to-90-days"], ["High Alert", "Shipment Required", "#B75A5A", "high"], ["Discount", "Stock aged 91–180 days", "#FDD36F", "inv-age-91-to-180-days"],
     ] : [["Healthy", "Stock covers 0–180 days", "#7B9A6D", "inv-age-0-to-180-days"], ["High Alert", "Shipment Required", "#B75A5A", "high"]];
     return [...data.map(([label, description, color, key]) => {
       const predicate = key === "high" ? () => false : (r: Row) => active(r) && get(r, key) > 0;
-      return { label, description, color, count: key === "high" ? n(selected.inv?.high_alert_coverage_summary?.high_alert_sku_count) : count(predicate), unitCount: key === "high" ? n(selected.inv?.high_alert_coverage_summary?.high_alert_unit_count) : units(predicate, [key]), suffix: key === "high" ? `Avg Coverage Ratio: ${n(selected.inv?.high_alert_coverage_summary?.average_coverage_ratio).toFixed(2)}` : "" };
+      return { label, description, color, count: key === "high" ? n(selected.inv?.high_alert_coverage_summary?.high_alert_sku_count) : count(predicate), unitCount: key === "high" ? n(selected.inv?.high_alert_coverage_summary?.high_alert_unit_count) : units(predicate, [key]), suffix: key === "high" ? `Avg Coverage Ratio: ${n(selected.inv?.high_alert_coverage_summary?.average_coverage_ratio).toFixed(2)}` : "", value: "", deltaPercentage: null as number | null };
     }), ...[
       { label: "Liquidate", description: "Stock older than 180 days", color: "#ED9F50", test: (r: Row) => old.some((k) => get(r, k) > 0), keys: old },
-      { label: "Unfulfillable", description: "Remove unsellable units", color: "#3A8EA4", test: (r: Row) => get(r, "unfulfillable-quantity") > 0, keys: ["unfulfillable-quantity"] },
-      { label: "Estimated Storage Cost", description: "Includes Short Term and Long Term", color: "#C49466", test: (r: Row) => get(r, "estimated-storage-cost-next-month") > 0, keys: ["estimated-storage-cost-next-month"] },
-    ].map((a) => ({ ...a, count: count((r) => active(r) && a.test(r)), unitCount: units((r) => active(r) && a.test(r), a.keys), suffix: a.label === "Estimated Storage Cost" ? `${view === "global" ? globalCountry === "uk" ? "£" : "$" : view === "uk" ? "£" : view === "ca" ? "CA$" : "$"}${rows.reduce((s, r) => s + get(r, "estimated-storage-cost-next-month"), 0).toLocaleString("en-GB", { maximumFractionDigits: 0 })}` : "" }))];
+      { label: "Unfulfillable", description: "Remove or dispose stock", color: "#3A8EA4", test: (r: Row) => get(r, "unfulfillable-quantity") > 0, keys: ["unfulfillable-quantity"] },
+      { label: "Estimated Storage Cost", description: "Includes Short and Long Term", color: "#C49466", test: (r: Row) => get(r, "estimated-storage-cost-next-month") > 0, keys: ["estimated-storage-cost-next-month"] },
+    ].map((a) => {
+      const storageCategory = selected.inv?.categories?.estimated_storage_cost;
+      const storageItems: Row[] = Array.isArray(storageCategory?.items) ? storageCategory.items : [];
+      const storageTotalRow = storageItems.find((r) => String(r?.product_name ?? "").trim().toLowerCase() === "total" || String(r?.sku ?? "").trim().toLowerCase() === "total" || String(r?.sku ?? "").trim() === "");
+      const storageTotal = get(storageTotalRow ?? {}, "estimated-storage-cost-next-month") || storageItems.reduce((sum, r) => sum + get(r, "estimated-storage-cost-next-month"), 0) || ageRows.reduce((sum, r) => sum + get(r, "estimated-storage-cost-next-month"), 0);
+      const previousStorageTotal = n(storageCategory?.previous_storage_cost);
+      const deltaPercentage = previousStorageTotal > 0 ? ((storageTotal - previousStorageTotal) / Math.abs(previousStorageTotal)) * 100 : null;
+      const symbol = view === "global" ? globalCountry === "uk" ? "£" : "$" : view === "uk" ? "£" : view === "ca" ? "C$" : "$";
+      const predicate = (r: Row) => active(r) && a.test(r);
+      const matchedRows = ageRows.filter(predicate);
+      const skuCount = new Set(matchedRows.map((r) => String(r.sku ?? r.SKU ?? r["Seller SKU"] ?? "").trim()).filter(Boolean)).size;
+      return { ...a, count: skuCount, unitCount: matchedRows.reduce((sum, r) => sum + a.keys.reduce((x, key) => x + get(r, key), 0), 0), value: a.label === "Estimated Storage Cost" ? `${symbol}${storageTotal.toLocaleString("en-GB", { maximumFractionDigits: 0 })}` : "", deltaPercentage };
+    })];
   }, [rows, isSplit, selected.inv, view, globalCountry]);
   const trendSeries = useMemo(() => {
     const summary = selected.age?.month_summary;
@@ -122,7 +147,8 @@ export default function InventoryInsights({ token, view, globalCountry, onGlobal
   });
   return <View style={{ gap: 12 }}>
     {view === "global" ? <View style={styles.scope}><SegmentedToggle value={globalCountry} options={[{ value: "uk", label: "UK" }, { value: "us", label: "US" }]} onChange={onGlobalCountryChange} /></View> : null}
-    <View style={styles.grid}>{actions.map((a) => <View key={a.label} style={[styles.action, { width: actionCardWidth, borderColor: a.color, borderTopColor: a.color }]}><Text style={styles.actionTitle} numberOfLines={1}>{a.label}</Text><Text style={styles.actionDescription} numberOfLines={1}>{a.description}</Text><Text style={styles.actionValue}>{a.label === "Estimated Storage Cost" ? a.suffix : `${a.count.toLocaleString()} SKUs`}</Text>{a.label !== "High Alert" && a.label !== "Estimated Storage Cost" ? <Text style={styles.actionDetail}>{a.unitCount.toLocaleString()} Units</Text> : null}{a.suffix && a.label === "High Alert" ? <Text style={styles.actionDetail}>{a.suffix}</Text> : null}</View>)}</View>
+    <Text style={styles.sectionTitle}>Inventory Insights</Text>
+    <View style={styles.grid}>{actions.map((a) => <View key={a.label} style={[styles.action, { width: actionCardWidth, borderColor: a.color, borderTopColor: a.color }]}><Text style={styles.actionTitle} numberOfLines={1}>{a.label}</Text><Text style={styles.actionDescription} numberOfLines={1}>{a.description}</Text><Text style={styles.actionValue}>{a.label === "Estimated Storage Cost" ? a.value : `${a.count.toLocaleString()} SKUs`}</Text>{a.label === "Estimated Storage Cost" && typeof a.deltaPercentage === "number" ? <Text style={[styles.actionDetail, { color: a.deltaPercentage <= 0 ? "#059669" : "#dc2626" }]}>{a.deltaPercentage <= 0 ? "▼" : "▲"} {Math.abs(a.deltaPercentage).toFixed(2)}%</Text> : a.label !== "High Alert" && a.label !== "Estimated Storage Cost" ? <Text style={styles.actionDetail}>{a.unitCount.toLocaleString()} Units</Text> : null}{a.suffix && a.label === "High Alert" ? <Text style={styles.actionDetail}>{a.suffix}</Text> : null}</View>)}</View>
     <Card title="FBA Inventory Ageing Trend Over Time">
       <View style={styles.legend}>{buckets.map((item) => <Text key={item.key} onPress={() => setSelectedTrendKeys((current) => current.includes(item.key) ? current.length > 1 ? current.filter((key) => key !== item.key) : current : [...current, item.key])} style={[styles.small, { color: selectedTrendKeys.includes(item.key) ? item.color : "#94a3b8" }]}>{selectedTrendKeys.includes(item.key) ? "☑" : "□"} {item.label}</Text>)}</View>
       {trend.length ? <Svg width={chartW} height={chartH}>{trendSeries.filter((s) => selectedTrendKeys.includes(s.key)).map((series) => <React.Fragment key={series.key}><Polyline points={linePoints(series)} fill="none" stroke={series.color} strokeWidth={2.5} />{series.data.map((p:any,i:number)=><Circle key={i} cx={12+(chartW-24)*i/Math.max(1,series.data.length-1)} cy={chartH-28-p.value/maxTrend*(chartH-55)} r={3} fill={series.color}/>)}</React.Fragment>)}{trend.map((p:any,i:number)=><SvgText key={i} x={12+(chartW-24)*i/Math.max(1,trend.length-1)} y={chartH-8} fontSize={10} textAnchor="middle" fill="#64748b">{months[Number(p.label.slice(5,7))-1] ?? p.label.slice(0,3)}</SvgText>)}</Svg> : <Text style={styles.muted}>Ageing history is unavailable.</Text>}
@@ -131,4 +157,4 @@ export default function InventoryInsights({ token, view, globalCountry, onGlobal
   </View>;
 }
 
-const styles=StyleSheet.create({card:{backgroundColor:COLORS.bgCard,borderRadius:14,borderWidth:1,borderColor:COLORS.lightGray,padding:14,marginBottom:0},title:{fontSize:17,fontWeight:"700",color:COLORS.darkText,marginBottom:12},muted:{fontSize:12,color:COLORS.charcoal},small:{fontSize:10,color:COLORS.charcoal},loading:{minHeight:220,alignItems:"center",justifyContent:"center",gap:10},scope:{alignItems:"flex-start"},grid:{flexDirection:"row",flexWrap:"wrap",gap:8},action:{minHeight:100,padding:10,borderRadius:8,borderWidth:1,borderTopWidth:4,alignItems:"center",justifyContent:"flex-start",backgroundColor:"#ffffff"},actionTitle:{fontWeight:"500",fontSize:10,color:COLORS.charcoal,textAlign:"center",width:"100%"},actionDescription:{fontSize:10,lineHeight:16,height:16,color:COLORS.charcoal,textAlign:"center",width:"100%",marginTop:4},actionValue:{fontSize:14,fontWeight:"600",lineHeight:18,color:COLORS.charcoal,marginTop:8,textAlign:"center"},actionDetail:{fontSize:10,fontWeight:"600",lineHeight:14,color:COLORS.charcoal,textAlign:"center",marginTop:5},bucketToggle:{marginBottom:8},donutWrap:{flexDirection:"row",alignItems:"center",gap:8},legendRow:{flexDirection:"row",alignItems:"center",gap:6}});
+const styles=StyleSheet.create({card:{backgroundColor:COLORS.bgCard,borderRadius:14,borderWidth:1,borderColor:COLORS.lightGray,padding:14,marginBottom:0},title:{fontSize:17,fontWeight:"700",color:COLORS.darkText,marginBottom:12},sectionTitle:{fontSize:19,fontWeight:"700",color:COLORS.darkText,marginTop:3},muted:{fontSize:12,color:COLORS.charcoal},small:{fontSize:10,color:COLORS.charcoal},loading:{minHeight:220,alignItems:"center",justifyContent:"center",gap:10},scope:{alignItems:"flex-start"},grid:{flexDirection:"row",flexWrap:"wrap",gap:8},action:{minHeight:100,padding:10,borderRadius:8,borderWidth:1,borderTopWidth:4,alignItems:"center",justifyContent:"flex-start",backgroundColor:"#ffffff"},actionTitle:{fontWeight:"500",fontSize:10,color:COLORS.charcoal,textAlign:"center",width:"100%"},actionDescription:{fontSize:10,lineHeight:16,height:16,color:COLORS.charcoal,textAlign:"center",width:"100%",marginTop:4},actionValue:{fontSize:14,fontWeight:"600",lineHeight:18,color:COLORS.charcoal,marginTop:8,textAlign:"center"},actionDetail:{fontSize:10,fontWeight:"600",lineHeight:14,color:COLORS.charcoal,textAlign:"center",marginTop:5},bucketToggle:{marginBottom:8},donutWrap:{flexDirection:"row",alignItems:"center",gap:8},legendRow:{flexDirection:"row",alignItems:"center",gap:6}});
