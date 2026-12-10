@@ -1,12 +1,15 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { Text } from "../typography";
@@ -63,6 +66,11 @@ export default function AppSidebar({
 }: AppSidebarProps) {
   const { token } = useAuth();
   const { isOpen, open, close } = useSidebarDrawer();
+  const { width: windowWidth } = useWindowDimensions();
+  const panelWidth = Math.min(310, windowWidth * 0.86);
+  const panelTranslateX = useRef(new Animated.Value(panelWidth)).current;
+  const backdropOpacity = useRef(new Animated.Value(0)).current;
+  const isClosingRef = useRef(false);
   const [isCountryDropdownOpen, setIsCountryDropdownOpen] = useState(false);
   const [availableCountries, setAvailableCountries] = useState<MtdView[]>(["global", "uk", "us"]);
   const [countriesLoading, setCountriesLoading] = useState(true);
@@ -73,6 +81,47 @@ export default function AppSidebar({
     "INVENTORY PLANNING": true,
     "CURRENT INVENTORY": true,
   });
+
+  useEffect(() => {
+    if (!isOpen) return;
+    isClosingRef.current = false;
+    panelTranslateX.setValue(panelWidth);
+    backdropOpacity.setValue(0);
+    Animated.parallel([
+      Animated.timing(panelTranslateX, {
+        toValue: 0,
+        duration: 280,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(backdropOpacity, {
+        toValue: 1,
+        duration: 230,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [isOpen, panelWidth, panelTranslateX, backdropOpacity]);
+
+  const closeSidebar = useCallback(() => {
+    if (!isOpen || isClosingRef.current) return;
+    isClosingRef.current = true;
+    Animated.parallel([
+      Animated.timing(panelTranslateX, {
+        toValue: panelWidth,
+        duration: 220,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(backdropOpacity, {
+        toValue: 0,
+        duration: 180,
+        useNativeDriver: true,
+      }),
+    ]).start(({ finished }) => {
+      isClosingRef.current = false;
+      if (finished) close();
+    });
+  }, [isOpen, close, panelWidth, panelTranslateX, backdropOpacity]);
 
   useEffect(() => {
     if (!token) {
@@ -107,27 +156,28 @@ export default function AppSidebar({
       <Modal
         visible={isOpen}
         transparent
-        animationType="fade"
-        onRequestClose={close}
+        animationType="none"
+        onRequestClose={closeSidebar}
         statusBarTranslucent
       >
         <View style={styles.overlay}>
-          <Pressable
-            style={styles.backdrop}
-            onPress={close}
-            accessibilityLabel="Close country sidebar"
-          />
-          <View style={styles.panel}>
+          <Animated.View style={[styles.backdrop, { opacity: backdropOpacity }]}>
+            <Pressable
+              style={StyleSheet.absoluteFillObject}
+              onPress={closeSidebar}
+              accessibilityLabel="Close country sidebar"
+            />
+          </Animated.View>
+          <Animated.View style={[styles.panel, { transform: [{ translateX: panelTranslateX }] }]}>
             <View style={styles.header}>
               <View>
                 <Text style={styles.brand}>PHORMULA</Text>
-                <Text style={styles.title}>Switch country</Text>
               </View>
               <TouchableOpacity
                 accessibilityRole="button"
                 accessibilityLabel="Close sidebar"
                 style={styles.closeButton}
-                onPress={close}
+                onPress={closeSidebar}
               >
                 <Ionicons name="close" size={23} color={COLORS.darkText} />
               </TouchableOpacity>
@@ -171,7 +221,7 @@ export default function AppSidebar({
                       style={[styles.countryOption, selected && styles.countryOptionSelected]}
                       onPress={() => {
                         setIsCountryDropdownOpen(false);
-                        close();
+                        closeSidebar();
                         if (country !== selectedCountry) onCountryChange(country);
                       }}
                     >
@@ -216,7 +266,7 @@ export default function AppSidebar({
                         accessibilityState={{ selected: isCurrent }}
                         onPress={() => {
                           if (section.title === "LIVE DASHBOARD" && (item === "MTD Sales" || item === "P&L Breakdown" || item === "Inventory Insights")) {
-                            close();
+                            closeSidebar();
                             onDashboardTabChange?.(item);
                           }
                         }}
@@ -243,7 +293,7 @@ export default function AppSidebar({
                 </View>
               ))}
             </ScrollView>
-          </View>
+          </Animated.View>
         </View>
       </Modal>
     </>
@@ -261,8 +311,8 @@ const styles = StyleSheet.create({
     borderColor: COLORS.lightGray,
     backgroundColor: COLORS.bgCard,
   },
-  overlay: { flex: 1, flexDirection: "row", backgroundColor: "rgba(24, 33, 29, 0.34)" },
-  backdrop: { flex: 1 },
+  overlay: { flex: 1, flexDirection: "row" },
+  backdrop: { flex: 1, backgroundColor: "rgba(24, 33, 29, 0.34)" },
   panel: {
     width: 310,
     maxWidth: "86%",
