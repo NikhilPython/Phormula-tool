@@ -2895,8 +2895,12 @@ export default function DashboardPage() {
             };
         };
 
-        const current = sumRange(biDailySeries.current_mtd ?? []);
-        const previous = sumRange(biDailySeries.previous ?? []);
+        const current = sumRange((selectedMarketplace
+            ? biDailySeries[`current_mtd_${selectedMarketplace}`]
+            : biDailySeries.current_mtd) ?? []);
+        const previous = sumRange((selectedMarketplace
+            ? biDailySeries[`previous_${selectedMarketplace}`]
+            : biDailySeries.previous) ?? []);
         const delta = (now: number, before: number) => before
             ? ((now - before) / Math.abs(before)) * 100
             : 0;
@@ -2915,7 +2919,7 @@ export default function DashboardPage() {
                 asp: delta(current.netSalesPerUnit, previous.netSalesPerUnit),
             },
         };
-    }, [biDailySeries, selectedStartDay, selectedEndDay, comparisonPeriod]);
+    }, [biDailySeries, selectedStartDay, selectedEndDay, comparisonPeriod, selectedMarketplace]);
     const [dashboardPromotionsPlacement, setDashboardPromotionsPlacement] =
         useState<DashboardPnlPlacement>({
             anchor: "sales",
@@ -6897,7 +6901,6 @@ export default function DashboardPage() {
         const isLast30 = comparisonPeriod === "last30";
         const source = isLast30 ? liveBiPayload : data;
         const currency = isLast30 ? currencyForCountry(selectedMarketplace) : "USD";
-        const toDisplay = (amount: number) => convertToDisplayCurrency(amount, currency);
         const currentRows = source?.[`skuwise_items_${selectedMarketplace}`];
         const previousRows = isLast30
             ? source?.[`previous_skuwise_items_${selectedMarketplace}`]
@@ -6924,9 +6927,10 @@ export default function DashboardPage() {
         ];
         const convertRows = (rows: unknown) => Array.isArray(rows)
             ? rows.map((row) => {
-                const result = { ...row, country: selectedMarketplace };
+                const sourceCurrency: CurrencyCode = row.currency === "USD" ? "USD" : currency;
+                const result = { ...row, country: selectedMarketplace, currency: displayCurrency };
                 for (const field of moneyFields) {
-                    if (row[field] != null) result[field] = toDisplay(toNumber(row[field]));
+                    if (row[field] != null) result[field] = convertToDisplayCurrency(toNumber(row[field]), sourceCurrency);
                 }
                 return result;
             })
@@ -6936,7 +6940,7 @@ export default function DashboardPage() {
             current: convertRows(currentRows),
             previous: convertRows(previousRows),
         };
-    }, [selectedMarketplace, comparisonPeriod, liveBiPayload, data, previousSkuwiseGlobalData, convertToDisplayCurrency]);
+    }, [selectedMarketplace, comparisonPeriod, liveBiPayload, data, previousSkuwiseGlobalData, convertToDisplayCurrency, displayCurrency]);
 
     const pnlMarketplaceFinancials = pnlMarketplace ? marketplaceFinancials : null;
 

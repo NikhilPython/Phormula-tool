@@ -28,6 +28,10 @@ from app.utils.pnl_column_placements import (
     apply_pnl_column_placements_to_payload,
 )
 from app.utils.dashboard_card_metrics import add_per_unit_fields
+from app.utils.live_bi_currency import (
+    convert_uk_financial_values_to_usd,
+    convert_uk_last30_response_to_usd,
+)
 from app.utils.uk_time_series_utils import build_rolling_sku_series,build_remaining_skus_time_series
 from app.utils.uk_prompts_utils import get_excel_recommendation_from_live_context
 import hashlib
@@ -4443,13 +4447,8 @@ def live_mtd_vs_previous(period_mode=None):
             # Do NOT crash if UK or US historical/current table is missing.
             # -------------------------------------------------
 
-            uk_to_usd_rate_for_charts = fetch_conversion_rate(
-                country="us",
-                year=prev_start.year,
-                month_name=month_name[prev_start.month].lower(),
-                user_currency="gbp",
-                selected_currency="usd",
-            ) or 1.0
+            current_chart_rate = current_global_payload["conversion"]["rate"]
+            previous_chart_rate = previous_global_payload["conversion"]["rate"]
 
 
             def safe_fetch_previous_period_data_for_global(user_id, country, start_date, end_date):
@@ -4517,7 +4516,7 @@ def live_mtd_vs_previous(period_mode=None):
 
             previous_uk = _convert_daily_series_to_usd(
                 previous_uk_raw,
-                uk_to_usd_rate_for_charts,
+                previous_chart_rate,
             ) if previous_uk_raw else []
 
             previous_us = _tag_daily_series(
@@ -4559,7 +4558,7 @@ def live_mtd_vs_previous(period_mode=None):
 
             current_mtd_uk = _convert_daily_series_to_usd(
                 current_mtd_uk_raw,
-                uk_to_usd_rate_for_charts,
+                current_chart_rate,
             ) if current_mtd_uk_raw else []
 
             current_mtd_us = _tag_daily_series(
@@ -4593,7 +4592,7 @@ def live_mtd_vs_previous(period_mode=None):
 
             previous_aligned_uk = _convert_daily_series_to_usd(
                 previous_aligned_uk_raw,
-                uk_to_usd_rate_for_charts,
+                previous_chart_rate,
             ) if previous_aligned_uk_raw else []
 
             previous_aligned_us = _tag_daily_series(
@@ -5107,6 +5106,8 @@ def live_mtd_vs_previous(period_mode=None):
                     "skuwise_items_us", "previous_skuwise_items_us",
                 ):
                     add_per_unit_fields(response_payload.get(key))
+
+                convert_uk_last30_response_to_usd(response_payload)
 
             try:
                 response_payload = round_numeric_values(response_payload, ndigits=2)
@@ -7797,34 +7798,11 @@ def _safe_float(v):
     except Exception:
         return 0.0
     
-DAILY_MONEY_COLS = [
-    "product_sales",
-    "shipment_sales",
-    "gross_sales",
-    "net_sales",
-    "refund_sales",
-    "promotional_rebates",
-    "profit",
-    "platform_fee",
-    "advertising",
-    "rembursement_fee",
-    "cogs",
-    "cost_of_unit_sold",
-    "selling_fees",
-    "fba_fees",
-]
-
-
 def _convert_daily_series_to_usd(rows, rate):
-    rate = float(rate or 1.0)
     out = []
 
     for r in rows or []:
-        nr = dict(r)
-
-        for col in DAILY_MONEY_COLS:
-            if col in nr:
-                nr[col] = _safe_float(nr.get(col)) * rate
+        nr = convert_uk_financial_values_to_usd(r, {"rate": rate})
 
         nr["country"] = "uk"
         nr["source_country"] = "uk"
@@ -8058,78 +8036,14 @@ def _items_to_df(items, country):
             df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0)
     return df
 
+
 def _convert_uk_to_usd(df, rate):
     if df.empty:
         return df
-    money_cols = [
-        "product_sales",
-        "shipment_sales",
-        "refund_sales",
-        "gross_sales",
-        "net_sales",
-        "profit",
-        "cogs",
-        "ads_spend",
-        "ads_spend_raw",
-        "ads_sale_amount",
-        "sp_ads_sales",
-        "sd_ads_sales",
-        "sb_ads_sales",
-        "product_spend",
-        "display_spend",
-        "brand_spend",
-        "total_ads",
-        "advertising",
-        "platform_fee",
-        "cm2_profit",
-        "unit_wise_profitability",
-        "cm1_profit_per_unit",
-        "cm2_profit_per_unit",
-        "total_cm2_profit",
-        "marketplace_fees",
-        "amazon_fees",
-        "tax",
-        "credits",
-        "net_taxes",
-        "net_credits",
-        "other_transactions",
-        "customs_fee",
-        "advertising_fees",
-        "dealsvouchar_ads",
-        "fba_disposal",
-        "gift_wrap_credits",
-        "giftwrap_credits_tax",
-        "lost_total",
-        "marketplace_facilitator_tax",
-        "misc_transaction",
-        "other",
-        "other_adjustment",
-        "placement_fee",
-        "platform_fee_inventory_storage",
-        "platform_management_fees",
-        "platformfeenew",
-        "postage_credits",
-        "product_sales_tax",
-        "promotional_rebates_tax",
-        "shipment_fees",
-        "shipping_charges",
-        "shipping_credits_tax",
-        "short_term_storage_fee",
-        "long_term_storage_fee",
-        "storage_fee",
-        "selling_fees",
-        "fba_fees",
-        "promotional_rebates",
-        "promotional_rebates_tax",
-        "tax_and_credits",  # ✅ NEW
-    ]
-    for col in money_cols:
-        if col in df.columns:
-            df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0) * float(rate)
-    if "asp" in df.columns:
-        df["asp"] = pd.to_numeric(df["asp"], errors="coerce").fillna(0) * float(rate)
-    df["currency"] = "USD"
-    return df
+    return pd.DataFrame([
+        convert_uk_financial_values_to_usd(row, {"rate": rate})
+        for row in df.replace({np.nan: None}).to_dict(orient="records")
+    ])
 
 def _clean_product_name_value(value):
     if value is None:

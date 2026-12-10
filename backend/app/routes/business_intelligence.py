@@ -24,6 +24,7 @@ from app.utils.dashboard_card_metrics import (
     calculate_pnl_total_advertising_cost,
 )
 from app.utils.token_utils import get_effective_user_id_from_token
+from app.utils.live_bi_currency import convert_uk_financial_values_to_usd, uk_period_conversion
 from app.models.user_models import UserObjective
 
 
@@ -52,6 +53,11 @@ amazon_engine = create_engine(
     pool_size=3,
     max_overflow=2,
     pool_timeout=30,
+)
+
+currency_engine = create_engine(
+    os.getenv("DATABASE_ADMIN_URL") or db_url, pool_pre_ping=True,
+    pool_recycle=1800, pool_size=3, max_overflow=2,
 )
 
 business_intelligence_bp = Blueprint('business_intelligence_bp', __name__)
@@ -1185,7 +1191,7 @@ def _rolling_month_periods(end_year, end_month, count):
     ]
 
 
-def _aggregate_sku_month_tables(table_names, key_column):
+def _aggregate_sku_month_tables(table_names, key_column, conversions=None):
     aggregates = {}
     all_columns = set()
     card_total_fields = {
@@ -1238,11 +1244,20 @@ def _aggregate_sku_month_tables(table_names, key_column):
 
     for period, table_name in table_names:
         query = text(f'SELECT * FROM public."{table_name}"')
+        conversion = None
+        if conversions is not None:
+            report_year, report_month = period.split("-")
+            conversion = conversions.setdefault(period, None)
+            if conversion is None:
+                conversion = uk_period_conversion(report_month, report_year, currency_engine)
+                conversions[period] = conversion
 
         with user_engine.connect() as conn:
             result = conn.execute(query)
             all_columns.update(result.keys())
             for row in result.mappings():
+                if conversion is not None:
+                    row = convert_uk_financial_values_to_usd(dict(row), conversion)
                 product_name = row.get("product_name")
                 raw_key = row.get(key_column)
                 is_total = (
@@ -1820,6 +1835,9 @@ def get_rolling_12_month_sku_data():
             return jsonify({'error': 'endMonth and endYear must be provided together'}), 400
 
         table_country = _rolling_finance_table_country(country, request.args.get("homeCurrency", ""))
+        convert_uk = table_country == "uk_usd"
+        if convert_uk:
+            table_country = "uk"
         table_pattern = f"skuwisemonthly_{user_id}_{table_country}_%"
         tables_query = text("""
             SELECT table_name
@@ -1876,6 +1894,7 @@ def get_rolling_12_month_sku_data():
         key_column = "product_name" if country == "global" else "sku"
 
         def period_response(periods, include_monthly_breakdown=False):
+            period_conversions = {} if convert_uk else None
             def build_period_total(card_totals, sku_rows):
                 total = _build_rolling_card_total(card_totals or sku_rows)
                 sku_total = _build_rolling_card_total(sku_rows)
@@ -1909,6 +1928,7 @@ def get_rolling_12_month_sku_data():
             rows, card_totals = _aggregate_sku_month_tables(
                 selected_tables,
                 key_column,
+                conversions=period_conversions,
             )
             effective_promotions_placement = promotions_placement
             effective_amazon_placement = amazon_fees_placement
@@ -1938,6 +1958,7 @@ def get_rolling_12_month_sku_data():
                     monthly_rows, monthly_card_totals = _aggregate_sku_month_tables(
                         [(period, table_name)],
                         key_column,
+                        conversions=period_conversions,
                     )
                     effective_month_promotions = promotions_placement
                     effective_month_placement = amazon_fees_placement
@@ -1972,6 +1993,7 @@ def get_rolling_12_month_sku_data():
                 "skus": rows,
                 "total": build_period_total(adjusted_card_totals, rows),
                 "monthly_breakdown": monthly_breakdown,
+                "conversion": {"monthly_rates": period_conversions} if convert_uk else {},
             }
             return response, adjusted_card_totals
 

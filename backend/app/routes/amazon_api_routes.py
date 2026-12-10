@@ -14,6 +14,7 @@ from app import db
 from app.models.user_models import amazon_user, Product, CountryProfile, User
 from app.utils.token_utils import get_effective_user_id_from_token
 from app.utils.dashboard_card_metrics import calculate_amazon_fees_total
+from app.utils.live_bi_currency import convert_uk_financial_values_to_usd
 from app.utils.pnl_column_placements import (
     VALID_AMAZON_FEES_PLACEMENTS,
     VALID_PROMOTIONS_PLACEMENTS,
@@ -2028,25 +2029,6 @@ def get_current_global_data_for_live_bi(user_id: int, persist: bool = True):
         + gt_money_total(us_gt, "disbursement", 1)
     )
 
-    money_cols = [
-        "product_sales", "product_sales_tax", "refund_sales", "postage_credits",
-        "gift_wrap_credits", "shipping_credits_tax", "giftwrap_credits_tax",
-        "promotional_rebates", "promotional_rebates_tax",
-        "marketplace_facilitator_tax", "selling_fees", "fba_fees",
-        "marketplace_fees",
-        "other", "gross_sales", "cogs", "profit", "net_sales","asp", 
-        "ads_spend", "product_spend", "display_spend", "brand_spend",
-        "platform_fee", "platform_fee_inventory_storage",
-        "short_term_storage_fee", "long_term_storage_fee", "storage_fee", "fba_disposal",
-        "platform_management_fees", "placement_fee", "customs_fee",
-        "shipping_charges", "platformfeenew", "dealsvouchar_ads", "shipment_fees",
-        "cm2_profit", "total_ads", "total_cm2_profit",
-        "current_net_reimbursement", "amazon_fees", "advertising_fees",
-        "tax", "credits", "tax_and_credits", "lost_total",
-        "ads_sale_amount", "misc_transaction", "other_adjustment", "debt_payment",
-        "disbursement",
-    ]
-
     def recalc_response_grand_total(row_df):
         if row_df is None or row_df.empty:
             return row_df
@@ -2137,9 +2119,16 @@ def get_current_global_data_for_live_bi(user_id: int, persist: bool = True):
     # -------------------------------------------------------------------------
     # CONVERT UK MONEY COLUMNS TO USD
     # -------------------------------------------------------------------------
-    for col in money_cols:
-        if not uk_df.empty and col in uk_df.columns:
-            uk_df[col] = pd.to_numeric(uk_df[col], errors="coerce") * float(uk_to_usd_rate)
+    current_conversion = {"from": "GBP", "to": "USD", "rate": uk_to_usd_rate}
+    def convert_uk_frame(frame):
+        if frame.empty:
+            return frame
+        return pd.DataFrame([
+            convert_uk_financial_values_to_usd(row, current_conversion)
+            for row in frame.replace({np.nan: None}).to_dict(orient="records")
+        ])
+
+    uk_df = convert_uk_frame(uk_df)
 
     # -------------------------------------------------------------------------
     # ADD COUNTRY METADATA SAFELY
@@ -2234,12 +2223,7 @@ def get_current_global_data_for_live_bi(user_id: int, persist: bool = True):
     if not uk_gt.empty:
         uk_gt_response = uk_gt.copy()
 
-        for col in money_cols:
-            if col in uk_gt_response.columns:
-                uk_gt_response[col] = (
-                    pd.to_numeric(uk_gt_response[col], errors="coerce").fillna(0)
-                    * float(uk_to_usd_rate)
-                )
+        uk_gt_response = convert_uk_frame(uk_gt_response)
 
         uk_gt_response = recalc_response_grand_total(uk_gt_response)
 

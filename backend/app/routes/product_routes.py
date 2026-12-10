@@ -35,6 +35,10 @@ from app.utils.dashboard_card_metrics import (
     calculate_pnl_total_advertising_cost,
     persist_per_unit_fields,
 )
+from app.utils.live_bi_currency import (
+    convert_uk_financial_values_to_usd,
+    uk_period_conversion,
+)
 load_dotenv()
 db_url = os.getenv('DATABASE_URL')
 db_url1 = os.getenv('DATABASE_ADMIN_URL')
@@ -2462,6 +2466,7 @@ def get_year_monthly_aggregated_data(
     year,
     month_limit=None,
     month_start=1,
+    conversions=None,
 ):
     month_token_to_num = {
         "jan": 1,
@@ -2493,13 +2498,15 @@ def get_year_monthly_aggregated_data(
     if month_limit is not None:
         month_limit = max(0, min(int(month_limit), 12))
 
+    convert_uk = country == "uk_usd"
+    source_country = "uk" if convert_uk else country
     monthly_rows = []
     used_tables = []
 
     for month_token in get_month_tokens_present_for_year(
         conn=conn,
         user_id=user_id,
-        country=country,
+        country=source_country,
         year=year
     ):
         month_num = month_token_to_num.get(str(month_token).lower())
@@ -2515,7 +2522,7 @@ def get_year_monthly_aggregated_data(
             )
         else:
             monthly_table_name = (
-                f"skuwisemonthly_{user_id}_{country}_{month_token}{year}"
+                f"skuwisemonthly_{user_id}_{source_country}_{month_token}{year}"
             )
 
         try:
@@ -2529,6 +2536,14 @@ def get_year_monthly_aggregated_data(
                 select(*monthly_table.columns)
             ).mappings().all()
 
+            if convert_uk:
+                conversion = uk_period_conversion(month_num, year, admin_engine)
+                if conversions is not None:
+                    conversions[f"{int(year):04d}-{month_num:02d}"] = conversion
+                results = [
+                    convert_uk_financial_values_to_usd(dict(row), conversion)
+                    for row in results
+                ]
             monthly_rows.extend(results)
             used_tables.append(monthly_table_name)
 
@@ -2546,6 +2561,7 @@ def get_previous_year_monthly_aggregated_data(
     country,
     year,
     month_limit=None,
+    conversions=None,
 ):
     """Load the prior year using the same source selection as opening it."""
     previous_year = get_previous_year(year)
@@ -2553,6 +2569,7 @@ def get_previous_year_monthly_aggregated_data(
         conn=conn, engine=engine, metadata=metadata,
         user_id=user_id, country=country, year=previous_year,
         month_limit=12 if month_limit is None else month_limit,
+        conversions=conversions,
     )
     if rows:
         return rows, used_tables
@@ -2885,16 +2902,22 @@ def YearlySKU():
         try:
             user_specific_table = Table(table_name, metadata, autoload_with=engine)
         except Exception:
-            return jsonify({'error': f"Table '{table_name}' not found for user {user_id}"}), 404
+            if country != "uk_usd":
+                return jsonify({'error': f"Table '{table_name}' not found for user {user_id}"}), 404
+            user_specific_table = None
 
-        with engine.connect() as conn:
-            results = conn.execute(select(*user_specific_table.columns)).mappings().all()
+        results = []
+        if user_specific_table is not None:
+            with engine.connect() as conn:
+                results = conn.execute(select(*user_specific_table.columns)).mappings().all()
 
         # 🔒 Normalize all rows so the UI gets true numbers, not strings
         current_data = [_normalize_sku_row(dict(row)) for row in results]
         current_data = _sync_total_advertising_components(current_data)
         current_data = add_per_unit_fields(current_data)
         used_current_tables = [table_name]
+        current_conversions = {}
+        previous_conversions = {}
 
         try:
             selected_year = int(year)
@@ -2917,6 +2940,7 @@ def YearlySKU():
                             country=country,
                             year=year,
                             month_limit=(current_year_month_limit if selected_year == today_year else 12),
+                            conversions=current_conversions,
                         )
                     )
 
@@ -2956,7 +2980,8 @@ def YearlySKU():
                     user_id=user_id,
                     country=country,
                     year=year,
-                    month_limit=previous_year_month_limit
+                    month_limit=previous_year_month_limit,
+                    conversions=previous_conversions,
                 )
 
         except Exception:
@@ -2973,6 +2998,10 @@ def YearlySKU():
         response_payload = {
             "current_table_name": table_name,
             "used_current_tables": used_current_tables,
+            "conversion": {
+                "current": {"monthly_rates": current_conversions},
+                "previous": {"monthly_rates": previous_conversions},
+            } if country == "uk_usd" else {},
             "current_data": current_data,
             "previous_table_name": previous_table_name,
             "previous_data": previous_data,
@@ -2999,7 +3028,7 @@ def YearlySKU():
                     selected_year = int(year)
                     today_year = date.today().year
                     month_limit = max(date.today().month - 1, 0)
-                    if country_key in {"us", "uk"}:
+                    if country_key in {"us", "uk", "uk_usd"}:
                         if selected_year == today_year and month_limit == 0:
                             country_current = []
                         else:
@@ -3048,7 +3077,7 @@ def YearlySKU():
                 )
                 return country_current, country_previous
 
-            current_data_uk, previous_data_uk = load_country_year_rows("uk")
+            current_data_uk, previous_data_uk = load_country_year_rows("uk_usd")
             current_data_us, previous_data_us = load_country_year_rows("us")
             response_payload.update({
                 "current_data_uk": current_data_uk,
@@ -3235,9 +3264,11 @@ def quarterlyskutable():
                 pass
 
         except Exception:
-            return jsonify({
-                'error': f"Table '{table_name}' not found for user {user_id}"
-            }), 404
+            if country != "uk_usd":
+                return jsonify({
+                    'error': f"Table '{table_name}' not found for user {user_id}"
+                }), 404
+            current_data = []
 
         previous_table_name = None
         previous_data = []
@@ -3268,6 +3299,8 @@ def quarterlyskutable():
 
         # Older quarterly tables omit campaign components. Read the
         # finalized monthly reports so amounts and cards retain the same basis.
+        period_conversions = {}
+
         def monthly_quarter_rows(quarter_name, report_year):
             first_month = (int(quarter_name[-1]) - 1) * 3 + 1
             last_month = first_month + 2
@@ -3281,6 +3314,7 @@ def quarterlyskutable():
                     conn=conn, engine=engine, metadata=metadata,
                     user_id=user_id, country=country, year=report_year,
                     month_start=first_month, month_limit=last_month,
+                    conversions=period_conversions,
                 )
             return rows
 
@@ -3307,6 +3341,7 @@ def quarterlyskutable():
             "previous_table_name": previous_table_name,
             "previous_data": previous_data,
             "card_metrics": build_pnl_card_metrics(current_data, previous_data),
+            "conversion": {"monthly_rates": period_conversions} if country == "uk_usd" else {},
         }), 200
 
     except Exception as e:
@@ -4240,6 +4275,9 @@ def skutableprofit():
         country = resolve_country(country_param, currency_param)
         month = (request.args.get('month') or '').strip().lower()
         year = (request.args.get('year') or '').strip()
+        convert_uk = country == "uk_usd"
+        if convert_uk:
+            country = "uk"
         benchmark_only = (request.args.get('benchmarkOnly') or '').strip().lower() in {'1', 'true', 'yes'}
         tacos_only = request.args.get("tacosOnly", "").lower() == "true"
         recap_only = request.args.get("recapOnly", "").lower() == "true"
@@ -4726,6 +4764,19 @@ def skutableprofit():
                 previous_data, previous_amazon_fees_placement
             )
 
+        conversion = {}
+        if convert_uk:
+            conversion["current"] = uk_period_conversion(month, year, admin_engine)
+            current_data = [
+                convert_uk_financial_values_to_usd(row, conversion["current"])
+                for row in current_data
+            ]
+            if prev_month and prev_year:
+                conversion["previous"] = uk_period_conversion(prev_month, prev_year, admin_engine)
+                previous_data = [
+                    convert_uk_financial_values_to_usd(row, conversion["previous"])
+                    for row in previous_data
+                ]
         card_metrics = build_pnl_card_metrics(current_data, previous_data)
         if tacos_only:
             return jsonify({
@@ -4745,6 +4796,7 @@ def skutableprofit():
             "previous_ads_table_name": previous_ads_table_name,
             "previous_data": previous_data,
             "card_metrics": card_metrics,
+            "conversion": conversion,
         }
 
         if previous_data and previous_table_name in existing_tables:
@@ -4758,6 +4810,11 @@ def skutableprofit():
                 previous_ad_rows = _apply_promotions_placement(
                     previous_ad_rows, previous_placement
                 )
+                if convert_uk:
+                    previous_ad_rows = [
+                        convert_uk_financial_values_to_usd(row, conversion["previous"])
+                        for row in previous_ad_rows
+                    ]
                 ad_comparison = build_pnl_card_metrics(current_data, previous_ad_rows)
                 for metric in ("cost_of_ads", "cost_of_ads_per_unit", "tacos_pct"):
                     response_payload["card_metrics"]["previous"][metric] = ad_comparison["previous"][metric]
@@ -4771,6 +4828,7 @@ def skutableprofit():
                 "card_metrics": response_payload["card_metrics"],
                 "current_data": current_data,
                 "previous_data": previous_data,
+                "conversion": conversion,
             }), 200
 
         # Add marketplace-specific views to Global responses without changing
@@ -4797,7 +4855,11 @@ def skutableprofit():
                 fees_stage = amazon_fees_placement
                 if fees_stage == "after_cm1" and not has_cm2 and not allow_after_cm1:
                     fees_stage = "before_cm1"
-                return _apply_amazon_fees_placement(rows, fees_stage)
+                rows = _apply_amazon_fees_placement(rows, fees_stage)
+                if country_key == "uk":
+                    uk_conversion = uk_period_conversion(source_month, source_year, admin_engine)
+                    rows = [convert_uk_financial_values_to_usd(row, uk_conversion) for row in rows]
+                return rows
 
             current_data_uk = load_country_profit_rows("uk", month, year, include_ads=True)
             current_data_us = load_country_profit_rows("us", month, year, include_ads=True)
