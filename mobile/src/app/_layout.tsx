@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Stack } from "expo-router";
 import { useFonts } from "expo-font";
 import {
@@ -8,10 +8,47 @@ import {
   Lato_900Black,
 } from "@expo-google-fonts/lato";
 import * as SplashScreen from "expo-splash-screen";
+import { Modal } from "react-native";
 import "../global.css";
-import { AuthProvider } from "../services/auth/AuthContext";
+import { AuthProvider, useAuth } from "../services/auth/AuthContext";
+import StartupSplash from "../components/ui/StartupSplash";
 
 void SplashScreen.preventAutoHideAsync();
+
+function AppShell({ fontsReady }: { fontsReady: boolean }) {
+  const { loading: authLoading } = useAuth();
+  const [nativeSplashHidden, setNativeSplashHidden] = useState(false);
+  const [minimumDurationElapsed, setMinimumDurationElapsed] = useState(false);
+
+  useEffect(() => {
+    void SplashScreen.hideAsync()
+      .catch(() => undefined)
+      .finally(() => setNativeSplashHidden(true));
+    const timer = setTimeout(() => setMinimumDurationElapsed(true), 900);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const showSplash = !nativeSplashHidden || !fontsReady || authLoading || !minimumDurationElapsed;
+
+  return (
+    <>
+      <Stack screenOptions={{ headerShown: false }}>
+        <Stack.Screen name="index" />
+        <Stack.Screen name="(auth)" />
+        <Stack.Screen name="(tabs)" />
+      </Stack>
+      <Modal
+        visible={showSplash}
+        animationType="fade"
+        presentationStyle="fullScreen"
+        statusBarTranslucent
+        onRequestClose={() => undefined}
+      >
+        <StartupSplash />
+      </Modal>
+    </>
+  );
+}
 
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts([
@@ -26,19 +63,9 @@ export default function RootLayout() {
     },
   ]);
 
-  useEffect(() => {
-    if (fontsLoaded || fontError) void SplashScreen.hideAsync();
-  }, [fontsLoaded, fontError]);
-
-  if (!fontsLoaded && !fontError) return null;
-
   return (
     <AuthProvider>
-      <Stack screenOptions={{ headerShown: false }}>
-        <Stack.Screen name="index" />
-        <Stack.Screen name="(auth)" />
-        <Stack.Screen name="(tabs)" />
-      </Stack>
+      <AppShell fontsReady={fontsLoaded || Boolean(fontError)} />
     </AuthProvider>
   );
 }

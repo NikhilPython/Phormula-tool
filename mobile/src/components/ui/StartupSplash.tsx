@@ -18,8 +18,7 @@ export default function StartupSplash() {
 
 const styles = StyleSheet.create({
   container: {
-    ...StyleSheet.absoluteFillObject,
-    zIndex: 9999,
+    flex: 1,
     alignItems: "center",
     justifyContent: "center",
     gap: 28,
