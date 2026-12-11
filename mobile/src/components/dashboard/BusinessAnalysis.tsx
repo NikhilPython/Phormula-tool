@@ -16,8 +16,6 @@ type MetricCard = { key: string; title: string; category: string; value: number;
 type Props = {
   token: string | null;
   view: MtdView;
-  globalCountry: "global" | "uk" | "us";
-  onGlobalCountryChange: (scope: "global" | "uk" | "us") => void;
   response: MtdDashboardApiResponse | null;
   loading: boolean;
   comparisonPeriod: Period;
@@ -110,11 +108,12 @@ function AnalysisCard({ item, currency }: { item: MetricCard; currency: string }
   );
 }
 
-export default function BusinessAnalysis({ token, view, globalCountry, onGlobalCountryChange, response, loading, comparisonPeriod, onComparisonPeriodChange }: Props) {
-  const scope: MtdView = view === "global" ? globalCountry : view;
+export default function BusinessAnalysis({ token, view, response, loading, comparisonPeriod, onComparisonPeriodChange }: Props) {
+  const scope: MtdView = view;
   const [ageSummary, setAgeSummary] = useState<any[]>([]);
   const [currentInventory, setCurrentInventory] = useState<any>(null);
   const [ageLoading, setAgeLoading] = useState(false);
+  const [globalMtdTacos, setGlobalMtdTacos] = useState<number | null>(null);
   const fallbackPeriod = response?.countryPeriods?.[scope] ?? { monthName: response?.monthName ?? "", year: response?.year ?? new Date().getFullYear() };
   // The web dashboard anchors inventory ageing to the saved dashboard refresh
   // timestamp. countryPeriods is generated at request time, so it can point at
@@ -133,6 +132,35 @@ export default function BusinessAnalysis({ token, view, globalCountry, onGlobalC
   }, [response?.lastUpdatedAt, fallbackPeriod.monthName, fallbackPeriod.year, scope]);
   const month = period.monthName || response?.monthName || "";
   const year = period.year || response?.year || new Date().getFullYear();
+
+  useEffect(() => {
+    if (!token || view !== "global" || comparisonPeriod !== "mtd") {
+      setGlobalMtdTacos(null);
+      return;
+    }
+    const controller = new AbortController();
+    const todayParts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata", day: "2-digit",
+    }).formatToParts(new Date());
+    const endDay = Number(todayParts.find((part) => part.type === "day")?.value) || 1;
+    const url = new URL(`${API_BASE_URL}/dashboard/action-items`);
+    url.searchParams.set("country_key", "global");
+    url.searchParams.set("month_name", month.toLowerCase());
+    url.searchParams.set("year", String(year));
+    url.searchParams.set("start_day", "1");
+    url.searchParams.set("end_day", String(endDay));
+    fetch(url.toString(), {
+      headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    })
+      .then((res) => res.json())
+      .then((json) => {
+        const tacos = json?.source_metrics?.tacos;
+        if (!controller.signal.aborted) setGlobalMtdTacos(tacos == null || !Number.isFinite(Number(tacos)) ? null : Number(tacos));
+      })
+      .catch(() => { if (!controller.signal.aborted) setGlobalMtdTacos(null); });
+    return () => controller.abort();
+  }, [token, view, comparisonPeriod, month, year]);
 
   useEffect(() => {
     const currentMonth = monthNumber(month);
@@ -293,12 +321,12 @@ export default function BusinessAnalysis({ token, view, globalCountry, onGlobalC
       { key: "netSales", title: "Net Sales", category: "Revenue & Demand", value: card("Net Sales")?.current ?? 0, previous: card("Net Sales")?.previous, format: "currencyWhole" as const },
       { key: "asp", title: "ASP", category: "Revenue & Demand", value: card("ASP")?.current ?? 0, previous: card("ASP")?.previous, format: "currency" as const },
       { key: "cm2Profit", title: "CM2 Profit", category: "Profitability", value: card("CM2 Profit")?.current ?? 0, previous: card("CM2 Profit")?.previous, format: "currencyWhole" as const },
-      { key: "tacos", title: "TACoS", category: "Advertising & Promotion", value: tacos?.current ?? 0, previous: tacos?.previous, format: "percent" as const, inverse: true },
+      { key: "tacos", title: "TACoS", category: "Advertising & Promotion", value: globalMtdTacos ?? tacos?.current ?? 0, previous: tacos?.previous, format: "percent" as const, inverse: true },
       { key: "agedInventory180Plus", title: "Ageing Inventory 180+", category: "Inventory & Dispatch", value: currentAgeTotal, previous: previousAgeTotal, format: "number" as const, inverse: true },
       { key: "platformFee", title: "Amazon Charges", category: "Amazon Fees & Charges", value: currentFee, previous: previousFee, format: "currency" as const, inverse: true },
       { key: "promotionalRebates", title: "Promotional Rebate", category: "Advertising & Promotion", value: Math.abs(promotions?.current ?? 0), previous: promotions?.previous == null ? undefined : Math.abs(promotions.previous), format: "currencyWhole" as const, inverse: true },
     ];
-  }, [response, comparisonPeriod, view, scope, ageSummary, currentInventory, month, year]);
+  }, [response, comparisonPeriod, view, scope, ageSummary, currentInventory, month, year, globalMtdTacos]);
 
   if (loading && !response) return <View style={styles.loading}><Loader size={58} label="Loading Business Analysis…" /></View>;
   if (!response) return <View style={styles.empty}><Text style={styles.emptyTitle}>Business Analysis data is not available yet</Text></View>;
@@ -309,17 +337,9 @@ export default function BusinessAnalysis({ token, view, globalCountry, onGlobalC
       <View style={styles.headingRow}>
         <View style={styles.headingCopy}>
           <Heading variant="section">Business Analysis</Heading>
-          <Text style={styles.subtitle}>Key business metrics and {comparisonPeriod === "last30" ? "previous 30-day period" : "month-over-month"} movement.</Text>
         </View>
-        {ageLoading ? <ActivityIndicator size="small" color={COLORS.green} /> : null}
-      </View>
-      {view === "global" ? (
-        <View style={styles.scopeRow}>
-          <SegmentedToggle value={globalCountry} options={[{ value: "global", label: "Global" }, { value: "uk", label: "UK" }, { value: "us", label: "US" }]} onChange={onGlobalCountryChange} compact />
-        </View>
-      ) : null}
-      <View style={styles.periodRow}>
         <SegmentedToggle value={comparisonPeriod} options={[{ value: "mtd", label: "MTD" }, { value: "last30", label: "Last 30 days", disabled: !response.last30Bi }]} onChange={onComparisonPeriodChange} compact />
+        {ageLoading ? <ActivityIndicator size="small" color={COLORS.green} /> : null}
       </View>
       <View style={styles.grid}>
         {cardItems.map((item) => <AnalysisCard key={item.key} item={item} currency={currency} />)}
@@ -333,8 +353,6 @@ const styles = StyleSheet.create({
   headingRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   headingCopy: { flex: 1, minWidth: 0 },
   subtitle: { color: "#50627A", fontSize: 10, lineHeight: 14, marginTop: 2 },
-  scopeRow: { alignItems: "flex-start" },
-  periodRow: { alignItems: "flex-end" },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   metricCard: { width: "48.7%", minHeight: 132, borderWidth: 1, borderTopWidth: 4, borderRadius: 14, backgroundColor: COLORS.white, padding: 11, shadowColor: "#10233A", shadowOpacity: 0.08, shadowRadius: 5, shadowOffset: { width: 0, height: 2 }, elevation: 1 },
   metricHeader: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between" },

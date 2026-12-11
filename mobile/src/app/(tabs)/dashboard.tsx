@@ -1103,8 +1103,6 @@ export default function DashboardScreen() {
                     <BusinessAnalysis
                         token={token}
                         view={view}
-                        globalCountry={globalMtdView}
-                        onGlobalCountryChange={setGlobalMtdView}
                         response={dataView === view ? savedResponse : null}
                         loading={loading || dataView !== view}
                         comparisonPeriod={businessAnalysisPeriod}
