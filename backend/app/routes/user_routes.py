@@ -236,7 +236,6 @@ def register():
             )
         except Exception as e:
             # Keep the unverified user so resend can recover without creating duplicates.
-            print(f"Verification OTP email failed for {email}: {e}")
             return jsonify({
                 'success': False,
                 'message': 'Account created, but the verification code could not be sent. Please use resend.',
@@ -257,7 +256,6 @@ def register():
 
     except Exception as e:
         db.session.rollback()
-        print(f"Registration error: {str(e)}")
         return jsonify({
             'success': False,
             'message': 'Server error during registration',
@@ -336,7 +334,6 @@ def forgot_password():
                 PASSWORD_RESET_OTP_EXPIRY_MINUTES,
             )
         except Exception as e:
-            print(f"Password reset OTP email failed for {email}: {e}")
 
             return jsonify({
                 'success': False,
@@ -356,7 +353,6 @@ def forgot_password():
     except Exception as e:
         db.session.rollback()
 
-        print(f"Forgot password error: {e}")
 
         return jsonify({
             'success': False,
@@ -466,7 +462,6 @@ def reset_password_with_otp():
     except Exception as e:
         db.session.rollback()
 
-        print(f"Password reset OTP error: {e}")
 
         return jsonify({
             'success': False,
@@ -550,7 +545,7 @@ def google_register():
             try:
                 send_welcome_email(email, name)
             except Exception as e:
-                print(f"Failed to send welcome email to {email}: {e}")
+                pass
 
         # ✅ backfill name for existing google users if empty
         if user and user.is_google_user and name and (not getattr(user, "name", None)):
@@ -574,7 +569,6 @@ def google_register():
 
     except Exception as e:
         db.session.rollback()
-        print(f"Google registration error: {str(e)}")
         return jsonify({'success': False, 'message': 'Server error during Google auth', 'error': str(e)}), 500
 
 
@@ -617,7 +611,6 @@ def resend_verification_email():
             EMAIL_OTP_EXPIRY_MINUTES,
         )
     except Exception as e:
-        print(f"Failed to resend verification OTP to {email}: {e}")
         return jsonify({
             'success': False,
             'message': 'Failed to resend verification code.',
@@ -1420,14 +1413,14 @@ def feepreviewupload():
 
                     conn.execute(update_stmt)
                 else:
-                    print(f"No matching Category found for country {country_value} and Category {product_group_value}")
+                    pass
 
 
          # Verify update
         with user_engine.connect() as conn:
          updated_results = conn.execute(query).mappings().all()
          for result in updated_results:
-            print(f"ID: {result['id']}, Referral Fee: {result['referral_fee']}")  # Verify update
+            pass  # Verify update
         
         
 

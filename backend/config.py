@@ -1,5 +1,4 @@
 import os
-import logging
 from dotenv import load_dotenv
 from datetime import timedelta
 from celery.schedules import crontab
@@ -105,7 +104,3 @@ class Config:
     def validate_mail():
         u = Config.MAIL_DEFAULT_SENDER or ""
         p = Config.MAIL_PASSWORD or ""
-        logging.info(f"MAIL_DEFAULT_SENDER: {repr(u)}")
-        logging.info(f"MAIL_PASSWORD length: {len(p)}")
-        logging.info(f"MAIL_PORT: {Config.MAIL_PORT}")
-        logging.info(f"TLS/SSL: {Config.MAIL_USE_TLS}/{Config.MAIL_USE_SSL}")

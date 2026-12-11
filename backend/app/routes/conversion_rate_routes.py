@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import re
-import logging
 import datetime as dt
 from typing import Iterator, Tuple, Optional
 
@@ -13,8 +12,6 @@ from sqlalchemy import func
 from app import db
 from app.models.user_models import CurrencyConversion
 
-logger = logging.getLogger("currency_conversion")
-logging.basicConfig(level=logging.INFO)
 
 conversion_bp = Blueprint("conversion", __name__)
 
@@ -274,7 +271,6 @@ def api_create_or_update_currency_rate():
             )
         except Exception:
             db.session.rollback()
-            logger.exception("Auto seed current month failed")
             current_month_already_seeded = "error"
 
     # ---------------- Seed-only mode (so Postman can call only this) ----------
@@ -358,7 +354,6 @@ def api_create_or_update_currency_rate():
 
         except Exception as e:
             db.session.rollback()
-            logger.exception("Bulk seed failed")
             return jsonify({
                 "success": False,
                 "error": "Bulk seed failed",
@@ -448,7 +443,6 @@ def api_create_or_update_currency_rate():
         }), 502
     except Exception as e:
         db.session.rollback()
-        logger.exception("Single-row upsert failed")
         return jsonify({
             "success": False,
             "error": "Internal error",

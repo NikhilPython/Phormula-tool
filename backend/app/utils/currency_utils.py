@@ -406,7 +406,6 @@ def _build_global_skuwise_table(user_id, output_table, source_tables, conn):
             frames.append(df)
 
         except Exception as e:
-            print(f"❌ Failed to read {table_name}: {e}")
             try:
                 conn.rollback()
             except Exception:
@@ -818,7 +817,6 @@ def process_global_monthly_skuwise_data(user_id, country, year, month):
         )
 
     except Exception as e:
-        print(f"❌ Error during global monthly processing: {e}")
         try:
             conn.rollback()
         except Exception:
@@ -878,7 +876,6 @@ def process_global_quarterly_skuwise_data(user_id, country, month, year, q, db_u
         )
 
     except Exception as e:
-        print(f"❌ Error processing global quarterly SKU-wise data: {e}")
         try:
             conn.rollback()
         except Exception:
@@ -928,7 +925,6 @@ def process_global_yearly_skuwise_data(user_id, country, year):
         )
 
     except Exception as e:
-        print(f"❌ Error processing global yearly SKU-wise data: {e}")
         try:
             conn.rollback()
         except Exception:

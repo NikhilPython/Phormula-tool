@@ -149,10 +149,8 @@ def get_referral_fees(user_id, country, sku_list):
         return referral_fees
 
     except SQLAlchemyError as e:
-        print(f"Database error: {str(e)}")
         return {}
     except Exception as e:
-        print(f"Unexpected error: {str(e)}")
         return {}
 
 
@@ -356,8 +354,6 @@ def apply_modifications(df, country):
         return df
 
     except Exception as e:
-        import traceback
-        traceback.print_exc()
         return df
     
 
@@ -550,6 +546,4 @@ def apply_modifications_fatch(df, country):
         return df
 
     except Exception as e:
-        import traceback
-        traceback.print_exc()
         return df

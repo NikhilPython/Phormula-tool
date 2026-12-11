@@ -1,5 +1,5 @@
 from __future__ import annotations
-import io, os,time, logging , re, json, math
+import io, os, time, re, json, math
 from datetime import datetime
 import pandas as pd
 from sqlalchemy import text
@@ -327,10 +327,10 @@ if not db_url:
     raise RuntimeError("DATABASE_URL is not set")
 if not db_url1:
     # optional: log a warning if using fallback
-    print("[WARN] DATABASE_ADMIN_URL not set; falling back to DATABASE_URL")
+    pass
 if not db_url2:
     # optional: log a warning if using fallback
-    print("[WARN] DATABASE_AMAZON_URL not set; falling back to DATABASE_URL")
+    pass
 
 amazon_api_bp = Blueprint("amazon_api", __name__)
 
@@ -1792,12 +1792,10 @@ def get_current_global_data_for_live_bi(user_id: int, persist: bool = True):
             with PHORMULA_ENGINE.connect() as conn:
                 return bool(conn.execute(sql, {"table_name": table_name}).scalar())
         except Exception as e:
-            print(f"[WARN] table_exists failed for {table_name}: {e}")
             return False
 
     def safe_read_skuwise_table(table_name, country):
         if not table_exists(table_name):
-            print(f"[WARN] {country.upper()} table missing, skipping: {table_name}")
             return pd.DataFrame()
 
         try:
@@ -1806,7 +1804,6 @@ def get_current_global_data_for_live_bi(user_id: int, persist: bool = True):
                 PHORMULA_ENGINE
             )
         except Exception as e:
-            print(f"[WARN] Failed to read {country.upper()} table {table_name}: {e}")
             return pd.DataFrame()
 
     uk_df = safe_read_skuwise_table(uk_table, "uk")
@@ -2865,7 +2862,6 @@ def _load_previous_skuwise_months(user_id, country, now_utc, count=2):
                     ]
                     entry["count"] = len(entry["items"])
         except Exception as exc:
-            logging.exception("Failed reading SKU history table %s", table_name)
             entry["error"] = str(exc)
         out.append(_normalize_previous_skuwise_acos(entry))
     return out
@@ -2957,7 +2953,6 @@ def finances_mtd_transactions():
                 **(previous_global.get("aligned_totals_global") or {}),
             }
         except Exception:
-            logging.exception("Failed to build previous GLOBAL dashboard card metrics")
             previous_source = {}
 
         payload_out["dashboard_card_metrics"] = _build_dashboard_card_metrics(
@@ -3188,7 +3183,6 @@ def finances_mtd_transactions():
 
         except Exception as exc:
             db.session.rollback()
-            print("MTD DB STORE ERROR:", str(exc))
 
             return jsonify({
                 "success": False,
@@ -4941,7 +4935,6 @@ def finances_mtd_transactions():
                 sku_summary_saved = False
                 sku_summary_rows = 0
                 skuwise_items = []
-                print("EMPTY SKUWISE TABLE CREATE ERROR:", str(e))
 
     if ui_country in {"uk", "us"}:
         aligned = _align_dashboard_quantities({
@@ -5467,7 +5460,6 @@ def dashboard_refresh_status():
     except (ValueError, TypeError) as exc:
         return jsonify({"success": False, "error": str(exc)}), 400
     except Exception:
-        logging.exception("Dashboard refresh tracking failed")
         return jsonify({"success": False, "error": "Refresh tracking unavailable"}), 500
 
 
@@ -5527,7 +5519,6 @@ def launch_background_dashboard_refresh():
                 "params": {key: params[key] for key in ("country", "platform", "region", "month", "year", "start_day", "end_day", "cache_key")}}
             )
         except Exception:
-            logging.exception("Cannot enqueue dashboard background refresh")
             with PHORMULA_ENGINE.begin() as conn:
                 conn.execute(text("""
                     UPDATE public.dashboard_refresh_runs SET status='failed',
@@ -5539,7 +5530,6 @@ def launch_background_dashboard_refresh():
     except ValueError as exc:
         return jsonify({"success": False, "error": str(exc)}), 400
     except Exception:
-        logging.exception("Background refresh startup failed")
         return jsonify({"success": False, "error": "Unable to start background refresh"}), 500
 
 
@@ -5617,7 +5607,6 @@ def save_live_dashboard_data():
         except (ValueError, TypeError):
             return jsonify({"success": False, "error": "Invalid refreshId"}), 400
         except Exception:
-            logging.exception("Failed to check active dashboard refresh")
             return jsonify({"success": False, "error": "Refresh status unavailable"}), 503
 
         # Existing API response shape remains unchanged. Conditional UPSERT
@@ -5676,15 +5665,11 @@ def save_live_dashboard_data():
                     """), {"rid": refresh_id, "uid": user_id,
                             "status": "completed" if row else "failed",
                             "error": None if row else "Cache write rejected as stale"})
-            logging.info("live dashboard cache POST country=%s bytes=%s db_ms=%.1f updated=%s",
-                         params["country"], len(payload_json),
-                         (time.monotonic() - started) * 1000, bool(row))
             return jsonify({"success": True, "table": table_name,
                             "cache_key": params["cache_key"],
                             "data": dict(row) if row else None,
                             "stale_ignored": row is None}), 200
         except Exception:
-            logging.exception("Failed to save live dashboard cache")
             return jsonify({"success": False,
                             "error": "Failed to save live dashboard cache"}), 500
 
@@ -5702,9 +5687,6 @@ def save_live_dashboard_data():
             row = conn.execute(text(select_sql), {
                 "user_id": user_id, "cache_key": params["cache_key"],
             }).mappings().first()
-        logging.info("live dashboard cache GET country=%s db_ms=%.1f hit=%s",
-                     params["country"], (time.monotonic() - started)*1000,
-                     bool(row))
         if not row:
             return jsonify({"success": True, "found": False, "data": None}), 200
         # Compatibility with snapshots saved before this patch: align in memory
@@ -5721,6 +5703,5 @@ def save_live_dashboard_data():
         response.headers["Cache-Control"] = "private, no-store"
         return response, 200
     except Exception:
-        logging.exception("Failed to fetch live dashboard cache")
         return jsonify({"success": False,
                         "error": "Failed to fetch live dashboard cache"}), 500

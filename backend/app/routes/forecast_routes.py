@@ -113,8 +113,6 @@ def download_stored_file():
         return jsonify({"error": "Invalid token"}), 401
 
     except Exception as e:
-        import traceback
-        print(traceback.format_exc())
 
         return jsonify({
             "error": "Unable to download file",
@@ -144,7 +142,7 @@ def ingest_xlsx_path_to_db(*, path: str, user_id, country, filename, kind, month
     try:
         os.remove(path)
     except Exception as e:
-        print(f"⚠ Could not delete temp file {path}: {e}")
+        pass
 
     return file_bytes
 
@@ -205,7 +203,7 @@ def ingest_disk_xlsx_to_db(*, path: str, user_id, country, filename, kind, month
     try:
         os.remove(path)
     except Exception as e:
-        print(f"⚠ Could not delete temp file {path}: {e}")
+        pass
 
     return file_bytes
 
@@ -387,7 +385,6 @@ def get_discontinued_sku_sets(user_id, country="global"):
         # Never match by product name: a product can be active in another marketplace.
         return sku_values, set()
     except Exception as exc:
-        print(f'[DISCONTINUED SKU] Country-specific status lookup failed: {exc}')
         raise
 
 
@@ -528,7 +525,6 @@ def forecast_allmonths():
         filtered_df = df_aggregated.where(pd.notnull(df_aggregated), None)
         data = filtered_df.to_dict(orient='records')
 
-        print("Selected columns passed to frontend:", columns)
         response_payload = {'columns': columns, 'data': data}
 
         if str(country).strip().lower() == 'global':
@@ -611,16 +607,12 @@ def forecast_allmonths():
     except jwt.InvalidTokenError:
         return jsonify({'error': 'Invalid token'}), 401
     except Exception as e:
-        import traceback
-        print("Unexpected error during forecast generation:")
-        print(traceback.format_exc())
         return jsonify({'error': 'Internal server error', 'message': str(e)}), 500
 
 
 @forecast_bp.route('/api/forecast_monthrange', methods=['GET'])
 def forecast_monthrange():
     import re
-    import traceback
     from io import BytesIO
     from datetime import datetime
 
@@ -764,8 +756,6 @@ def forecast_monthrange():
         return jsonify({'error': 'Invalid token'}), 401
 
     except Exception as e:
-        print("Unexpected error in /api/forecast_monthrange:")
-        print(traceback.format_exc())
 
         return jsonify({
             'error': 'Internal server error',
@@ -871,8 +861,6 @@ def get_forecast():
     except jwt.InvalidTokenError:
         return jsonify({'error': 'Invalid token'}), 401
     except Exception as e:
-        import traceback
-        print(traceback.format_exc())
         return jsonify({'error': 'Internal server error', 'message': str(e)}), 500
     
 
@@ -1305,9 +1293,6 @@ def forecast_global():
         return jsonify({'error': 'Invalid token'}), 401
 
     except Exception as e:
-        import traceback
-        print("Unexpected error during global forecast generation:")
-        print(traceback.format_exc())
 
         return jsonify({
             'error': 'Internal server error',
@@ -1447,11 +1432,9 @@ def manual_forecast():
                 try:
                     df_month = pd.read_sql(table.select(), conn)
                 except Exception as e:
-                    print(f"[manual_forecast] Error reading {tname}: {e}")
                     continue
 
                 if df_month.empty:
-                    print(f"[manual_forecast] Empty table: {tname}")
                     continue
 
                 # --- DEBUG: before fixing dates
@@ -1462,7 +1445,6 @@ def manual_forecast():
                     )
                 except Exception:
                     labels_before = []
-                print(f"[manual_forecast] {tname} rows={len(df_month)} date_labels_before={labels_before}")
 
                 # Expected month/year from token, force if mismatch or NaT
                 exp_year, exp_month = _year_month_from_title(mon_title)
@@ -1494,7 +1476,6 @@ def manual_forecast():
                     pd.to_datetime(df_month['date_time'], errors='coerce')
                     .dt.strftime("%b'%y").dropna().unique().tolist()
                 )
-                print(f"[manual_forecast] {tname} fixed_dates -> forced={fix_count} date_labels_after={labels_after}")
 
                 fetched_frames.append(df_month)
 
@@ -1520,7 +1501,6 @@ def manual_forecast():
 
         # Optional debug: what months we are passing forward
         labels_pass = sorted(new_df['date_time'].dt.strftime("%b'%y").dropna().unique().tolist())
-        print(f"[manual_forecast] concatenated orders: rows={len(new_df)} date_labels_passed={labels_pass}")
 
         # Now safe to sort/index
         new_df = new_df.sort_values(by='date_time').set_index('date_time')
@@ -1548,7 +1528,7 @@ def manual_forecast():
         try:
             send_forecast_email(user_id, None, mv_lower, req_year)
         except Exception as e:
-            print(f"[manual_forecast] Email sending failed: {e}")
+            pass
 
         requested_token = datetime(req_year, mv_num, 1).strftime("%b").lower()
         output_file = f'inventory_forecast_{user_id}_{country}_{requested_token}+2.xlsx'
@@ -1595,9 +1575,6 @@ def manual_forecast():
 
 
     except Exception as e:
-        import traceback
-        print("Unexpected error in /api/manual_forecast:")
-        print(traceback.format_exc())
         return jsonify({'error': 'Internal server error', 'message': str(e)}), 500
 
 @forecast_bp.route('/api/Pnlforecast', methods=['GET', 'POST'])
@@ -1622,7 +1599,6 @@ def Pnlforecast():
         month = str(month).strip().lower()
         year = int(year)
 
-        print(f"User ID: {user_id}, Country: {country}, Year: {year}, month: {month}")
 
         forecast_filename = f'forecasts_for_{user_id}_{country}.xlsx'
         stored = load_file_from_db(user_id=user_id, country=country, filename=forecast_filename)
@@ -1648,7 +1624,6 @@ def Pnlforecast():
                     if alternative in df.columns:
                         df[req_col] = df[alternative]
                         missing_columns.remove(req_col)
-                        print(f"Mapped column {alternative} to {req_col}")
                         break
 
         if missing_columns:
@@ -1687,11 +1662,6 @@ def Pnlforecast():
 
         merge_table_exists = inspector.has_table(merge_table)
 
-        print(
-            f"Table check => month_table: {month_table}={inspector.has_table(month_table)}, "
-            f"month_table_alt: {month_table_alt}={inspector.has_table(month_table_alt)}, "
-            f"merge_table: {merge_table}={merge_table_exists}"
-        )
 
         from sqlalchemy import text
 
@@ -1708,7 +1678,6 @@ def Pnlforecast():
                         for column in inspector.get_columns(table_name)
                     }
                 except Exception as e:
-                    print(f"Error reading columns for table {table_name}: {str(e)}")
                     table_columns_cache[table_name] = {}
             return table_columns_cache[table_name]
 
@@ -1717,10 +1686,6 @@ def Pnlforecast():
             for candidate in ("cm1_profit_per", "profit_percentage"):
                 if candidate in columns:
                     return columns[candidate]
-            print(
-                f"Table {table_name} has no CM1 percentage column "
-                f"(expected cm1_profit_per or profit_percentage)."
-            )
             return None
 
         with engine.connect() as connection:
@@ -1740,7 +1705,6 @@ def Pnlforecast():
                             """)
                             result = connection.execute(query, {"sku": sku}).fetchone()
                     except Exception as e:
-                        print(f"Error querying month table for SKU {sku}: {str(e)}")
                         result = None
 
                 # Fallback to merge table
@@ -1772,7 +1736,6 @@ def Pnlforecast():
                             """)
                             result = connection.execute(query_merge, {"sku": sku}).fetchone()
                     except Exception as e:
-                        print(f"Error querying merge table for SKU {sku}: {str(e)}")
                         result = None
 
                 if result:
@@ -1783,7 +1746,6 @@ def Pnlforecast():
                     df.loc[df['sku'] == sku, 'avg_sales_price'] = float(avg_sales_price or 0)
                     df.loc[df['sku'] == sku, 'product_name'] = str(product_name or '')
                 else:
-                    print(f"⚠ SKU {sku} not found in month table or merge table. Using defaults.")
                     df.loc[df['sku'] == sku, 'profit_percentage'] = 0
                     df.loc[df['sku'] == sku, 'avg_sales_price'] = 0
                     # keep product_name as blank
@@ -1830,8 +1792,6 @@ def Pnlforecast():
             how='left'
         )
 
-        print("\n=== PIVOT COLUMNS ===")
-        print(df_pivot.columns.tolist())
 
         # =========================================================
         # SAFE COLUMN LISTS (PREVENT REGEX DOUBLE COUNTING)
@@ -1901,7 +1861,6 @@ def Pnlforecast():
         # DEBUG CHECK
         # =========================================================
 
-        print("\n=== SUM VALIDATION ===")
 
         debug_cols = [
             'sku',
@@ -1916,7 +1875,6 @@ def Pnlforecast():
             if c in df_pivot.columns
         ]
 
-        print(df_pivot[existing_debug_cols].head(20))
 
         total_values = df_pivot.select_dtypes(include=['number']).sum()
 
@@ -2029,7 +1987,6 @@ def Pnlforecast():
             fallback_month = requested_month
             fallback_year = str(requested_year)
 
-        print(f"📌 Using upload_history from {fallback_month} {fallback_year}")
 
         upload_history = UploadHistory.query.filter_by(
             user_id=user_id,
@@ -2185,7 +2142,6 @@ def Pnlforecast():
             ReimbursementvsCM2Margins_total = abs((NetReimbursement_total / abs(cm2profit_total)) * 100) if abs(cm2profit_total) > 0 else 0
             Reimbursementvssales_total = abs((NetReimbursement_total / total_sales_sum) * 100) if total_sales_sum > 0 else 0
         except Exception as e:
-            print(f"Error calculating quarter-end totals: {str(e)}")
             platform_fees_total = advertising_total = cm2profit_total = cm2margin_total = 0
             acos_total = NetReimbursement_total = ReimbursementvsCM2Margins_total = Reimbursementvssales_total = 0
 
@@ -2243,9 +2199,6 @@ def Pnlforecast():
     except jwt.InvalidTokenError:
         return jsonify({'error': 'Invalid token'}), 401
     except Exception as e:
-        print(f"Error in Pnlforecast: {str(e)}")
-        import traceback
-        traceback.print_exc()
         return jsonify({'error': str(e)}), 500
     
 
@@ -2296,11 +2249,9 @@ def Pnlforecasts():
                         rate = float(result[0])
                         return rate
 
-                    print(f"⚠ No GBP -> USD conversion rate found for {month} {year}. Using 1.0")
                     return 1.0
 
             except Exception as e:
-                print(f"❌ Error fetching conversion rate: {str(e)}")
                 return 1.0
 
         def ensure_country_pnl_exists(country_code: str, filename: str):
@@ -2310,10 +2261,8 @@ def Pnlforecasts():
                 filename=filename
             )
             if stored:
-                print(f"✅ {country_code.upper()} PnL already exists in DB")
                 return stored
 
-            print(f"🔄 Missing {country_code.upper()} PnL file in DB, generating now...")
 
             with current_app.test_request_context(
                 f'/api/Pnlforecast?country={country_code}&month={month}&year={year}',
@@ -2325,12 +2274,10 @@ def Pnlforecasts():
             if isinstance(resp, tuple):
                 response_obj, status_code = resp
                 if status_code != 200:
-                    print(f"❌ Failed generating {country_code.upper()} PnL: status={status_code}")
                     return None
             else:
                 status_code = getattr(resp, 'status_code', 200)
                 if status_code != 200:
-                    print(f"❌ Failed generating {country_code.upper()} PnL: status={status_code}")
                     return None
 
             stored = load_file_from_db(
@@ -2340,9 +2287,9 @@ def Pnlforecasts():
             )
 
             if stored:
-                print(f"✅ {country_code.upper()} PnL generated and saved in DB")
+                pass
             else:
-                print(f"❌ {country_code.upper()} PnL generation call succeeded but file not found in DB")
+                pass
 
             return stored
 
@@ -2352,18 +2299,15 @@ def Pnlforecasts():
         uk_exists = uk_stored is not None
         us_exists = us_stored is not None
 
-        print(f"📁 DB File status - UK: {uk_exists}, US: {us_exists}")
 
         if not uk_exists and not us_exists:
             return jsonify({'error': 'No PnL forecast files found for UK or US in DB'}), 404
 
         conversion_rate = get_usd_conversion_rate(month, year)
-        print(f"🔎 FINAL conversion_rate used for global: {conversion_rate}")
 
         country_pnl_frames = {}
         # IMPORTANT: always regenerate global from latest available country files
         if uk_exists and us_exists:
-            print("📊 Creating combined global forecast from UK and US data")
 
             df_uk_original = pd.read_excel(BytesIO(uk_stored.data), engine='openpyxl')
             df_us_original = pd.read_excel(BytesIO(us_stored.data), engine='openpyxl')
@@ -2391,7 +2335,6 @@ def Pnlforecasts():
             df_global = process_combined_forecast_data(df_us, df_uk_converted)
 
         elif uk_exists and not us_exists:
-            print("🇬🇧 Creating global forecast from UK only and converting GBP -> USD")
 
             df_uk_original = pd.read_excel(BytesIO(uk_stored.data), engine='openpyxl')
             df_uk_original = exclude_discontinued_sku_rows(
@@ -2404,7 +2347,6 @@ def Pnlforecasts():
             df_global = convert_uk_to_usd(df_uk, conversion_rate)
 
         elif us_exists and not uk_exists:
-            print("🇺🇸 Creating global forecast from US only")
             df_global = pd.read_excel(BytesIO(us_stored.data), engine='openpyxl')
             df_global = exclude_discontinued_sku_rows(
                 df_global, user_id, "us", "sku", "product_name"
@@ -2451,9 +2393,6 @@ def Pnlforecasts():
     except jwt.InvalidTokenError:
         return jsonify({'error': 'Invalid token'}), 401
     except Exception as e:
-        print(f"❌ Error in Pnlforecasts route: {str(e)}")
-        import traceback
-        traceback.print_exc()
         return jsonify({'error': str(e)}), 500
     
 
@@ -2600,7 +2539,6 @@ def recalculate_dependent_metrics(df):
     """
     total_row = df[df['sku'] == 'Total']
     if total_row.empty:
-        print("⚠️ No 'Total' row found for recalculation")
         return df
 
     total_sales_1st = float(total_row['Total_Sales_1st'].iloc[0]) if 'Total_Sales_1st' in total_row.columns else 0
@@ -2946,7 +2884,6 @@ def Pnlforecast_previous_months():
 
         except Exception as e:
             db_session.rollback()
-            print(f"Database error: {str(e)}")
             return jsonify({'error': f'Database query failed: {str(e)}'}), 500
 
         finally:
@@ -2957,7 +2894,6 @@ def Pnlforecast_previous_months():
     except jwt.InvalidTokenError:
         return jsonify({'error': 'Invalid token'}), 401
     except Exception as e:
-        print(f"General error: {str(e)}")
         return jsonify({'error': f'An error occurred: {str(e)}'}), 500
     
 
@@ -2983,7 +2919,6 @@ def save_pnl_forecast():
     month = request.form.get('month')
     year = request.form.get('year')
     country = request.form.get('country')
-    print(f"Received Month: {month}, Year: {year}, Country: {country}")
 
     if not all([month, year, country]):
         return jsonify({"error": "month, year, and country are required"}), 400
@@ -3006,9 +2941,7 @@ def save_pnl_forecast():
             year=str(year),
             content_type=file.mimetype or XLSX_MIME
         )
-        print(f"✅ Saved PNL forecast to DB: {new_filename}")
     except Exception as e:
-        print(f"❌ Error saving file to DB: {str(e)}")
         return jsonify({"error": "Failed to save file to DB", "message": str(e)}), 500
 
     upload_history = UploadHistory.query.filter_by(
@@ -3020,7 +2953,7 @@ def save_pnl_forecast():
 
     if upload_history:
         if upload_history.pnl_email_sent:
-            print("📭 Email already sent for this upload. Skipping...")
+            pass
         else:
             try:
                 from app import db
@@ -3029,9 +2962,8 @@ def save_pnl_forecast():
                 send_pnlforecast_email(user_id, new_filename, month, year)
                 upload_history.pnl_email_sent = True
                 db.session.commit()
-                print("✅ Email sent and status updated.")
             except Exception as e:
-                print(f"❌ Error sending email: {str(e)}")
+                pass
 
     return jsonify({
         "message": "PNL forecast saved successfully",

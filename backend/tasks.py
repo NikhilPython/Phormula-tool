@@ -145,7 +145,6 @@ def _get_dashboard_email_recap_snapshot(user_id, country):
             ) if item],
         }
     except Exception as exc:
-        print(f"[WARN] Could not load Dashboard recap snapshot for scheduled email: {exc}")
         return None
 
 #---------------------------------------------  Celery Beat scheduled tasks for live BI email ---------------------------------------------------------#
@@ -190,7 +189,6 @@ def get_users_for_live_bi_email():
             email = email_map.get(user_id)
 
             if not email:
-                print(f"[WARN] Skipping unverified/missing email user_id={user_id}")
                 continue
 
             country = (
@@ -208,10 +206,6 @@ def get_users_for_live_bi_email():
                 country = "us"
 
             if country not in ("uk", "us"):
-                print(
-                    f"[WARN] Skipping unsupported live BI country: "
-                    f"user_id={user_id}, marketplace_id={marketplace_id}, country={country}"
-                )
                 continue
 
             key = (user_id, country)
@@ -226,12 +220,10 @@ def get_users_for_live_bi_email():
                 "country": country,
             })
 
-        print(f"[INFO] Live BI users selected from amazon_user: {users}")
         return users
 
     except Exception as e:
         db.session.rollback()
-        print(f"[ERROR] get_users_for_live_bi_email failed: {repr(e)}")
         return []
     
 
@@ -251,18 +243,15 @@ def send_live_bi_email_daily(country_filter=None):
 
                     dedupe_key = (user_id, country)
                     if dedupe_key in processed:
-                        print(f"[INFO] Duplicate skipped in same run for user_id={user_id}, country={country}")
                         continue
                     processed.add(dedupe_key)
 
                     user_email = user.get("email") or get_user_email_and_name_by_id(user_id)
 
                     if not user_email:
-                        print(f"[WARN] No email found for user_id={user_id}")
                         continue
 
                     if has_recent_bi_email(user_id, country, hours=24):
-                        print(f"[INFO] Skipping recent BI email for user_id={user_id}, country={country}")
                         continue
 
                     result = build_live_mtd_bi_payload(
@@ -275,7 +264,6 @@ def send_live_bi_email_daily(country_filter=None):
                     )
 
                     if result.get("status") != "ok":
-                        print(f"[INFO] Data still loading for user_id={user_id}, country={country}")
                         continue
 
                     email_token_payload = {
@@ -328,10 +316,10 @@ def send_live_bi_email_daily(country_filter=None):
                         mark_bi_email_sent(user_id, country)
 
                 except Exception as e:
-                    print(f"[ERROR] Failed for user={user}: {e}")
+                    pass
 
         except Exception as e:
-            print(f"[ERROR] send_live_bi_email_daily crashed: {e}")
+            pass
 
 #---------------------------------------------  Celery Beat scheduled tasks currency rates seeding ---------------------------------------------------------#
 
@@ -349,13 +337,12 @@ def seed_currency_rates_monthly():
             )
 
             if already_seeded:
-                print(f"[INFO] Currency rates already seeded for {month_name} {year}")
+                pass
             else:
-                print(f"[INFO] Currency rates fetched and stored for {month_name} {year}")
+                pass
 
         except Exception as e:
             db.session.rollback()
-            print(f"[ERROR] seed_currency_rates_monthly failed: {e}")
 
 #---------------------------------------------  Celery Beat scheduled tasks for Amazon monthly sync ---------------------------------------------------------#
 MARKETPLACE_COUNTRY_MAP = {
@@ -409,16 +396,11 @@ def get_users_for_monthly_amazon_sync():
                 country = MARKETPLACE_COUNTRY_MAP.get(marketplace_id)
 
             if country not in ("uk", "us"):
-                print(
-                    f"[WARN] Skipping unsupported marketplace/country: "
-                    f"user_id={row.user_id}, marketplace_id={marketplace_id}, country={country}"
-                )
                 continue
 
             email = email_map.get(row.user_id)
 
             if not email:
-                print(f"[WARN] Skipping unverified/missing user_id={row.user_id}")
                 continue
 
             key = (row.user_id, marketplace_id)
@@ -439,7 +421,6 @@ def get_users_for_monthly_amazon_sync():
 
     except Exception as e:
         db.session.rollback()
-        print(f"[ERROR] get_users_for_monthly_amazon_sync failed: {repr(e)}")
         return []
          
 
@@ -458,7 +439,6 @@ def sync_amazon_monthly_transactions(country_filter=None):
                 year = today.year
                 month = today.month - 1
 
-            print(f"[INFO] Running Amazon monthly sync for year={year}, month={month}")
 
             users = get_users_for_monthly_amazon_sync()
             processed = set()
@@ -474,18 +454,10 @@ def sync_amazon_monthly_transactions(country_filter=None):
                     dedupe_key = (user_id, marketplace_id)
 
                     if dedupe_key in processed:
-                        print(
-                            f"[INFO] Duplicate skipped for "
-                            f"user_id={user_id}, marketplace_id={marketplace_id}"
-                        )
                         continue
 
                     processed.add(dedupe_key)
 
-                    print(
-                        f"[INFO] Sync started for user_id={user_id}, "
-                        f"country={country}, marketplace_id={marketplace_id}"
-                    )
 
                     result = sync_monthly_transactions_for_user(
                         user_id=user_id,
@@ -507,21 +479,13 @@ def sync_amazon_monthly_transactions(country_filter=None):
                     if not result.get("success"):
                         raise Exception(f"Pipeline failed: {result}")
 
-                    print(
-                        f"[INFO] Amazon monthly transactions synced for "
-                        f"user_id={user_id}, country={country}, "
-                        f"marketplace_id={marketplace_id}, year={year}, month={month}, "
-                        f"count={result.get('count', 0)}"
-                    )
 
                 except Exception as e:
                     db.session.rollback()
-                    print(f"[ERROR] sync failed for user={user}: {repr(e)}")
                     continue
 
         except Exception as e:
             db.session.rollback()
-            print(f"[ERROR] sync_amazon_monthly_transactions crashed: {repr(e)}")
 
         finally:
             db.session.remove()
@@ -563,10 +527,6 @@ def get_users_for_monthly_forecast():
                 country = "us"
 
             if country not in ("uk", "us"):
-                print(
-                    f"[WARN] Skipping unsupported forecast country: "
-                    f"user_id={user_id}, marketplace_id={marketplace_id}, country={country}"
-                )
                 continue
 
             key = (user_id, country)
@@ -580,12 +540,10 @@ def get_users_for_monthly_forecast():
                 "country": country,
             })
 
-        print(f"[INFO] Forecast users selected from amazon_user: {users}")
         return users
 
     except Exception as e:
         db.session.rollback()
-        print(f"[ERROR] get_users_for_monthly_forecast failed: {repr(e)}")
         return []
     
 
@@ -621,21 +579,15 @@ def generate_monthly_forecast_files(country_filter=None):
                     )
 
                     if result.get("success"):
-                        print(
-                            f"[INFO] Forecast generated for "
-                            f"user_id={user_id}, country={country}, month={mv}, year={year}"
-                        )
+                        pass
                     else:
-                        print(
-                            f"[ERROR] Forecast generation failed for "
-                            f"user_id={user_id}, country={country}: {result}"
-                        )
+                        pass
 
                 except Exception as e:
-                    print(f"[ERROR] generate_monthly_forecast_files failed for user={user}: {e}")
+                    pass
 
         except Exception as e:
-            print(f"[ERROR] generate_monthly_forecast_files crashed: {e}")
+            pass
 
 #---------------------------------------------- Celery Beat scheduled tasks  for daily ----------------------------------------------------#
 
@@ -661,7 +613,6 @@ def refresh_dashboard_daily(country_filter=None):
             base_url = os.getenv("BACKEND_BASE_URL") or os.getenv("API_BASE_URL")
 
             if not base_url:
-                print("[ERROR] BACKEND_BASE_URL/API_BASE_URL is not set")
                 return
 
             base_url = base_url.rstrip("/")
@@ -696,10 +647,6 @@ def refresh_dashboard_daily(country_filter=None):
                         "Authorization": f"Bearer {token}",
                     }
 
-                    print(
-                        f"[INFO] Daily dashboard refresh started: "
-                        f"user_id={user_id}, country={country}, marketplace_id={marketplace_id}"
-                    )
 
                     today = date.today()
                     month_name = today.strftime("%B").lower()
@@ -724,17 +671,9 @@ def refresh_dashboard_daily(country_filter=None):
                     )
 
                     if not res.ok:
-                        print(
-                            f"[ERROR] mtd_transactions failed "
-                            f"user_id={user_id}, country={country}, "
-                            f"status={res.status_code}, body={res.text[:500]}"
-                        )
+                        pass
                     else:
                         mtd_payload = _safe_json_response(res)
-                        print(
-                            f"[INFO] mtd_transactions refreshed "
-                            f"user_id={user_id}, country={country}"
-                        )
 
                     # 2) Live MTD BI
                     live_bi_params = {
@@ -754,17 +693,9 @@ def refresh_dashboard_daily(country_filter=None):
                     )
 
                     if not res.ok:
-                        print(
-                            f"[ERROR] live_mtd_bi failed "
-                            f"user_id={user_id}, country={country}, "
-                            f"status={res.status_code}, body={res.text[:500]}"
-                        )
+                        pass
                     else:
                         live_bi_payload = _safe_json_response(res)
-                        print(
-                            f"[INFO] live_mtd_bi refreshed "
-                            f"user_id={user_id}, country={country}"
-                        )
 
                     # 3) Ads monthly SP/SD/SB DB refresh
                     include = ["SP", "SD", "SB"]
@@ -784,17 +715,9 @@ def refresh_dashboard_daily(country_filter=None):
                     )
 
                     if not res.ok:
-                        print(
-                            f"[ERROR] monthly_sp_sd_to_db failed "
-                            f"user_id={user_id}, country={country}, "
-                            f"status={res.status_code}, body={res.text[:500]}"
-                        )
+                        pass
                     else:
                         ads_payload = _safe_json_response(res)
-                        print(
-                            f"[INFO] ads monthly refresh done "
-                            f"user_id={user_id}, country={country}"
-                        )
 
                     # 3b) Refresh and cache Last 30 days after Ads data updates.
                     last30_params = {
@@ -807,17 +730,9 @@ def refresh_dashboard_daily(country_filter=None):
                         timeout=900,
                     )
                     if not res.ok:
-                        print(
-                            f"[WARN] live_last_30_days failed "
-                            f"user_id={user_id}, country={country}, "
-                            f"status={res.status_code}, body={res.text[:500]}"
-                        )
+                        pass
                     else:
                         last30_bi_payload = _safe_json_response(res)
-                        print(
-                            f"[INFO] live_last_30_days refreshed "
-                            f"user_id={user_id}, country={country}"
-                        )
 
                     # 4) Save refreshed dashboard cache into public.live_data
                     if not mtd_payload or not live_bi_payload:
@@ -844,20 +759,13 @@ def refresh_dashboard_daily(country_filter=None):
                             f"result={save_result}"
                         )
 
-                    print(
-                        f"[INFO] Daily dashboard cache saved successfully: "
-                        f"user_id={user_id}, country={country}, "
-                        f"cache_key={save_result.get('cache_key')}"
-                    )
 
                 except Exception as e:
                     db.session.rollback()
-                    print(f"[ERROR] Daily dashboard refresh failed for user={user}: {repr(e)}")
                     continue
 
         except Exception as e:
             db.session.rollback()
-            print(f"[ERROR] refresh_dashboard_daily crashed: {repr(e)}")
 
         finally:
             db.session.remove()
@@ -945,28 +853,13 @@ def _post_live_dashboard_cache(
     )
 
     if not res.ok:
-        print(
-            f"[ERROR] live-dashboard/save failed "
-            f"user_id={user_id}, country={country}, "
-            f"status={res.status_code}, body={res.text[:500]}"
-        )
         return None
 
     json_data = _safe_json_response(res)
 
     if not json_data.get("success"):
-        print(
-            f"[ERROR] Dashboard cache API rejected save: "
-            f"user_id={user_id}, country={country}, "
-            f"response={json_data}"
-        )
         return None
 
-    print(
-        f"[INFO] live-dashboard cache saved "
-        f"user_id={user_id}, country={country}, "
-        f"cache_key={json_data.get('cache_key')}"
-    )
 
     return json_data
 
@@ -1044,7 +937,6 @@ def run_agent_schedules():
                     # STEP 2: VALIDATE QUERY
                     # -----------------------
                     if not schedule.query:
-                        print(f"[WARN] Missing query for schedule_id={schedule.id}")
                         continue
 
                     # -----------------------
@@ -1085,16 +977,12 @@ def run_agent_schedules():
                     db.session.add(schedule)
                     db.session.commit()
 
-                    print(
-                        f"[INFO] Scheduled email sent → user={schedule.user_id}, schedule_id={schedule.id}"
-                    )
 
                 except Exception as e:
                     db.session.rollback()
-                    print(f"[ERROR] Schedule failed id={schedule.id}: {e}")
 
         except Exception as e:
-            print(f"[ERROR] run_agent_schedules crashed: {e}")
+            pass
 
             
 
@@ -1169,7 +1057,6 @@ def send_daily_inventory_alert_emails(country_filter=None):
     with flask_app.app_context():
         country = str(country_filter or "").strip().lower()
         if country not in {"uk", "us"}:
-            print(f"[ERROR] Unsupported inventory-alert country: {country_filter}")
             return {"success": False, "error": "country must be uk or us"}
 
         stats = {
@@ -1197,10 +1084,6 @@ def send_daily_inventory_alert_emails(country_filter=None):
                 try:
                     user_email = user.get("email")
                     if not user_email:
-                        print(
-                            f"[WARN] Missing email for inventory alert "
-                            f"user_id={user_id}, country={country}"
-                        )
                         stats["emails_failed"] += 1
                         continue
 
@@ -1223,19 +1106,13 @@ def send_daily_inventory_alert_emails(country_filter=None):
                 except Exception as exc:
                     db.session.rollback()
                     stats["emails_failed"] += 1
-                    print(
-                        f"[ERROR] Daily inventory alert failed "
-                        f"user_id={user_id}, country={country}: {repr(exc)}"
-                    )
 
-            print(f"[INFO] Daily inventory alert result: {stats}")
             return stats
 
         except Exception as exc:
             db.session.rollback()
             stats["success"] = False
             stats["error"] = str(exc)
-            print(f"[ERROR] send_daily_inventory_alert_emails crashed: {repr(exc)}")
             return stats
 
         finally:

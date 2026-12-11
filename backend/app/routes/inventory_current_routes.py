@@ -2276,7 +2276,6 @@ def fetch_high_alert_threshold(user_id: int, country_key: str):
                 "country": str(country_key or "").strip().lower(),
             }).mappings().first()
     except Exception as exc:
-        print("[WARN] Failed to fetch high alert threshold:", exc)
         return None
 
     if not row:

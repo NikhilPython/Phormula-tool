@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import os, re, io, csv, time, gzip, logging , jwt, calendar, requests
+import os, re, io, csv, time, gzip, jwt, calendar, requests
 from datetime import datetime, date
 from typing import Optional
 from dotenv import find_dotenv, load_dotenv
@@ -32,9 +32,9 @@ db_url_amazon = os.getenv("DATABASE_AMAZON_URL") or db_url
 if not db_url:
     raise RuntimeError("DATABASE_URL is not set")
 if not db_url1:
-    print("[WARN] DATABASE_ADMIN_URL not set; falling back to DATABASE_URL")
+    pass
 if not db_url_amazon:
-    print("[WARN] DATABASE_AMAZON_URL not set; falling back to DATABASE_URL")
+    pass
 
 # ---------------------------------------------------------------------
 # AMAZON DB ENGINE (amazon_db)

@@ -100,11 +100,9 @@ def send_error_status_notification_email(email, error_details=None):
         
         # Send the notification email
         mail.send(msg)
-        print(f"Error status notification email sent successfully to {email}")
         return True
         
     except Exception as e:
-        print(f"Failed to send error status notification email to {email}: {e}")
         return False
 
 @error_status_bp.route('/error_status_email', methods=['POST', 'OPTIONS'])

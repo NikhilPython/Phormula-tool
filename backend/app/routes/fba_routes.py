@@ -73,11 +73,9 @@ def send_fba_notification_email(email):
         
         # Send the notification email
         mail.send(msg)
-        print(f"FBA notification email sent successfully to {email}")
         return True
         
     except Exception as e:
-        print(f"Failed to send FBA notification email to {email}: {e}")
         return False
 
 @fba_bp.route('/fba_email', methods=['POST', 'OPTIONS', 'GET'])

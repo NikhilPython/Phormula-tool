@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import re
 from dataclasses import asdict, dataclass
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set
@@ -10,7 +9,6 @@ from pydantic import BaseModel, Field
 
 from app.ai_agent.db import INVENTORY_METRICS, available_metrics
 
-logger = logging.getLogger(__name__)
 
 
 DERIVED_CONTEXT_METRICS = {
@@ -617,5 +615,4 @@ Planner hint:
             return _fallback_semantic_resolution(query, plan_hint)
         return resolution
     except Exception:
-        logger.exception("[SEMANTIC_RESOLUTION] LLM resolution failed; using fallback")
         return _fallback_semantic_resolution(query, plan_hint)

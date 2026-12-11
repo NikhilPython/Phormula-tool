@@ -405,10 +405,6 @@ def _apply_flat_forecast_guard(chosen_df: pd.DataFrame, lastN_daily: pd.Series, 
     old_ints = np.rint(forecasts).astype(int)
     if not np.array_equal(old_ints, rounded):
         out["Forecast"] = rounded
-        print(
-            f"[FORECAST][FLAT_GUARD] SKU={sku} trend={trend:.3f} "
-            f"old={old_ints.tolist()} new={rounded.tolist()}"
-        )
 
     return out
 
@@ -579,7 +575,7 @@ def debug_month_integrity(global_df, months_to_fetch):
                         .size()
         )
     else:
-        print("\n[PF DEBUG] No rows failed date parsing.")
+        pass
 
     # 4) Orders + Shipments after regex-clean + parsing (matches pipeline)
     cleaned_dt = (
@@ -627,12 +623,9 @@ def debug_month_integrity(global_df, months_to_fetch):
     zero_months = [p for p in exp_periods if demand_count.get(p, 0) == 0]
 
     if zero_months:
-        print(
-            "\n[PF DEBUG] ⚠️ Months with ZERO orders/shipments after parsing:",
-            [str(p) for p in zero_months]
-        )
+        pass
     else:
-        print("\n[PF DEBUG] ✅ All expected months have some orders/shipments after parsing.")
+        pass
 
 # ============================== FORECAST PIPELINE ==============================
 
@@ -690,9 +683,8 @@ def process_forecasting(user_id, country, mv, year, engine, table_name_prefix="u
                     df_m['_source_month'] = month
                     fetched_data.append(df_m)
                 except Exception as e:
-                    print(f"[PF][WARN] Error fetching {t_actual}: {e}")
+                    pass
             else:
-                print(f"[PF][MISS] Monthly table not found: {table_name}")
                 missing_months.append(month)
 
     if not fetched_data:
@@ -964,7 +956,6 @@ def forecast_next_two_months_with_append(sku_id, data, global_last_training_mont
         return sku_id, monthly_summary[['Month', 'Forecast', 'sku']], sku_data
 
     except Exception as e:
-        print(f"[ARIMA][ERROR] SKU {sku_id}: {e}")
         return None
 
 
@@ -1405,7 +1396,6 @@ def call_chatgpt_adjudicator(
         except Exception as sdk_error:
             if _is_rate_limit_error(sdk_error):
                 _GPT_ADJUDICATOR_RATE_LIMITED = True
-                print("[GPT ADJUDICATOR] rate limited; using local adjudicator for remaining SKUs.")
                 return None
 
             # HTTP fallback if SDK isn't available
@@ -1451,7 +1441,6 @@ def call_chatgpt_adjudicator(
             except Exception as http_error:
                 if _is_rate_limit_error(http_error):
                     _GPT_ADJUDICATOR_RATE_LIMITED = True
-                    print("[GPT ADJUDICATOR] rate limited; using local adjudicator for remaining SKUs.")
                     return None
                 raise
             text = r.json()["choices"][0]["message"]["content"].strip().upper()
@@ -1468,7 +1457,6 @@ def call_chatgpt_adjudicator(
         return winner
 
     except Exception as e:
-        print(f"[GPT ADJUDICATOR] error: {e}")
         return None
 
 
@@ -1583,14 +1571,14 @@ def fetch_inventorymonthly_onhand_quantity(
         inspector = inspect(engine1)
         if table_name not in set(inspector.get_table_names(schema="public")):
             if debug:
-                print(f"[AWD] Inventory monthly table not found: {table_name}")
+                pass
             return out
 
         columns = {col["name"] for col in inspector.get_columns(table_name, schema="public")}
         sku_col = next((c for c in ["msku", "sku", "seller_sku", "SKU"] if c in columns), None)
         if not sku_col or "total_onhand_quantity" not in columns:
             if debug:
-                print(f"[AWD] Missing SKU/total_onhand_quantity in {table_name}")
+                pass
             return out
 
         awd_df = pd.read_sql(
@@ -1604,7 +1592,7 @@ def fetch_inventorymonthly_onhand_quantity(
         )
     except Exception as e:
         if debug:
-            print(f"[AWD] Error reading {table_name}: {e}")
+            pass
         return out
 
     if awd_df.empty:
@@ -1688,7 +1676,7 @@ def fetch_currentinventory_dispatch_quantities(
         inspector = inspect(engine1)
         if table_name not in set(inspector.get_table_names(schema="public")):
             if debug:
-                print(f"[CURRENT INVENTORY] Table not found: {table_name}")
+                pass
             return out
 
         columns = {col["name"] for col in inspector.get_columns(table_name, schema="public")}
@@ -1701,7 +1689,7 @@ def fetch_currentinventory_dispatch_quantities(
 
         if not sku_col or not selected_value_cols:
             if debug:
-                print(f"[CURRENT INVENTORY] Missing SKU/value columns in {table_name}")
+                pass
             return out
 
         select_parts = [f'"{sku_col}" AS "sku"']
@@ -1717,7 +1705,7 @@ def fetch_currentinventory_dispatch_quantities(
         )
     except Exception as e:
         if debug:
-            print(f"[CURRENT INVENTORY] Error reading {table_name}: {e}")
+            pass
         return out
 
     if inventory_df.empty:
@@ -1790,7 +1778,7 @@ def fetch_fba_inbound_in_transit_quantities(
         inspector = inspect(engine1)
         if "inventory_fba_inbound_shipments" not in set(inspector.get_table_names(schema="public")):
             if debug:
-                print("[FBA INBOUND] inventory_fba_inbound_shipments table not found")
+                pass
             return out
 
         columns = {col["name"] for col in inspector.get_columns("inventory_fba_inbound_shipments", schema="public")}
@@ -1850,7 +1838,7 @@ def fetch_fba_inbound_in_transit_quantities(
         )
     except Exception as e:
         if debug:
-            print(f"[FBA INBOUND] Error reading inbound shipments: {e}")
+            pass
         return out
 
     if fba_df.empty:
@@ -1930,7 +1918,7 @@ def fetch_awd_inbound_in_transit_quantities(
         inspector = inspect(engine1)
         if "inventory_awd_inbound_shipments" not in set(inspector.get_table_names(schema="public")):
             if debug:
-                print("[AWD INBOUND] inventory_awd_inbound_shipments table not found")
+                pass
             return out
 
         columns = {col["name"] for col in inspector.get_columns("inventory_awd_inbound_shipments", schema="public")}
@@ -1945,7 +1933,7 @@ def fetch_awd_inbound_in_transit_quantities(
         }
         if not required.issubset(columns):
             if debug:
-                print(f"[AWD INBOUND] Missing columns: {sorted(required - columns)}")
+                pass
             return out
 
         awd_df = pd.read_sql(
@@ -1983,7 +1971,7 @@ def fetch_awd_inbound_in_transit_quantities(
         )
     except Exception as e:
         if debug:
-            print(f"[AWD INBOUND] Error reading inbound shipments: {e}")
+            pass
         return out
 
     if awd_df.empty:
@@ -2197,7 +2185,7 @@ def fetch_and_merge_inventory_monthwise_sellable(
     if debug:
 
         if not inv_df.empty:
-            print(inv_df.head(20).to_string(index=False))
+            pass
 
     if inv_df.empty:
         out = forecast_totals.copy()
@@ -2278,7 +2266,6 @@ def fetch_and_merge_inventory_monthwise_sellable(
 #     table_key = table_name.lower()
 
 #     if table_key not in {t.lower(): t for t in meta.tables}:
-#         print(f"[SOLD][WARN] Table not found: {table_name}")
 #         return pd.DataFrame(columns=['sku', 'total_quantity', 'Label'])
 
 #     try:
@@ -2294,7 +2281,6 @@ def fetch_and_merge_inventory_monthwise_sellable(
 #         return df[['sku', 'total_quantity', 'Label']]
 
 #     except Exception as e:
-#         print(f"[SOLD][ERROR] {table_name}: {e}")
 #         return pd.DataFrame(columns=['sku', 'total_quantity', 'Label'])
 
 def fetch_skuwise_monthly_sales(engine, meta, user_id, country, dt):
@@ -2311,7 +2297,6 @@ def fetch_skuwise_monthly_sales(engine, meta, user_id, country, dt):
     normalized_tables = {t.lower(): t for t in meta.tables.keys()}
 
     if table_key not in normalized_tables:
-        print(f"[SOLD][WARN] Table not found: {table_name}")
         return pd.DataFrame(columns=["sku", "total_quantity", "asp", "Label"])
 
     try:
@@ -2322,14 +2307,12 @@ def fetch_skuwise_monthly_sales(engine, meta, user_id, country, dt):
             df = pd.read_sql(tbl.select(), conn)
 
         if "sku" not in df.columns:
-            print(f"[SOLD][WARN] sku column missing in table: {table_name}")
             return pd.DataFrame(columns=["sku", "total_quantity", "asp", "Label"])
 
         if "total_quantity" not in df.columns:
             df["total_quantity"] = 0
 
         if "asp" not in df.columns:
-            print(f"[ASP][WARN] asp column missing in table: {table_name}")
             df["asp"] = np.nan
 
         df["total_quantity"] = (
@@ -2347,7 +2330,6 @@ def fetch_skuwise_monthly_sales(engine, meta, user_id, country, dt):
         return df[["sku", "total_quantity", "asp", "Label"]]
 
     except Exception as e:
-        print(f"[SOLD][ERROR] {table_name}: {e}")
         return pd.DataFrame(columns=["sku", "total_quantity", "asp", "Label"])
 
 def _norm_sku(x: str) -> str:
@@ -2434,7 +2416,6 @@ def arima_forecast_3m_monthly(sku_id: str, sku_daily_qty: pd.Series, global_last
         return (sku_id, monthly_df[["Month", "Forecast", "sku"]], s_daily)
 
     except Exception as e:
-        print(f"[ARIMA][ERROR] SKU {sku_id}: {e}")
         return None
 
 
@@ -2686,13 +2667,6 @@ def generate_forecast(user_id, new_df, country, mv, year, hybrid_allowed: bool =
         1,
     )
 
-    print(
-        "[FORECAST][HORIZON]",
-        f"SEA={sea_months}",
-        f"AIR={air_months}",
-        f"BUFFER={buffer_months}",
-        f"TOTAL={forecast_horizon_months}",
-    )
 
     # HARD CAP workers to prevent EC2 OOM
     max_workers = min(2, max(1, cpu_count() - 1))
@@ -2717,7 +2691,7 @@ def generate_forecast(user_id, new_df, country, mv, year, hybrid_allowed: bool =
                 if res is not None:
                     arima_results[sku] = res
             except Exception as e:
-                print(f"[ARIMA][ERROR] SKU={sku}: {e}")
+                pass
 
 
     
@@ -2746,17 +2720,12 @@ def generate_forecast(user_id, new_df, country, mv, year, hybrid_allowed: bool =
                     if res is not None:
                         hybrid_results[sku] = res
                 except Exception as e:
-                    print(
-                        f"[HYBRID][ERROR] SKU={sku}: {e} "
-                        f"(fallback to ARIMA)"
-                    )
+                    pass
 
 
     else:
 
-        print(
-            "[HYBRID] Disabled — ARIMA-only path based on streak gate."
-        )
+        pass
 
 
     # ---------------- SOLD + ASP HISTORY FOR ADJUSTMENT ----------------
@@ -2842,7 +2811,6 @@ def generate_forecast(user_id, new_df, country, mv, year, hybrid_allowed: bool =
 
             guarded_winner = _prefer_nonflat_candidate(winner, lastN_daily, arima_series, hybrid_series)
             if guarded_winner != winner:
-                print(f"[FORECAST][FLAT_GUARD] SKU={sku} switched {winner} -> {guarded_winner} to avoid flat ARIMA.")
                 winner = guarded_winner
 
             model_winner[sku] = winner
@@ -3347,6 +3315,5 @@ def encode_file_to_base64(file_path):
         with open(file_path, "rb") as file:
             return base64.b64encode(file.read()).decode("utf-8")
     except Exception as e:
-        print(f"Error encoding file to base64: {e}")
         return None
 

@@ -528,7 +528,6 @@ def optimize_price_with_constraint(monthly_df, margin_pct):
 
     # 🔥 Safety check: basic data required
     if monthly_df.empty or "asp" not in monthly_df.columns:
-        # print("WARNING: optimization skipped due to missing data")
         return {
             "price_points": [],
             "bau_profit": None,
@@ -543,7 +542,6 @@ def optimize_price_with_constraint(monthly_df, margin_pct):
     monthly_df = monthly_df.dropna(subset=["asp", "quantity"])
 
     if monthly_df.empty:
-        # print("WARNING: no valid asp/quantity data after cleaning")
         return {
             "price_points": [],
             "bau_profit": None,
@@ -554,7 +552,6 @@ def optimize_price_with_constraint(monthly_df, margin_pct):
     candidates = generate_price_candidates(monthly_df)
 
     if len(candidates) == 0:
-        # print("WARNING: no price candidates generated")
         return {
             "price_points": [],
             "bau_profit": None,
@@ -563,7 +560,6 @@ def optimize_price_with_constraint(monthly_df, margin_pct):
 
     # 🔥 BAU profit
     bau_profit = get_bau_profit(monthly_df)
-    # print("DEBUG: BAU profit:", bau_profit)
 
     results = []
 
@@ -604,11 +600,9 @@ def optimize_price_with_constraint(monthly_df, margin_pct):
             })
 
         except Exception as e:
-            # print(f"ERROR in candidate price {price}: {str(e)}")
             continue
 
     if not results:
-        # print("WARNING: no results generated in optimization")
         return {
             "price_points": [],
             "bau_profit": round(bau_profit, 2) if bau_profit else None,
@@ -619,7 +613,6 @@ def optimize_price_with_constraint(monthly_df, margin_pct):
     valid_results = [r for r in results if r["is_valid"]]
 
     if not valid_results:
-        # print("WARNING: no valid results under BAU constraint → using all results")
         valid_results = results
 
     # 🔥 SORT for better interpretation
@@ -635,9 +628,6 @@ def optimize_price_with_constraint(monthly_df, margin_pct):
     else:
         mid_point = valid_results[0]
 
-    # print("DEBUG: total candidates:", len(results))
-    # print("DEBUG: valid candidates:", len(valid_results))
-    # print("DEBUG: price range:", min_price, "to", max_price)
 
     return {
         "price_points": valid_results,   # 🔥 full landscape
@@ -713,9 +703,6 @@ def analyze_scope_node(state: EventPlannerState) -> EventPlannerState:
 
     monthly_df = aggregate_monthly(sales_df)
 
-    # print("DEBUG: analyze_scope_node")
-    # print("monthly_df shape:", monthly_df.shape)
-    # print(monthly_df.tail(3))
 
     top_skus = summarize_top_skus(sales_df, top_n=10)
     category_summary = summarize_categories(sales_df, top_n=8)
@@ -735,8 +722,6 @@ def analyze_scope_node(state: EventPlannerState) -> EventPlannerState:
     sales_mix_pct = max(0.0, min(100.0, sales_mix_pct))
     profit_mix_pct = max(0.0, min(100.0, profit_mix_pct))
 
-    # print("sales_mix_pct:", round(sales_mix_pct, 2))
-    # print("profit_mix_pct:", round(profit_mix_pct, 2))
 
     return {
         "scoped_sales_df": sales_df.to_dict("records"),
@@ -936,16 +921,12 @@ def compute_forecast_node(state: EventPlannerState) -> EventPlannerState:
 
 def optimize_pricing_node(state: EventPlannerState) -> EventPlannerState:
 
-    # print("DEBUG: optimize_pricing_node START")
 
     # ✅ Safe load
     monthly_df = pd.DataFrame(state.get("monthly_df", []))
 
-    # print("monthly_df received shape:", monthly_df.shape)
     # if not monthly_df.empty:
-    #     print(monthly_df.tail(3))
     # else:
-    #     print("WARNING: monthly_df is EMPTY")
 
     # 🚨 If no data, skip optimization but still preserve state
     if monthly_df.empty:
@@ -964,11 +945,9 @@ def optimize_pricing_node(state: EventPlannerState) -> EventPlannerState:
     else:
         margin_pct = 0.3
 
-    # print("margin_pct:", round(margin_pct, 4))
 
     # 🚨 Safety: if asp missing → skip
     if "asp" not in monthly_df.columns:
-        # print("WARNING: 'asp' column missing in monthly_df")
         return {
             "optimization": {},
         }
@@ -976,13 +955,10 @@ def optimize_pricing_node(state: EventPlannerState) -> EventPlannerState:
     try:
         optimization = optimize_price_with_constraint(monthly_df, margin_pct)
 
-        # print("optimization output:", optimization)
 
         # if not optimization.get("price_points"):
-        #     print("WARNING: price_points missing in optimization output")
 
     except Exception as e:
-        # print("ERROR in optimization:", str(e))
         optimization = {}
 
     # ✅ IMPORTANT: ensure optimization survives to next nodes
@@ -1020,10 +996,6 @@ def detect_risks_node(state: EventPlannerState) -> EventPlannerState:
     )
 
     # 🔥 DEBUG
-    # print("DEBUG: detect_risks_node")
-    # print("sales_mix_pct:", round(sales_mix_pct, 2))
-    # print("profit_mix_pct:", round(profit_mix_pct, 2))
-    # print("optimization present:", bool(optimization_data))
 
     risk_signals = {
         "risk_type": risk_type,

@@ -1,4 +1,3 @@
-import traceback
 from flask import Blueprint, json, request, jsonify
 import jwt
 from datetime import datetime, date
@@ -227,7 +226,6 @@ def summary():
         }), 429
 
     except Exception as e:
-        traceback.print_exc()
         db.session.rollback()
         return jsonify({
             "error": "Server error",
@@ -319,7 +317,6 @@ def get_mid_month_target_reminder_status():
         }), 200
     except Exception as e:
         db.session.rollback()
-        traceback.print_exc()
         return jsonify({"error": "Unable to check mid-month reminder", "details": str(e)}), 500
 
 
@@ -354,7 +351,6 @@ def mark_mid_month_target_reminder_viewed():
         }), 200
     except Exception as e:
         db.session.rollback()
-        traceback.print_exc()
         return jsonify({"error": "Unable to update reminder status", "details": str(e)}), 500
 
 
@@ -457,7 +453,6 @@ def save_user_objective():
         }), 201
 
     except Exception as e:
-        traceback.print_exc()
         db.session.rollback()
         return jsonify({"error": "Server error", "details": str(e)}), 500
 
@@ -533,5 +528,4 @@ def get_user_objective():
         }), 200
 
     except Exception as e:
-        traceback.print_exc()
         return jsonify({"error": "Server error", "details": str(e)}), 500

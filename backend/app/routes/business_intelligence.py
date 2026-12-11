@@ -524,7 +524,7 @@ def print_comparison_range():
                         new_skus.add(str(sku).strip())
 
                 except Exception as e:
-                    print(f"Warning parsing open_date for sku={sku}: {e}")
+                    pass
 
             return new_skus
 
@@ -558,7 +558,7 @@ def print_comparison_range():
             try:
                 historical_keys_last6m |= query_only_keys(t)
             except Exception as e:
-                print(f"Warning reading keys from {t}: {e}")
+                pass
 
         month1_keys = {str(row.get(scan_key)).strip() for row in data1 if row.get(scan_key) is not None and str(row.get(scan_key)).strip()}
         month2_keys = {str(row.get(scan_key)).strip() for row in data2 if row.get(scan_key) is not None and str(row.get(scan_key)).strip()}
@@ -619,7 +619,6 @@ def print_comparison_range():
                 try:
                     baseline_keys = query_only_keys(baseline_table)
                 except Exception as e:
-                    print(f"Warning reading keys from baseline pre-window table {baseline_table}: {e}")
                     baseline_keys = set()
 
             else:
@@ -630,17 +629,10 @@ def print_comparison_range():
                     try:
                         baseline_keys = query_only_keys(baseline_table)
                     except Exception as e:
-                        print(f"Warning reading keys from baseline oldest table {baseline_table}: {e}")
                         baseline_keys = set()
 
-                    print(
-                        f"[NEW-LAUNCH] Pre-window missing. "
-                        f"Using oldest-available baseline: {baseline_period} "
-                        f"table={baseline_table} keys={len(baseline_keys)}"
-                    )
 
                 else:
-                    print("[NEW-LAUNCH] No last6 tables available; baseline empty.")
                     baseline_keys = set()
 
             new_sku_keys = (month2_keys - baseline_keys) if baseline_keys else set()
@@ -792,7 +784,6 @@ def print_comparison_range():
     except jwt.InvalidTokenError:
         return jsonify({'error': 'Invalid token'}), 401
     except Exception as e:
-        print("Unexpected error:", e)
         return jsonify({'error': 'Server error', 'details': str(e)}), 500
 
 def get_sku_monthly_history(user_id, country_lower, sku_key, end_year, end_month, n=24):
@@ -841,7 +832,7 @@ def get_sku_monthly_history(user_id, country_lower, sku_key, end_year, end_month
                 })
 
         except Exception as e:
-            print("History read error:", e)
+            pass
 
     return sorted(history, key=lambda x: x["period"])
 
@@ -1050,7 +1041,7 @@ def analyze_skus():
                         product_journey = performance_journey + inventory_journey
 
             except Exception as e:
-                print("Strategy engine failed:", e)
+                pass
 
             return key, {
                 "sku": sku,
@@ -1112,13 +1103,9 @@ def analyze_skus():
                     sku = item.get('sku', 'N/A')
                     product_name = item.get('product_name', 'N/A')
                      # ✅ PRINT REAL ERROR (CRITICAL)
-                    print("THREAD ERROR → SKU:", sku, "| PRODUCT:", product_name)
-                    print("ERROR MESSAGE:", str(e))
 
 
             # ✅ ADD DEBUG PRINTS HERE
-        print("Insights generated:", len(insights))
-        print("Errors:", error_count)
 
         return jsonify({'insights': insights}), 200
 
@@ -2030,7 +2017,6 @@ def get_rolling_12_month_sku_data():
     except jwt.InvalidTokenError:
         return jsonify({'error': 'Invalid token'}), 401
     except Exception as e:
-        current_app.logger.exception("Failed to aggregate rolling 12-month SKU data")
         return jsonify({'error': 'Server error', 'details': str(e)}), 500
 
 
@@ -2261,7 +2247,6 @@ def get_rolling_12_month_cashflow_data():
     except jwt.InvalidTokenError:
         return jsonify({'error': 'Invalid token'}), 401
     except Exception as e:
-        current_app.logger.exception("Failed to aggregate rolling 12-month cash flow data")
         return jsonify({'error': 'Server error', 'details': str(e)}), 500
 
 

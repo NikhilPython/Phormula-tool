@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
@@ -22,7 +21,6 @@ except Exception:  # pragma: no cover - keeps this service importable outside Fl
     current_app = None
     has_app_context = None
 
-logger = logging.getLogger(__name__)
 
 _graph = build_graph()
 
@@ -69,10 +67,8 @@ def _run_with_timeout(
     try:
         return future.result(timeout=timeout_seconds)
     except FutureTimeout:
-        logger.warning("[%s_TIMEOUT] exceeded %.1fs; returning fallback", label, timeout_seconds)
         return default
     except Exception:
-        logger.exception("[%s_FAILED] returning fallback", label)
         return default
 
 
@@ -81,7 +77,7 @@ def _current_flask_app():
         if has_app_context and has_app_context():
             return current_app._get_current_object()
     except Exception:
-        logger.debug("No Flask app context available for AI agent worker", exc_info=True)
+        pass
     return None
 
 
@@ -108,7 +104,6 @@ def _safe_result_copy(result: Dict[str, Any]) -> Dict[str, Any]:
     try:
         return deepcopy(clean_result)
     except Exception:
-        logger.exception("Failed to deep-copy agent result; using shallow runtime-stripped copy")
         return dict(clean_result)
 
 
@@ -676,11 +671,6 @@ def _validate_deterministic_comparison(result: Dict[str, Any]) -> bool:
         "issues": issues[:5],
         "corrected": False,
     }
-    logger.info(
-        "[ANSWER_VALIDATION] status=%s corrected=False reason=deterministic_multi_metric_comparison issues=%s",
-        result["answer_validation"]["status"],
-        issues[:2],
-    )
     return True
 
 
@@ -717,11 +707,6 @@ def _validate_deterministic_table_answer(result: Dict[str, Any]) -> bool:
         "issues": issues,
         "corrected": False,
     }
-    logger.info(
-        "[ANSWER_VALIDATION] status=%s corrected=False reason=deterministic_table_response issues=%s",
-        result["answer_validation"]["status"],
-        issues[:2],
-    )
     return not issues
 
 
@@ -763,10 +748,6 @@ def _validate_deterministic_live_ai_actions(result: Dict[str, Any]) -> bool:
         "issues": [],
         "corrected": cleaned_answer != answer,
     }
-    logger.info(
-        "[ANSWER_VALIDATION] status=passed corrected=%s reason=deterministic_live_ai_actions",
-        cleaned_answer != answer,
-    )
     return True
 
 
@@ -873,14 +854,7 @@ Context JSON:
             "issues": issues,
             "corrected": corrected,
         }
-        logger.info(
-            "[ANSWER_VALIDATION] status=%s corrected=%s issues=%s",
-            result["answer_validation"]["status"],
-            corrected,
-            issues[:2],
-        )
     except Exception as exc:
-        logger.exception("Answer verification failed")
 
         if _is_insufficient_quota_error(exc):
             result["final_response"] = INSUFFICIENT_BALANCE_MESSAGE
@@ -967,7 +941,6 @@ Context JSON:
         response = structured_llm.invoke(prompt)
         return _clean_suggested_questions(response.questions, user_query)
     except Exception:
-        logger.exception("LLM suggested-question generation failed")
         return []
 
 
@@ -1101,7 +1074,7 @@ def run_agent(
             },
         )
     except Exception:
-        logger.exception("Failed to persist agent chat turn")
+        pass
     return {
         "conversation_id": conversation_id,
         "response": result.get("final_response"),

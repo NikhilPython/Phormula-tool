@@ -93,7 +93,7 @@ def get_internal_links(base_url):
                             to_visit.append(full_url)
 
             except Exception as e:
-                print(f"Error crawling {url}: {e}")
+                pass
 
         browser.close()
 
@@ -142,7 +142,7 @@ def analyze_business_website(url=None, ppt_path=None):
             website_text = website_text[:15000]
 
         except Exception as e:
-            print(f"Website extraction error: {e}")
+            pass
 
     # -------- PPT --------
     ppt_text = ""
@@ -152,7 +152,7 @@ def analyze_business_website(url=None, ppt_path=None):
             ppt_text = extract_ppt_text(ppt_path)
             ppt_text = (ppt_text or "")[:5000]
         except Exception as e:
-            print(f"PPT extraction error: {e}")
+            pass
 
     # -------- Combine --------
     combined_text = (website_text + "\n" + ppt_text).strip()

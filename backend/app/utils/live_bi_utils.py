@@ -520,7 +520,7 @@ def fetch_new_skus_from_products_open_date(country: str, sku_keys: set, ref_date
                 new_skus.add(str(sku).strip())
 
         except Exception as e:
-            print(f"[WARN] Failed parsing products.open_date for sku={sku}: {e}")
+            pass
 
     return new_skus
 
@@ -583,7 +583,6 @@ def fetch_user_objective(user_id: int, country: str = None) -> dict:
                 "country": country,
             }).fetchone()
     except Exception as e:
-        print("[WARN] Failed to fetch user objective:", e)
         row = None
 
     # ------------------------------------------------
@@ -926,7 +925,7 @@ def fetch_adsdaily_sku_mtd_ads(
                     ))
                     source_tables.append(table_name)
                 else:
-                    print(f"[WARN] adsdaily table missing: {table_name}")
+                    pass
 
                 month_cursor = (month_cursor.replace(day=28) + timedelta(days=4)).replace(day=1)
 
@@ -937,7 +936,6 @@ def fetch_adsdaily_sku_mtd_ads(
         empty_totals["source_table"] = ", ".join(source_tables)
 
     except Exception as e:
-        print(f"[WARN] failed reading adsdaily tables for {start_date} through {end_date}: {e}")
         return {}, empty_totals
 
     if df is None or df.empty or "sku" not in df.columns:
@@ -1118,10 +1116,6 @@ def fetch_sponsored_brands_spend(
             }).scalar()
         return float(total or 0.0)
     except Exception as e:
-        print(
-            "[WARN] Could not read Sponsored Brands spend "
-            f"for {country_key} from {start_date} through {end_date}: {e}"
-        )
         return None
 
 
@@ -1971,7 +1965,7 @@ def fetch_current_mtd_data(
                 df["product_name"] = df["product_name_from_sku_table"].combine_first(df["product_name"])
                 df.drop(columns=["product_name_from_sku_table"], inplace=True)
     except Exception as e:
-        print("[WARN] Failed to fetch/merge SKU product mapping:", e)
+        pass
 
     # ----------------------------
     # Numeric prep
@@ -2406,7 +2400,6 @@ def fetch_current_ai_values_from_skuwisemonthly(
                 conn,
             )
     except Exception as e:
-        print(f"[WARN] Could not read AI monthly table {table_name}: {e}")
         return [], {}, {}
 
     if df is None or df.empty or "sku" not in df.columns:
@@ -2439,7 +2432,7 @@ def fetch_current_ai_values_from_skuwisemonthly(
 
 
     if not total_row_df.empty:
-        print("[DEBUG] total row total_cm2_profit:", total_row_df.iloc[-1].get("total_cm2_profit"))
+        pass
 
     if sku_df.empty:
         return [], {}, {}
@@ -2875,7 +2868,6 @@ def fetch_previous_cm2_profit_from_skuwisemonthly(
             }
 
         except Exception as e:
-            print(f"[WARN] Failed to fetch previous CM2 from {table_name}:", e)
             continue
 
     return {
@@ -2952,7 +2944,7 @@ def fetch_live_target_context(
        
 
     except Exception as e:
-        print("[WARN] Failed to fetch target_data:", e)
+        pass
 
     # -------------------------------------------------
     # 2) Fallback: previous month TOTAL row net_sales
@@ -3015,7 +3007,6 @@ def fetch_live_target_context(
                     break
 
             except Exception as e:
-                print(f"[WARN] Failed reading fallback target table {table_name}:", e)
                 continue
 
     # -------------------------------------------------
@@ -3519,7 +3510,6 @@ Rules:
         return []
 
     except Exception as e:
-        print("[AI ERROR] Failed to build global journey comparison:", product_name, e)
 
         fallback = []
 
@@ -4055,7 +4045,6 @@ def run_live_prompt_1_5_summary(
         try:
             parsed = json.loads(raw)
         except Exception as parse_error:
-            print("[AI ERROR] Prompt-1.5 raw response was:", raw)
             raise parse_error
 
         summary_text = parsed.get("summary_text", "")
@@ -4070,7 +4059,6 @@ def run_live_prompt_1_5_summary(
         }
 
     except Exception as e:
-        print("[AI ERROR] Prompt-1.5 summary failed:", e)
         return {
             "summary_text": "",
             "metric_bullets": [],
@@ -4126,7 +4114,6 @@ def run_inventory_ai_summary(inventory_summary: dict) -> dict:
 #                 conn,
 #             )
 #     except Exception as e:
-#         print(f"[WARN] Could not read CM2 from {table}: {e}")
 #         return {}, {
 #             "ads_spend": 0.0,
 #             "cm2_profit": 0.0,
@@ -4268,7 +4255,6 @@ def fetch_skuwisemonthly_ads_cm2_by_month(
                 ).scalar()
 
                 if not exists:
-                    print(f"[WARN] CM2 table not found: {table_name}")
                     continue
 
                 df = pd.read_sql(
@@ -4277,11 +4263,10 @@ def fetch_skuwisemonthly_ads_cm2_by_month(
                 )
 
                 table = table_name
-                print(f"[INFO] CM2 table used: {table}")
                 break
 
     except Exception as e:
-        print(f"[WARN] Could not read CM2 tables {candidate_tables}: {e}")
+        pass
 
     if df is None or df.empty or "sku" not in df.columns:
         return {}, {
@@ -4512,7 +4497,6 @@ def fetch_current_inventory_snapshot(
                     conn,
                 )
         except Exception as e:
-            print(f"[WARN] Could not read frontend inventory table {table}: {e}")
             continue
 
         if df is None or df.empty:
@@ -5063,7 +5047,6 @@ def build_ai_summary(
                 month=int(current_month),
             )
         except Exception as e:
-            print("[WARN] Frontend inventory enrichment failed:", e)
             frontend_inventory_sku_map = {}
             frontend_inventory_totals = {
                 "available_total": 0.0,
@@ -5092,7 +5075,6 @@ def build_ai_summary(
             
 
         except Exception as e:
-            print("[WARN] Ads/CM2 enrichment failed:", e)
 
             curr_ads_sku_map = {}
             curr_ads_monthly_totals = {
@@ -5759,7 +5741,6 @@ def fetch_inventory_policy_context(user_id: int, country: str) -> dict:
                 "country": str(country or "").strip().lower(),
             }).mappings().first()
     except Exception as exc:
-        print("[WARN] Failed to fetch inventory policy context:", exc)
         row = None
 
     if not row:
@@ -6288,14 +6269,6 @@ def generate_live_insight(item, country, prev_label, curr_label, user_id, month2
 
         country_key = COUNTRY_MAP.get(country_key, country_key)
 
-        # print("[LIVE INSIGHT START]", {
-        #     "input_country": country,
-        #     "country_key": country_key,
-        #     "sku": sku,
-        #     "product_name": product_name,
-        #     "key": key,
-        #     "user_id": user_id,
-        # })
 
         # -------------------------------------------------
         # Resolve latest month for strategy engine
@@ -6421,13 +6394,6 @@ def generate_live_insight(item, country, prev_label, curr_label, user_id, month2
                 or {}
             )
 
-            # print("[COUNTRY SKU ACTIONS]", {
-            #     "country_key": country_key,
-            #     "key": key,
-            #     "sku_actions_type": type(sku_actions).__name__,
-            #     "sku_action_keys": list(sku_actions.keys())[:20] if isinstance(sku_actions, dict) else None,
-            #     "has_exact_key": key in sku_actions if isinstance(sku_actions, dict) else False,
-            # })
 
             sku_block = sku_actions.get(key) or {}
 
@@ -6460,15 +6426,6 @@ def generate_live_insight(item, country, prev_label, curr_label, user_id, month2
                         sku_block = block
                         break
 
-            # print("[COUNTRY SKU MATCH]", {
-            #     "country_key": country_key,
-            #     "requested_key": key,
-            #     "requested_product_name": product_name,
-            #     "matched": bool(sku_block),
-            #     "matched_sku": sku_block.get("sku") if isinstance(sku_block, dict) else None,
-            #     "matched_product_name": sku_block.get("product_name") if isinstance(sku_block, dict) else None,
-            #     "sku_block_keys": list(sku_block.keys()) if isinstance(sku_block, dict) else None,
-            # })
 
             recommendation = sku_block.get("recommendation")
             inventory_recommendation = sku_block.get("inventory_recommendation")
@@ -6489,9 +6446,7 @@ def generate_live_insight(item, country, prev_label, curr_label, user_id, month2
             product_journey = performance_journey + inventory_journey
 
     except Exception as e:
-        import traceback
-        # print("[LIVE STRATEGY ENGINE ERROR]", e)
-        traceback.print_exc()
+        pass
 
 
     return key, {

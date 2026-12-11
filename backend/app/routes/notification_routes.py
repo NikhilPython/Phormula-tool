@@ -30,7 +30,6 @@ def table_exists(engine, table_name: str) -> bool:
     try:
         return inspect(engine).has_table(table_name)
     except Exception as e:
-        print(f"[WARN] table_exists failed for {table_name}: {e}")
         return False
 
 
@@ -71,7 +70,6 @@ def load_current_inventory_coverage_df(user_id: int, country: str, month: str = 
         return df, table_name
 
     except Exception as e:
-        print(f"[ERROR] failed loading current inventory table {table_name}: {e}")
         return pd.DataFrame(), table_name
 
 
@@ -516,7 +514,6 @@ def notification():
 
     except Exception as e:
         db.session.rollback()
-        print(f"[ERROR] /notification failed: {e}")
         return jsonify({
             "success": False,
             "error": str(e)

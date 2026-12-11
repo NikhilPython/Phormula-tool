@@ -34,9 +34,8 @@ def test_send_email():
     
     try:
         mail.send(msg)
-        print("Test email sent successfully.")
     except Exception as e:
-        print(f"Failed to send test email: {e}")
+        pass
 
 def _welcome_shell(title: str, body_html: str, *, heading: str = "Welcome to Phormula") -> str:
     """Shared Phormula transactional-email shell."""
@@ -1239,13 +1238,11 @@ def send_live_bi_email(
     user_name=None,
     dashboard_recap=None,
 ):
-    import traceback
     import html
     import re
     import math
 
     if not to_email:
-        print("[WARN] No email provided.")
         return False
 
     # Server P&L context is available for automatic emails as well as manual ones.
@@ -2245,8 +2242,6 @@ def send_live_bi_email(
                     try:
                         rendered.append(render_sku_card(card, idx))
                     except Exception as e:
-                        print(f"[WARN] render_sku_card failed idx={idx}: {e}")
-                        traceback.print_exc()
                         sku_fallback = card.get("sku") if isinstance(card, dict) else "Unknown"
                         action_fallback = card.get("action_text") if isinstance(card, dict) else str(card)
                         rendered.append(render_simple_action_card(sku_fallback, action_fallback))
@@ -2281,8 +2276,6 @@ def send_live_bi_email(
             sku_section_html = _fallback_section_html()
 
     except Exception as e:
-        print("[WARN] Failed building SKU section:", e)
-        traceback.print_exc()
         sku_section_html = _fallback_section_html()
 
     # ---------------------------
@@ -2759,17 +2752,12 @@ def send_live_bi_email(
 
     try:
         send_with_connection_retry(mail, msg)
-        print(f"[INFO] Live BI email sent to {to_email}")
         return True
     except smtplib.SMTPAuthenticationError:
-        print("[ERROR] Live BI email authentication failed. Check MAIL_DEFAULT_SENDER and the mail provider's app password or SMTP credentials.")
         return False
     except smtplib.SMTPServerDisconnected:
-        print("[ERROR] Live BI mail server disconnected; delivery was not confirmed. Check SMTP access, credentials, and the configured TLS/SSL port.")
         return False
     except Exception as e:
-        print(f"[ERROR] Email send failed: {e}")
-        traceback.print_exc()
         return False
 
 
@@ -2795,7 +2783,6 @@ def has_recent_bi_email(user_id: int, country: str, hours: int = 24) -> bool:
 
     except SQLAlchemyError as e:
         # Fail-safe: if DB has an issue, do NOT spam.
-        print(f"[WARN] has_recent_bi_email DB error (fail-safe=True): {e}")
         return True
 
 
@@ -2823,7 +2810,6 @@ def mark_bi_email_sent(user_id: int, country: str) -> None:
 
     except SQLAlchemyError as e:
         db.session.rollback()
-        print(f"[WARN] mark_bi_email_sent DB error: {e}")
 
 
 
@@ -2844,7 +2830,6 @@ def get_user_email_and_name_by_id(user_id: int):
             row = conn.execute(query, {"uid": user_id}).fetchone()
 
         if not row:
-            print(f"[WARN] No user found with id={user_id}")
             return None, None
 
         user_email = row[0] if isinstance(row, tuple) else row.email
@@ -2853,7 +2838,6 @@ def get_user_email_and_name_by_id(user_id: int):
         return user_email, (user_name or "there").strip()
 
     except Exception as e:
-        print(f"[ERROR] Failed to fetch user email/name for id={user_id}: {e}")
         return None, None
 
 
@@ -2868,7 +2852,6 @@ def get_user_brand_name_by_id(user_id: int):
         value = row[0] if isinstance(row, tuple) else row.brand_name
         return (value or "").strip() or None
     except Exception as e:
-        print(f"[WARN] Failed to fetch brand name for id={user_id}: {e}")
         return None
 
 
@@ -3360,12 +3343,10 @@ def send_daily_inventory_alert_email(
     dashboard_base_url: str = "https://phormula.io",
 ) -> bool:
     """Send a country-specific inventory action email with stock and transit context."""
-    import traceback
     import math
     import pandas as pd
 
     if not to_email:
-        print("[WARN] Daily inventory alert skipped because recipient email is missing.")
         return False
 
     country = str(country or "").strip().lower()
@@ -3416,7 +3397,6 @@ def send_daily_inventory_alert_email(
                 "stock_unit_weeks": safe_float(row.get("stock_unit_weeks")),
             }
         except Exception as exc:
-            print(f"[WARN] Could not load inventory policy for daily email: {exc}")
             return defaults
 
     def load_latest_inventory_rows(user_id):
@@ -3453,7 +3433,6 @@ def send_daily_inventory_alert_email(
                 engine_hist,
             )
         except Exception as exc:
-            print(f"[WARN] Could not load current inventory for daily email: {exc}")
             return {}
 
         if df.empty:
@@ -3689,10 +3668,7 @@ def send_daily_inventory_alert_email(
 
     try:
         mail.send(msg)
-        print(f"[INFO] {country_label} inventory action email sent to {to_email}")
         return True
     except Exception as exc:
-        print(f"[ERROR] {country_label} inventory action email failed for {to_email}: {exc}")
-        traceback.print_exc()
         return False
 

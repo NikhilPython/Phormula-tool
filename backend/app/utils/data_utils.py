@@ -71,7 +71,6 @@ def _inventory_sheet_only_bytes(file_bytes):
         output.seek(0)
         return output.getvalue()
     except Exception as exc:
-        print(f"[EMAIL][WARN] Could not build inventory-only attachment: {exc}")
         return file_bytes.tobytes() if isinstance(file_bytes, memoryview) else file_bytes
 
 def _guess_kind_from_filename(file_name: str) -> str:
@@ -307,10 +306,8 @@ def send_forecast_email(user_id, file_name, month, year, *, country=None):
         msg.attach(file_name, content_type, attachment_data)
 
         mail.send(msg)
-        print(f"✅ Forecast email sent to {user_email} (attached from DB: {file_name})")
 
     except Exception as e:
-        print(f"Failed to send forecast email: {e}")
         raise
     
 def generate_pnl_report(year: int, month: str) -> dict:
@@ -382,10 +379,8 @@ The Phormula Team
         msg.attach(file_name, content_type, stored.data)
 
         mail.send(msg)
-        print(f"✅ PnL email sent to {user_email} (attached from DB: {file_name})")
 
     except Exception as e:
-        print(f"Failed to send pnl forecast email: {e}")
         raise
 
 

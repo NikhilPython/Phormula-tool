@@ -4,13 +4,11 @@ from datetime import datetime, timezone
 from collections import Counter
 from hashlib import sha256
 from io import BytesIO
-import logging
 import re
 
 import pandas as pd
 from sqlalchemy import Column, DateTime, Integer, MetaData, Numeric, Table, Text, inspect, text
 
-logger = logging.getLogger(__name__)
 
 
 def complete_inventory_table_name(user_id, country):
@@ -227,8 +225,6 @@ def save_complete_inventory(engine, user_id, country, month, year, rows, master=
                     if isinstance(value, str) and value.strip() in {"", "-"}:
                         record[column.name] = None
         conn.execute(table.insert(), records)
-    logger.info("Saved complete inventory: table=%s period=%04d-%02d rows=%d",
-                table_name, period.year, period.month, len(rows))
     return {"table_name": table_name, "record_count": len(rows)}
 
 
