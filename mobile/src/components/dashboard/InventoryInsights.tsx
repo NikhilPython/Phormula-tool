@@ -4,7 +4,7 @@ import Svg, { Circle, ClipPath, Defs, G, Path, Rect, Text as SvgText } from "rea
 import { Ionicons } from "@expo/vector-icons";
 import { Text } from "../typography";
 import Heading from "../ui/Heading";
-import Loader from "../ui/Loader";
+import ViewportLoader from "../ui/ViewportLoader";
 import SegmentedToggle from "../ui/SegmentedToggle";
 import { COLORS } from "../../constants/colors";
 import { API_BASE_URL } from "../../constants/config";
@@ -205,7 +205,7 @@ export default function InventoryInsights({ token, view, globalCountry, onGlobal
       }
     },
   })).current;
-  if (loading) return <View style={styles.loading}><Loader size={56} label="Loading Inventory Insights…" /></View>;
+  if (loading) return <ViewportLoader size={150} label="Loading Inventory Insights…" />;
   if (error) return <Card title="Unable to Load Inventory Insights"><Text style={styles.muted}>{error}</Text></Card>;
   if (!response) return <Card title="Inventory Insights"><Text style={styles.muted}>No inventory insights found for this period.</Text></Card>;
   const visibleMonthSpan = (pointCount - 1) / trendZoom + 1;

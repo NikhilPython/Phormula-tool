@@ -14,7 +14,7 @@ type LoaderProps = {
 
 /** Mobile version of the web Loader, using its public infinityNew.gif asset. */
 export default function Loader({
-  size = 80,
+  size = 120,
   label = "Loading…",
   transparent = true,
   fullscreen = false,

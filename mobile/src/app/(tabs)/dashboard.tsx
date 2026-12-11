@@ -794,7 +794,7 @@ export default function DashboardScreen() {
     const [selectedStartDay, setSelectedStartDay] = useState<number | null>(null);
     const [selectedEndDay, setSelectedEndDay] = useState<number | null>(null);
     const [globalMtdView, setGlobalMtdView] = useState<"global" | "uk" | "us">("global");
-    const [activeDashboardTab, setActiveDashboardTab] = useState<"Business Analysis" | "MTD Sales" | "P&L Breakdown" | "Inventory Insights">("MTD Sales");
+    const [activeDashboardTab, setActiveDashboardTab] = useState<"Business Analysis" | "MTD Sales" | "P&L Breakdown" | "Inventory Insights">("Business Analysis");
     const activeDashboardTabRef = useRef(activeDashboardTab);
     activeDashboardTabRef.current = activeDashboardTab;
     const dashboardPageTranslateX = useRef(new Animated.Value(0)).current;
@@ -1075,7 +1075,7 @@ export default function DashboardScreen() {
                     </View>
                 </View>
 
-                <View style={styles.dashboardTabSelector}>
+                {/* <View style={styles.dashboardTabSelector}>
                     <SegmentedToggle
                         value={activeDashboardTab}
                         options={[
@@ -1086,7 +1086,7 @@ export default function DashboardScreen() {
                         ]}
                         onChange={setActiveDashboardTab}
                     />
-                </View>
+                </View> */}
 
                 <View style={{ width: "100%", overflow: "hidden" }} {...dashboardSwipeResponder.panHandlers}>
                 <Animated.View style={{ width: "100%", transform: [{ translateX: dashboardPageTranslateX }] }}>

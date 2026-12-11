@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons, MaterialIcons } from "@expo/vector-icons";
 import { COLORS } from "../../constants/colors";
 import { SidebarDrawerProvider } from "../../components/navigation/SidebarDrawerContext";
-import Loader from "../../components/ui/Loader";
+import ViewportLoader from "../../components/ui/ViewportLoader";
 
 import {
   WalletIcon,
@@ -100,7 +100,7 @@ export default function TabsLayout() {
   const { token, loading } = useAuth();
 
   if (loading) {
-    return <Loader fullscreen label="Loading your dashboard…" />;
+    return <ViewportLoader label="Loading your dashboard…" />;
   }
 
   if (!token) {

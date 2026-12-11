@@ -3,7 +3,7 @@ import { ActivityIndicator, StyleSheet, View } from "react-native";
 import Svg, { Circle, Polygon, Polyline } from "react-native-svg";
 import { Text } from "../typography";
 import Heading from "../ui/Heading";
-import Loader from "../ui/Loader";
+import ViewportLoader from "../ui/ViewportLoader";
 import SegmentedToggle from "../ui/SegmentedToggle";
 import { COLORS } from "../../constants/colors";
 import { API_BASE_URL } from "../../constants/config";
@@ -357,7 +357,7 @@ export default function BusinessAnalysis({ token, view, response, loading, compa
     ];
   }, [response, comparisonPeriod, view, scope, ageSummary, currentInventory, month, year, globalMtdTacos]);
 
-  if (loading && !response) return <View style={styles.loading}><Loader size={58} label="Loading Business Analysis…" /></View>;
+  if (loading && !response) return <ViewportLoader size={150} label="Loading Business Analysis…" />;
   if (!response) return <View style={styles.empty}><Text style={styles.emptyTitle}>Business Analysis data is not available yet</Text></View>;
   const currency = currencyFor(view, scope);
 
@@ -392,7 +392,6 @@ const styles = StyleSheet.create({
   metricValues: { flex: 1, minWidth: 0, justifyContent: "flex-end" },
   metricValue: { color: COLORS.darkText, fontSize: 16, lineHeight: 21, fontWeight: "700", letterSpacing: -0.4 },
   metricDelta: { fontSize: 9, lineHeight: 13, fontWeight: "700", marginTop: 3 },
-  loading: { minHeight: 220, alignItems: "center", justifyContent: "center" },
   empty: { marginTop: 12, minHeight: 120, alignItems: "center", justifyContent: "center", padding: 20, borderRadius: 14, borderWidth: 1, borderStyle: "dashed", borderColor: "#B8D7EE", backgroundColor: "#F6FAFD" },
   emptyTitle: { color: "#17304F", fontSize: 13, fontWeight: "700", textAlign: "center" },
 });
