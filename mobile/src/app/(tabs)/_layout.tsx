@@ -39,6 +39,7 @@ const ICON_COMPONENTS: Record<string, React.ComponentType<{ color?: string; size
 function CustomTabBar({ state }: any) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const visibleRoutes = state.routes;
 
   return (
     <View
@@ -46,8 +47,8 @@ function CustomTabBar({ state }: any) {
       style={[styles.wrapper, { bottom: Math.max(insets.bottom, 16) }]}
     >
       <View style={styles.tabBarContainer}>
-        {state.routes.map((route: any, index: number) => {
-          const isFocused = state.index === index;
+        {visibleRoutes.map((route: any) => {
+          const isFocused = state.routes[state.index]?.key === route.key;
 
           const onPress = () => {
             if (!isFocused) {

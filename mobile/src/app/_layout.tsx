@@ -36,6 +36,7 @@ function AppShell({ fontsReady }: { fontsReady: boolean }) {
         <Stack.Screen name="index" />
         <Stack.Screen name="(auth)" />
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="account-settings" />
       </Stack>
       <Modal
         visible={showSplash}

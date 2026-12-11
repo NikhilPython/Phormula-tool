@@ -1,11 +1,15 @@
 import { View, StyleSheet, TouchableOpacity } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { Text } from "../../components/typography";
 import Heading from "../../components/ui/Heading";
 import { useAuth } from "../../services/auth/AuthContext";
+import { useUserProfile } from "../../services/auth/useUserProfile";
 import { useRouter } from "expo-router";
+import { COLORS } from "../../constants/colors";
 
 export default function AccountScreen() {
   const { user, signOut } = useAuth();
+  const profile = useUserProfile();
   const router = useRouter();
 
   const handleLogout = async () => {
@@ -16,18 +20,38 @@ export default function AccountScreen() {
   return (
     <View style={styles.container}>
       <Heading variant="title" style={styles.title}>Account</Heading>
-      <Text style={styles.subtitle}>{user?.member_name || "User"}</Text>
-      
+      <Text style={styles.subtitle}>{profile?.name || user?.member_name || "User"}</Text>
+
+      <TouchableOpacity
+        accessibilityRole="button"
+        style={styles.settingsCard}
+        onPress={() => router.push("/account-settings" as any)}
+        activeOpacity={0.8}
+      >
+        <View style={styles.settingsIcon}><Ionicons name="person-outline" size={22} color={COLORS.green} /></View>
+        <View style={styles.settingsCopy}>
+          <Text style={styles.settingsTitle}>Account Settings</Text>
+          <Text style={styles.settingsSubtitle}>Manage your profile, company, subscription and integrations</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={20} color={COLORS.mutedText} />
+      </TouchableOpacity>
+
       <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
         <Text style={styles.logoutText}>Sign Out</Text>
       </TouchableOpacity>
     </View>
   );
 }
+
 const styles = StyleSheet.create({
-  container: { flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: "#F7F9F8" },
-  title: { marginBottom: 8 },
-  subtitle: { fontSize: 16, color: "#7B8580", marginBottom: 30 },
-  logoutBtn: { padding: 15, borderRadius: 10, borderWidth: 1, borderColor: "#5EA68E", width: "80%", alignItems: "center" },
-  logoutText: { color: "#5EA68E", fontWeight: "bold" },
+  container: { flex: 1, padding: 20, backgroundColor: COLORS.bgApp },
+  title: { marginTop: 24, marginBottom: 8 },
+  subtitle: { fontSize: 16, color: COLORS.mutedText, marginBottom: 24 },
+  settingsCard: { flexDirection: "row", alignItems: "center", gap: 14, padding: 16, borderRadius: 16, borderWidth: 1, borderColor: COLORS.lightGray, backgroundColor: COLORS.bgCard },
+  settingsIcon: { width: 46, height: 46, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: "#EAF5F0" },
+  settingsCopy: { flex: 1, gap: 4 },
+  settingsTitle: { color: COLORS.darkText, fontSize: 16, fontWeight: "700" },
+  settingsSubtitle: { color: COLORS.mutedText, fontSize: 12, lineHeight: 17 },
+  logoutBtn: { marginTop: 24, padding: 15, borderRadius: 12, borderWidth: 1, borderColor: COLORS.green, alignItems: "center", backgroundColor: COLORS.bgCard },
+  logoutText: { color: COLORS.green, fontWeight: "700" },
 });
