@@ -38,7 +38,31 @@ const currencyFor = (view: MtdView, scope: MtdView) => {
   return scope === "uk" ? "GBP" : scope === "ca" ? "CAD" : "USD";
 };
 const percentChange = (current: number, previous?: number) => previous == null || previous === 0 ? null : ((current - previous) / Math.abs(previous)) * 100;
-const monthNumber = (value: string) => new Date(`${value} 1, 2000`).getMonth() + 1;
+const MONTH_NAMES = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+const monthNumber = (value: string) => {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  if (!normalized) return 0;
+  const index = MONTH_NAMES.findIndex((name) => name.startsWith(normalized.slice(0, 3)));
+  return index < 0 ? 0 : index + 1;
+};
+
+function rawTotalRow(rows: unknown) {
+  if (!Array.isArray(rows)) return undefined;
+  return rows.find((row: any) => {
+    const sku = String(row?.sku ?? "").trim().toUpperCase();
+    const name = String(row?.product_name ?? "").trim().toLowerCase();
+    return row?.isTotal || sku === "TOTAL" || sku === "GRAND_TOTAL" || name === "total" || name === "grand total";
+  });
+}
+
+function feeValue(row: any) {
+  return row?.platform_fee ?? row?.platformfeenew ?? row?.other_transactions ?? row?.other;
+}
+
+function firstNumber(...values: unknown[]) {
+  const value = values.find((candidate) => candidate !== null && candidate !== undefined && candidate !== "");
+  return value === undefined ? undefined : n(value);
+}
 function formatValue(value: number, type: MetricCard["format"], currency: string) {
   if (type === "percent") return `${value.toFixed(2)}%`;
   if (type === "number") return new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(value);
@@ -88,28 +112,58 @@ function AnalysisCard({ item, currency }: { item: MetricCard; currency: string }
 
 export default function BusinessAnalysis({ token, view, globalCountry, onGlobalCountryChange, response, loading, comparisonPeriod, onComparisonPeriodChange }: Props) {
   const scope: MtdView = view === "global" ? globalCountry : view;
-  const [ageSummary, setAgeSummary] = useState<any>(null);
+  const [ageSummary, setAgeSummary] = useState<any[]>([]);
+  const [currentInventory, setCurrentInventory] = useState<any>(null);
   const [ageLoading, setAgeLoading] = useState(false);
   const period = response?.countryPeriods?.[scope] ?? { monthName: response?.monthName ?? "", year: response?.year ?? new Date().getFullYear() };
   const month = period.monthName || response?.monthName || "";
   const year = period.year || response?.year || new Date().getFullYear();
 
   useEffect(() => {
-    if (!token || !month) { setAgeSummary(null); return; }
+    const currentMonth = monthNumber(month);
+    const currentYear = Number(year);
+    if (!token || !currentMonth || !Number.isFinite(currentYear)) {
+      setAgeSummary([]);
+      setCurrentInventory(null);
+      setAgeLoading(false);
+      return;
+    }
     const controller = new AbortController();
     let active = true;
     setAgeLoading(true);
-    const url = new URL(`${API_BASE_URL}/inventory_current_age_summary`);
-    url.searchParams.set("country_key", view === "global" ? "global" : view);
-    url.searchParams.set("month_name", month.toLowerCase());
-    url.searchParams.set("year", String(year));
-    fetch(url.toString(), { headers: { Accept: "application/json", Authorization: `Bearer ${token}` }, signal: controller.signal })
-      .then(async (res) => {
-        const json = await res.json().catch(() => null);
-        if (!res.ok || json?.success === false) throw new Error(json?.message || json?.error || "Could not load ageing summary.");
-        if (active) setAgeSummary(json);
+    const fetchInventory = async (path: string, monthName = month, monthYear = year) => {
+      const url = new URL(`${API_BASE_URL}${path}`);
+      url.searchParams.set("country_key", view === "global" ? "global" : view);
+      url.searchParams.set("month_name", monthName.toLowerCase());
+      url.searchParams.set("year", String(monthYear));
+      if (path === "/inventory_current") url.searchParams.set("sales_window", "last30days");
+      const res = await fetch(url.toString(), { headers: { Accept: "application/json", Authorization: `Bearer ${token}` }, signal: controller.signal });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || json?.success === false) throw new Error(json?.message || json?.error || "Could not load inventory summary.");
+      return json;
+    };
+    const currentMonthIndex = currentMonth - 1;
+    const agePeriods = Array.from({ length: 6 }, (_, index) => {
+      const date = new Date(Date.UTC(currentYear, currentMonthIndex - (5 - index), 1));
+      return {
+        monthName: MONTH_NAMES[date.getUTCMonth()],
+        year: date.getUTCFullYear(),
+      };
+    });
+    Promise.all([
+      Promise.allSettled(agePeriods.map((period) => fetchInventory("/inventory_current_age_summary", period.monthName, period.year)))
+        .then((results) => results.flatMap((result) => result.status === "fulfilled" ? [result.value] : [])),
+      fetchInventory("/inventory_current").catch(() => null),
+    ])
+      .then(([ageResponses, inventory]) => {
+        if (active) {
+          setAgeSummary(ageResponses);
+          setCurrentInventory(inventory);
+        }
       })
-      .catch(() => { if (active && !controller.signal.aborted) setAgeSummary(null); })
+      .catch(() => {
+        if (active && !controller.signal.aborted) { setAgeSummary([]); setCurrentInventory(null); }
+      })
       .finally(() => { if (active) setAgeLoading(false); });
     return () => { active = false; controller.abort(); };
   }, [token, view, month, year]);
@@ -121,19 +175,106 @@ export default function BusinessAnalysis({ token, view, globalCountry, onGlobalC
       : mapMtdDashboard(scope, response);
     const pnl = mapPnlDashboard(response, view, scope, comparisonPeriod);
     const dashboardCard = (label: string) => dashboard.cards.find((item) => item.label === label);
-    const currentTotal = pnl.rows.find((row) => row.isTotal) ?? pnl.rows[pnl.rows.length - 1];
-    const previousTotal = pnl.previousRows.find((row) => row.isTotal)
-      ?? pnl.previousRows[pnl.previousRows.length - 1];
+    const currentTotal = pnl.rows.find((row) => row.isTotal);
+    const previousTotal = pnl.previousRows.find((row) => row.isTotal);
     const ageCountry = view === "global" ? scope : view;
-    const age = ageSummary?.country_results?.[ageCountry] ?? ageSummary;
-    const summaries = Array.isArray(age?.month_summary) ? age.month_summary : [];
+    const inventory = currentInventory?.country_results?.[ageCountry] ?? currentInventory;
+    const ageResponses = ageSummary.flatMap((result) => {
+      if (result?.country_results && typeof result.country_results === "object") {
+        return view === "global" && scope === "global"
+          ? Object.values(result.country_results)
+          : [result.country_results[ageCountry]].filter(Boolean);
+      }
+      return [result];
+    });
+    const summaries = ageResponses.flatMap((result: any) => Array.isArray(result?.month_summary) ? result.month_summary : []);
     const currentMonthNumber = monthNumber(month);
-    const currentAge = summaries.find((row: any) => Number(row?.month_number) === currentMonthNumber && Number(row?.year) === Number(year));
     const previousDate = new Date(Date.UTC(Number(year), currentMonthNumber - 2, 1));
-    const previousAge = summaries.find((row: any) => Number(row?.month_number) === previousDate.getUTCMonth() + 1 && Number(row?.year) === previousDate.getUTCFullYear());
     const ageTotal = (row: any) => row?.totals
       ? n(row.totals["inv-age-181-to-270-days"]) + n(row.totals["inv-age-271-to-365-days"]) + n(row.totals["inv-age-365-plus-days"])
       : undefined;
+    const ageTotalForPeriod = (targetMonth: number, targetYear: number) => {
+      const matching = summaries.filter((row: any) => Number(row?.month_number) === targetMonth && Number(row?.year) === targetYear);
+      return matching.length ? matching.reduce((sum: number, row: any) => sum + (ageTotal(row) ?? 0), 0) : undefined;
+    };
+    const currentInventorySources = view === "global" && scope === "global" && currentInventory?.country_results
+      ? Object.values(currentInventory.country_results)
+      : [inventory];
+    const currentAgeTotal = ageTotalForPeriod(currentMonthNumber, Number(year))
+      ?? currentInventorySources.reduce((sum: number, source: any) => {
+        const columns = source?.inventory_age_summary?.columns ?? {};
+        return sum + n(columns["inv-age-181-to-270-days"]?.total)
+          + n(columns["inv-age-271-to-365-days"]?.total)
+          + n(columns["inv-age-365-plus-days"]?.total);
+      }, 0);
+    const previousAgeTotal = ageTotalForPeriod(previousDate.getUTCMonth() + 1, previousDate.getUTCFullYear());
+
+    const transactions = response.transactions ?? {};
+    const last30 = response.last30Bi ?? {};
+    const currentRawRows = comparisonPeriod === "last30"
+      ? (scope === "global"
+        ? last30.skuwise_items_global ?? last30.skuwise_items
+        : last30[`skuwise_items_${scope}`] ?? (view === "global" ? undefined : last30.skuwise_items))
+      : (view === "global"
+        ? transactions[`skuwise_items_${scope}`] ?? (scope === "global" ? transactions.skuwise_items_global ?? transactions.skuwise_items : undefined)
+        : transactions[`skuwise_items_${view}`] ?? transactions.skuwise_items);
+    const currentRawTotal = rawTotalRow(currentRawRows);
+    const previousRawRows = comparisonPeriod === "last30"
+      ? (scope === "global"
+        ? last30.previous_skuwise_items_global ?? last30.previous_skuwise_items
+        : last30[`previous_skuwise_items_${scope}`] ?? (view === "global" ? undefined : last30.previous_skuwise_items))
+      : view === "global"
+        ? (response.previousSkuwiseGlobalData?.[`skuwise_items_${scope}`] ?? (scope === "global" ? response.previousSkuwiseGlobalData?.skuwise_items_global : undefined))
+        : transactions.previous_period?.sku_metrics;
+    const previousRawTotal = rawTotalRow(previousRawRows);
+    const last30Aligned = last30[`aligned_totals_${scope}`] ?? last30.aligned_totals ?? {};
+    const previousSnapshot = response.previousSkuwiseGlobalData ?? {};
+    const previousAligned = {
+      ...(previousSnapshot.aligned_totals_global ?? {}),
+      ...(previousSnapshot[`aligned_totals_${scope}`] ?? {}),
+    };
+    const previousDerived = {
+      ...(previousSnapshot.derived_totals_global ?? {}),
+      ...(previousSnapshot[`derived_totals_${scope}`] ?? {}),
+    };
+    const previousPeriodTotals = transactions.previous_period?.totals ?? {};
+    const currentSummaryTotals = transactions.totals ?? {};
+    const currentDerivedTotals = transactions.derived_totals ?? {};
+    const exchangeRate = n(transactions.conversion?.rate ?? transactions.skuwise_tables?.uk?.conversion_rate);
+    const feeMultiplier = view === "global" && scope === "uk" && comparisonPeriod === "last30" && exchangeRate > 0 ? exchangeRate : 1;
+    const currentFeeFallback = firstNumber(
+      comparisonPeriod === "last30"
+        ? last30.last30_totals?.platform_fee ?? last30Aligned.total_current_platform_fees
+        : currentSummaryTotals.platform_fee ?? currentDerivedTotals.platform_fee,
+    );
+    const currentFeeRaw = feeValue(currentRawTotal);
+    const currentFee = currentFeeRaw != null
+      ? Math.abs(n(currentFeeRaw)) * feeMultiplier
+      : currentFeeFallback != null
+        ? Math.abs(currentFeeFallback) * feeMultiplier
+        : Math.abs(currentTotal?.platform_fee ?? 0);
+    // DashboardClient keeps the Business Analysis previous Amazon Charges
+    // mapping on the prior-period totals even while its current period is Last 30 days.
+    const previousFeeFallback = view === "global"
+      ? firstNumber(
+        previousAligned.total_previous_platform_fees,
+        previousDerived.platform_fee,
+        previousDerived.platformfeenew,
+        feeValue(previousTotal),
+      )
+      : firstNumber(
+        previousPeriodTotals.platform_fee,
+        previousPeriodTotals.platformfeenew,
+        previousPeriodTotals.other_transactions,
+        previousPeriodTotals.other,
+      );
+    const previousFeeRaw = feeValue(previousRawTotal);
+    const previousFeeBase = firstNumber(previousFeeFallback, previousFeeRaw);
+    const previousFee = previousFeeBase != null
+      ? Math.abs(previousFeeBase)
+        : previousTotal?.platform_fee == null
+          ? undefined
+          : Math.abs(previousTotal.platform_fee);
     const card = (label: string) => dashboardCard(label);
     const tacos = card("TACoS");
     const promotions = card("Promotions");
@@ -143,11 +284,11 @@ export default function BusinessAnalysis({ token, view, globalCountry, onGlobalC
       { key: "asp", title: "ASP", category: "Revenue & Demand", value: card("ASP")?.current ?? 0, previous: card("ASP")?.previous, format: "currency" as const },
       { key: "cm2Profit", title: "CM2 Profit", category: "Profitability", value: card("CM2 Profit")?.current ?? 0, previous: card("CM2 Profit")?.previous, format: "currencyWhole" as const },
       { key: "tacos", title: "TACoS", category: "Advertising & Promotion", value: tacos?.current ?? 0, previous: tacos?.previous, format: "percent" as const, inverse: true },
-      { key: "agedInventory180Plus", title: "Ageing Inventory 180+", category: "Inventory & Dispatch", value: ageTotal(currentAge) ?? 0, previous: ageTotal(previousAge), format: "number" as const, inverse: true },
-      { key: "platformFee", title: "Amazon Charges", category: "Amazon Fees & Charges", value: Math.abs(currentTotal?.platform_fee ?? 0), previous: previousTotal ? Math.abs(previousTotal.platform_fee) : undefined, format: "currency" as const, inverse: true },
+      { key: "agedInventory180Plus", title: "Ageing Inventory 180+", category: "Inventory & Dispatch", value: currentAgeTotal, previous: previousAgeTotal, format: "number" as const, inverse: true },
+      { key: "platformFee", title: "Amazon Charges", category: "Amazon Fees & Charges", value: currentFee, previous: previousFee, format: "currency" as const, inverse: true },
       { key: "promotionalRebates", title: "Promotional Rebate", category: "Advertising & Promotion", value: Math.abs(promotions?.current ?? 0), previous: promotions?.previous == null ? undefined : Math.abs(promotions.previous), format: "currencyWhole" as const, inverse: true },
     ];
-  }, [response, comparisonPeriod, view, scope, ageSummary, month, year]);
+  }, [response, comparisonPeriod, view, scope, ageSummary, currentInventory, month, year]);
 
   if (loading && !response) return <View style={styles.loading}><Loader size={58} label="Loading Business Analysis…" /></View>;
   if (!response) return <View style={styles.empty}><Text style={styles.emptyTitle}>Business Analysis data is not available yet</Text></View>;
