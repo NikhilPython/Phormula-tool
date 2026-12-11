@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
-import Svg, { Circle, Path } from "react-native-svg";
+import Svg, { Circle, Polygon, Polyline } from "react-native-svg";
 import { Text } from "../typography";
 import Heading from "../ui/Heading";
 import Loader from "../ui/Loader";
@@ -71,15 +71,44 @@ function formatValue(value: number, type: MetricCard["format"], currency: string
   }).format(value);
 }
 
-function CardSparkline({ current, previous, color }: { current: number; previous?: number; color: string }) {
+function CardSparkline({ current, previous, color, status }: { current: number; previous?: number; color: string; status: "up" | "down" | "stable" }) {
   const start = previous ?? current;
-  const low = Math.min(start, current);
-  const high = Math.max(start, current);
-  const spread = Math.max(high - low, Math.abs(high) * 0.08, 1);
-  const fromY = 35 - ((start - low) / spread) * 24;
-  const toY = 35 - ((current - low) / spread) * 24;
-  const path = `M 2 ${fromY} C 24 ${fromY}, 38 ${toY}, 58 ${toY}`;
-  return <Svg width={62} height={42} viewBox="0 0 62 42"><Path d={path} fill="none" stroke={color} strokeWidth={2.5} strokeLinecap="round" /><Circle cx={58} cy={toY} r={3} fill={color} /></Svg>;
+  const direction = status === "stable" ? "stable" : current > start ? "up" : current < start ? "down" : "stable";
+  const values = direction === "stable"
+    ? (() => {
+      const center = (start + current) / 2;
+      const wiggle = Math.max(Math.abs(center) * 0.012, 0.35);
+      return [0, 0.24, -0.22, 0.2, -0.18, 0.14, 0].map((offset) => center + offset * wiggle);
+    })()
+    : (() => {
+      const scale = Math.max(Math.abs(start), Math.abs(current), 1);
+      const move = current - start;
+      const wiggle = Math.max(Math.abs(move) * 0.28, scale * 0.018);
+      const visualMove = Math.sign(move || (direction === "up" ? 1 : -1)) * Math.max(Math.abs(move), scale * 0.045);
+      const offsets = [0, 0.55, -0.28, 0.42, -0.18, 0.32, 0];
+      return offsets.map((offset, index) => start + visualMove * (index / 6) + offset * wiggle);
+    })();
+  const width = 74;
+  const height = 44;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const padding = Math.max((max - min) * 0.18, Math.max(Math.abs(max), 1) * 0.01);
+  const low = min - padding;
+  const range = max + padding - low || 1;
+  const points = values.map((value, index) => {
+    const x = (index / (values.length - 1)) * width;
+    const y = height - 4 - ((value - low) / range) * (height - 8);
+    return `${x},${y}`;
+  }).join(" ");
+  const finalPoint = points.split(" ").slice(-1)[0]?.split(",") ?? [String(width), String(height / 2)];
+  return (
+    <Svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
+      <Polygon points={`0,${height} ${points} ${width},${height}`} fill={color} opacity={0.055} />
+      <Polyline points={points} fill="none" stroke={color} strokeWidth={5} strokeLinecap="round" strokeLinejoin="round" opacity={0.07} />
+      <Polyline points={points} fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+      <Circle cx={Number(finalPoint[0])} cy={Number(finalPoint[1])} r={2.5} fill="white" stroke={color} strokeWidth={1.6} />
+    </Svg>
+  );
 }
 
 function AnalysisCard({ item, currency }: { item: MetricCard; currency: string }) {
@@ -102,7 +131,7 @@ function AnalysisCard({ item, currency }: { item: MetricCard; currency: string }
             {delta == null ? "No prev data" : `${delta >= 0 ? "+" : ""}${delta.toFixed(2)}%`}
           </Text>
         </View>
-        <CardSparkline current={item.value} previous={item.previous} color={theme.text} />
+        <CardSparkline current={item.value} previous={item.previous} color={theme.text} status={status} />
       </View>
     </View>
   );
@@ -354,12 +383,12 @@ const styles = StyleSheet.create({
   headingCopy: { flex: 1, minWidth: 0 },
   subtitle: { color: "#50627A", fontSize: 10, lineHeight: 14, marginTop: 2 },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  metricCard: { width: "48.7%", minHeight: 132, borderWidth: 1, borderTopWidth: 4, borderRadius: 14, backgroundColor: COLORS.white, padding: 11, shadowColor: "#10233A", shadowOpacity: 0.08, shadowRadius: 5, shadowOffset: { width: 0, height: 2 }, elevation: 1 },
+  metricCard: { width: "48.7%", minHeight: 110, borderWidth: 1, borderTopWidth: 4, borderRadius: 14, backgroundColor: COLORS.white, padding: 11, shadowColor: "#10233A", shadowOpacity: 0.08, shadowRadius: 5, shadowOffset: { width: 0, height: 2 }, elevation: 1 },
   metricHeader: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between" },
   metricHeading: { flex: 1, minWidth: 0 },
   metricTitle: { color: "#17304F", fontSize: 11, lineHeight: 15, fontWeight: "700" },
   metricCategory: { color: "#738299", fontSize: 8, lineHeight: 11, marginTop: 2 },
-  metricBody: { flex: 1, flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: 2, marginTop: 15 },
+  metricBody: { flex: 1, flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: 2, marginTop: 6 },
   metricValues: { flex: 1, minWidth: 0, justifyContent: "flex-end" },
   metricValue: { color: COLORS.darkText, fontSize: 16, lineHeight: 21, fontWeight: "700", letterSpacing: -0.4 },
   metricDelta: { fontSize: 9, lineHeight: 13, fontWeight: "700", marginTop: 3 },
