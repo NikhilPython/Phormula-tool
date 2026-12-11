@@ -11,7 +11,6 @@ from app.models.user_models import User, Category, amazon_user
 from app import db, mail  
 from dotenv import load_dotenv
 from datetime import datetime
-import traceback
 from sqlalchemy import inspect as sa_inspect
 from app.utils.token_utils import get_effective_user_id_from_token
 from app.utils.amazon_utils import amazon_client
@@ -130,11 +129,9 @@ def send_referral_fee_reconciliation_email(email, reconciliation_data=None):
         
         # Send the reconciliation email
         mail.send(msg)
-        print(f"Referral fee reconciliation email sent successfully to {email}")
         return True
         
     except Exception as e:
-        print(f"Failed to send referral fee reconciliation email to {email}: {e}")
         return False
     
 
@@ -201,7 +198,6 @@ def referral_fee_notification():
         return add_cors_headers(response)
         
     except Exception as e:
-        print(f"Error in referral_fee_notification route: {e}")
         response = jsonify({
             'status': 'error',
             'message': 'Internal server error'
@@ -247,7 +243,6 @@ def referral_fee_status():
         return add_cors_headers(response)
         
     except Exception as e:
-        print(f"Error in referral_fee_status route: {e}")
         response = jsonify({
             'status': 'error',
             'message': 'Internal server error'
@@ -839,6 +834,5 @@ def fetch_and_store_fees():
         }), 200
 
     except Exception as e:
-        traceback.print_exc()
         return jsonify({'error': 'An error occurred', 'message': str(e)}), 500
 

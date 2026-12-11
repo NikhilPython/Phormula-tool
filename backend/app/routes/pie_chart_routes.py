@@ -103,7 +103,6 @@ def get_db_connection():
         conn.autocommit = True
         return conn
     except Exception as e:
-        print(f"Error connecting to database: {e}")
         return None
 
 
@@ -121,7 +120,6 @@ def release_db_connection(conn, close=False):
     try:
         _get_db_pool().putconn(conn, close=close or bool(conn.closed))
     except Exception as e:
-        print(f"Error releasing database connection: {e}")
         try:
             conn.close()
         except Exception:
@@ -245,7 +243,6 @@ def check_table_exists(cursor, table_name):
         """, (table_name,))
         return cursor.fetchone()[0]
     except Exception as e:
-        print(f"Error checking table existence: {e}")
         return False
     
 def check_column_exists(cursor, table_name, column_name):
@@ -261,7 +258,6 @@ def check_column_exists(cursor, table_name, column_name):
         """, (table_name, column_name))
         return cursor.fetchone()[0]
     except Exception as e:
-        print(f"Error checking column existence: {e}")
         return False
 
 
@@ -348,7 +344,6 @@ def fetch_cm2_profit_from_monthly_table(ads_table_name, profit_table_name):
         return cm2_data
 
     except Exception as e:
-        print(f"Error fetching calculated cm2_profit from {profit_table_name} and {ads_table_name}: {e}")
         return None
 
     finally:
@@ -407,7 +402,6 @@ def fetch_data_from_table(table_name):
             return None
             
     except Exception as e:
-        print(f"Error fetching data from {table_name}: {e}")
         return None
     finally:
         try:

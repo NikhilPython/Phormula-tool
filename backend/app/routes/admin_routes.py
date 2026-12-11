@@ -83,7 +83,6 @@ def send_otp_email_superadmin(email, otp, purpose="verification"):
         mail.send(msg)
         return True
     except Exception as e:
-        print(f"Failed to send OTP email: {e}")
         return False
 
 
@@ -117,7 +116,6 @@ def send_otp_email_admin(email, otp, purpose="verification"):
         mail.send(msg)
         return True
     except Exception as e:
-        print(f"Failed to send OTP email: {e}")
         return False
 
 

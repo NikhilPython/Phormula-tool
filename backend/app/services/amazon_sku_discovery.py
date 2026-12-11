@@ -1,4 +1,3 @@
-from logging import getLogger
 from math import isfinite
 
 from sqlalchemy import Column, DateTime, Float, Integer, MetaData, String, Table, inspect, select, text
@@ -9,7 +8,6 @@ from app import db
 from app.models.user_models import DetectedAmazonSku, Inventory, InventoryAged, Product
 
 
-logger = getLogger(__name__)
 MARKETPLACES = {"A1F83G8C2ARO7P": "uk", "ATVPDKIKX0DER": "us", "A2EUQ1WTGCTBG2": "canada"}
 COUNTRIES = tuple(MARKETPLACES.values())
 MISSING_VALUES = {"", "-", "--", "—", "nan", "none", "null", "n/a", "total", "grand total", "grand_total"}
@@ -206,7 +204,7 @@ def sync_stocked_amazon_skus(conn, user_id, master_table, sku_rows, month, year)
     try:
         _fill_missing_asins(user_id, candidates)
     except SQLAlchemyError:
-        logger.warning("Could not look up missing ASINs for user %s", user_id, exc_info=True)
+        pass
     master_table.create(conn, checkfirst=True)
     columns = {column["name"] for column in inspect(conn).get_columns(master_table.name)}
     next_number = max((row.get("s_no") or 0 for row in sku_rows), default=0) + 1

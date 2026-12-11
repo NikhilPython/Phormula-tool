@@ -1,6 +1,5 @@
 """Delivery safeguards shared by Live BI email callers."""
 from contextlib import ExitStack
-import logging
 import smtplib
 import time
 
@@ -24,6 +23,5 @@ def send_with_connection_retry(mail, message):
             except (smtplib.SMTPServerDisconnected, ConnectionError, TimeoutError):
                 if attempt:
                     raise
-                logging.warning("Mail server disconnected during connection/login; retrying once")
                 time.sleep(1)
         connection.send(message)

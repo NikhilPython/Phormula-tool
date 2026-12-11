@@ -1,7 +1,6 @@
 
 from __future__ import annotations
 
-import logging
 import math
 from datetime import datetime
 
@@ -14,7 +13,6 @@ from app.models.user_models import AgentEmailSchedule
 from app.utils.token_utils import get_effective_user_id_from_token
 
 agent_bp = Blueprint("agent_bp", __name__)
-logger = logging.getLogger(__name__)
 
 
 def _normalize_country(value):
@@ -202,7 +200,6 @@ def agent_chat():
     except PermissionError as e:
         return jsonify({"error": str(e)}), 401
     except Exception as e:
-        logger.exception("Failed to process AI agent request")
         return jsonify({"error": "Failed to process AI agent request", "details": str(e)}), 500
 
 
@@ -274,7 +271,6 @@ def agent_what_if_analysis():
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 503
     except Exception:
-        logger.exception("Failed to generate what-if AI analysis")
         return jsonify({"error": "AI scenario analysis is temporarily unavailable."}), 503
 
 
@@ -296,7 +292,6 @@ def agent_email_summary():
     except PermissionError as e:
         return jsonify({"error": str(e)}), 401
     except Exception as e:
-        logger.exception("Failed to send AI summary email")
         return jsonify({"error": "Failed to send AI summary email", "details": str(e)}), 500
 
 

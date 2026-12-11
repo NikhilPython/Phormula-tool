@@ -6,7 +6,6 @@ from decimal import Decimal, ROUND_HALF_UP
 from hashlib import sha256
 from io import BytesIO
 import json
-import logging
 from math import isfinite
 from typing import Any, Iterable
 
@@ -601,7 +600,6 @@ def _load_inventory_facts(
                         month_rows = {entry["month_number"]: entry for entry in prior_age.get("month_summary", [])}
                     except Exception:
                         month_rows = {}
-                        logging.exception("Could not load prior-year aged inventory for Action Items")
                 prior_row = month_rows.get(previous_period.month) or {}
                 if prior_row.get("source"):
                     previous_age_by_country[child_country] = sum(
@@ -1104,7 +1102,6 @@ def _load_previous_action_financials(user_id: int, country: str, period: date) -
             rows_by_market = {country: rows} if rows else {}
         return {"rows": rows, "totals": totals, "fee_totals": fees, "rows_by_market": rows_by_market}
     except Exception:
-        logging.exception("Could not load previous-month Action Item comparisons")
         return {}
 
 
@@ -1612,7 +1609,6 @@ def _load_new_sku_actions(user_id, country, month, year, live_rows, previous_row
     try:
         pending = detect_stocked_amazon_skus(db.engine, user_id, month, year, include_stock=True)
     except SQLAlchemyError:
-        logging.exception("Could not load pending SKUs for Action Items")
         return None
 
     grouped: dict[str, dict[str, float]] = {}
@@ -1784,7 +1780,7 @@ def get_dashboard_action_items(
                 if key in current_charges and previous_charges.get(key, 0) > 0
             )
         except SQLAlchemyError:
-            logging.exception("Could not load monthly charges for Action Items")
+            pass
     items.sort(key=lambda item: PRIORITY_ORDER.get(item.get("priority"), 99))
     source_metrics = _get_action_item_source_metrics(live)
     inventory_summary_overview = _build_inventory_summary_overview(

@@ -36,7 +36,7 @@ def create_database_if_not_exists(db_url):
         cursor.close()
         conn.close()
     except Exception as e:
-        print(f"❌ Error creating database: {e}")
+        pass
 
 
 

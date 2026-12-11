@@ -8,7 +8,6 @@ import base64
 from config import Config
 import json
 import time
-import traceback
 from contextlib import contextmanager
 from openai import OpenAI, RateLimitError
 from dotenv import load_dotenv
@@ -136,12 +135,6 @@ def db_begin(engine, attempts=3, delay_seconds=0.25):
         conn.close()
 
 
-def log_route_exception(route_name, exc):
-    """Write the complete traceback to Gunicorn/Flask logs."""
-    try:
-        current_app.logger.exception("%s failed: %s", route_name, exc)
-    except Exception:
-        traceback.print_exc()
 
 def encode_file_to_base64(file_path):
     with open(file_path, 'rb') as file:
@@ -1742,7 +1735,6 @@ def productwise_performance():
         })
 
     except Exception as e:
-        log_route_exception('ProductwisePerformance', e)
         status_code = 503 if isinstance(e, (OperationalError, SQLAlchemyTimeoutError)) else 500
         return jsonify({
             'success': False,
@@ -2534,7 +2526,6 @@ def product_best_performance():
         }), 200
 
     except Exception as e:
-        log_route_exception('ProductBestPerformance', e)
         status_code = 503 if isinstance(e, (OperationalError, SQLAlchemyTimeoutError)) else 500
         return jsonify({
             'success': False,
@@ -3561,7 +3552,6 @@ def generate_product_ai_summary(product_name, country, home_currency, payload):
             if attempt == 0:
                 time.sleep(0.5)
 
-    log_route_exception("generate_product_ai_summary", last_error)
     return None
 
 
@@ -3733,9 +3723,6 @@ def product_summary_ai():
         error_type = nested_error.get("type") if isinstance(nested_error, dict) else None
 
         if error_code in {"insufficient_quota", "credit_balance_exhausted"} or error_type == "insufficient_quota":
-            current_app.logger.warning(
-                "ProductSummaryAI unavailable: AI service quota is exhausted."
-            )
             return jsonify({
                 "success": False,
                 "error": (
@@ -3747,7 +3734,6 @@ def product_summary_ai():
                 "retryable": False,
             }), 503
 
-        current_app.logger.warning("ProductSummaryAI temporarily rate limited.")
         return jsonify({
             "success": False,
             "error": "Product insights are temporarily busy. Please try again shortly.",
@@ -3756,7 +3742,6 @@ def product_summary_ai():
         }), 429
 
     except Exception as e:
-        log_route_exception("ProductSummaryAI", e)
         status_code = 503 if isinstance(e, (OperationalError, SQLAlchemyTimeoutError)) else 500
         return jsonify({
             "success": False,

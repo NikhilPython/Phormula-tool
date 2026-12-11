@@ -8,7 +8,6 @@ import math
 import numpy as np
 import pandas as pd
 from config import Config
-import logging
 from app.models.user_models import User, CountryProfile
 from app import db
 from io import BytesIO
@@ -24,7 +23,6 @@ SECRET_KEY = Config.SECRET_KEY
 
 load_dotenv()
 db_url = os.getenv("DATABASE_URL")
-logger = logging.getLogger(__name__)
 
 current_inventory_bp = Blueprint("current_inventory_bp", __name__)
 
@@ -95,7 +93,6 @@ def table_exists(engine, table_name: str) -> bool:
         insp = inspect(engine)
         return insp.has_table(table_name)
     except Exception:
-        logger.exception("Failed checking existence of table %s", table_name)
         return False
 
 
@@ -110,7 +107,7 @@ def resolve_marketplace(db_session, user_id: int, country_key: str):
             .first()
         )
     except Exception:
-        logger.exception("Failed loading CountryProfile for user=%s country=%s", user_id, country_key)
+        pass
 
     if profile and getattr(profile, "marketplace_id", None):
         marketplace_id = profile.marketplace_id
@@ -137,7 +134,6 @@ def load_aged_inventory(amazon_engine, user_id: int, country_key: str, marketpla
         empty_df = pd.read_sql_query(probe_sql, amazon_engine)
         cols = set(empty_df.columns)
     except Exception:
-        logger.exception("Failed probing inventory_aged schema")
         return pd.DataFrame()
 
     select_cols = [
@@ -226,13 +222,8 @@ def load_aged_inventory(amazon_engine, user_id: int, country_key: str, marketpla
         return aged_df
 
     except ProgrammingError:
-        logger.exception("ProgrammingError while reading inventory_aged")
         return pd.DataFrame()
     except Exception:
-        logger.exception(
-            "Failed loading inventory_aged for user=%s country=%s marketplace_id=%s",
-            user_id, country_key, marketplace_id
-        )
         return pd.DataFrame()
 
 
@@ -254,12 +245,6 @@ def load_awd_inventory(
 
     # AWD is enabled only for the US marketplace in this integration.
     if str(marketplace_id or "").strip() != "ATVPDKIKX0DER":
-        logger.info(
-            "Skipping current-inventory AWD merge for unsupported marketplace=%s country=%s user=%s",
-            marketplace_id,
-            country_key,
-            user_id,
-        )
         return empty_result
 
     for engine_name, engine in [
@@ -274,7 +259,6 @@ def load_awd_inventory(
             has_public = inspector.has_table("inventory_awd", schema="public")
             has_default = inspector.has_table("inventory_awd")
             if not has_public and not has_default:
-                logger.info("inventory_awd not found in %s database", engine_name)
                 continue
 
             schema_name = "public" if has_public else None
@@ -304,11 +288,6 @@ def load_awd_inventory(
             )
 
             if not sku_col or not onhand_col or not inbound_col:
-                logger.warning(
-                    "inventory_awd in %s database is missing required columns. columns=%s",
-                    engine_name,
-                    sorted(columns),
-                )
                 continue
 
             filters = []
@@ -341,13 +320,6 @@ def load_awd_inventory(
             # US AWD inventory from leaking into UK current-inventory tables.
 
             if awd_df.empty:
-                logger.warning(
-                    "No AWD rows in %s database for user=%s marketplace=%s country=%s",
-                    engine_name,
-                    user_id,
-                    marketplace_id,
-                    country_key,
-                )
                 continue
 
             awd_df["sku"] = awd_df["sku"].apply(norm_sku)
@@ -362,22 +334,10 @@ def load_awd_inventory(
                 ["total_onhand_quantity", "total_inbound_quantity"]
             ].sum()
 
-            logger.info(
-                "Loaded %s AWD SKU rows from %s database; onhand=%s inbound=%s",
-                len(awd_df),
-                engine_name,
-                float(awd_df["total_onhand_quantity"].sum()),
-                float(awd_df["total_inbound_quantity"].sum()),
-            )
             return awd_df
 
         except Exception:
-            logger.exception(
-                "Failed loading inventory_awd from %s database for user=%s marketplace=%s",
-                engine_name,
-                user_id,
-                marketplace_id,
-            )
+            pass
 
     return empty_result
 
@@ -426,7 +386,6 @@ def return_saved_current_inventory_table(user_id, country_key, month_name, year,
         }), 200
 
     except Exception as e:
-        logger.exception("Failed loading fallback table %s", table_name)
         return jsonify({
             "error": "Current inventory generation failed and saved table could not be loaded",
             "details": str(e),
@@ -544,7 +503,6 @@ def generate_inventory_for_country(user_id, country_key, month_name, year):
                 )[current_month_col].sum()
 
         except Exception:
-            logger.exception("Failed loading current month sales")
             current_month_sales_df = pd.DataFrame(columns=["sku", current_month_col])
             warnings.append("Sales data could not be loaded.")
 
@@ -574,7 +532,6 @@ def generate_inventory_for_country(user_id, country_key, month_name, year):
                 )
                 inv_df = inv_df.drop_duplicates(subset=["seller_sku"], keep="last")
         except Exception:
-            logger.exception("Failed loading inventory table")
             warnings.append("Inventory snapshot data could not be loaded.")
             inv_df = pd.DataFrame()
 
@@ -908,7 +865,6 @@ def generate_inventory_for_country(user_id, country_key, month_name, year):
                     final_df["Others"] = safe_numeric(final_df["others_qty"], 0)
                     final_df.drop(columns=["others_qty"], inplace=True, errors="ignore")
             except Exception:
-                logger.exception("Failed calculating Others from %s", prev_table_name)
                 warnings.append("Previous month Others calculation failed.")
         else:
             warnings.append(f"Previous month table {prev_table_name} not found; Others set to 0.")
@@ -1151,7 +1107,6 @@ def generate_inventory_for_country(user_id, country_key, month_name, year):
                 index=False
             )
         except Exception as e:
-            logger.exception("Failed saving current inventory table %s", current_inventory_table_name)
             warnings.append(f"Current inventory database table could not be saved: {e}")
 
         output = BytesIO()
@@ -1285,5 +1240,4 @@ def current_inventory():
         return jsonify(clean_json_value(result)), 200
 
     except Exception as e:
-        logger.exception("Current inventory generation failed")
         return jsonify({"error": str(e)}), 500

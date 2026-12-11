@@ -471,7 +471,6 @@ def send_report_email():
         return response, 200
 
     except Exception as e:
-        print(f"[ERROR] /send-report-email failed: {e}")
         response = jsonify({
             "success": False,
             "error": str(e)
@@ -703,7 +702,6 @@ def submit_demo_request():
         }), 200
 
     except Exception as exc:
-        print(f"[ERROR] /demo-request failed: {exc}")
         return jsonify({
             "success": False,
             "error": "Unable to submit the demo request right now.",

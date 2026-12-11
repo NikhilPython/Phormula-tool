@@ -1710,7 +1710,6 @@ def get_superadmin_data_availability():
         }), 200
 
     except Exception as e:
-        current_app.logger.exception("Data availability check failed")
         return jsonify({
             "message": "Error checking data availability",
             "error": str(e),
@@ -1758,7 +1757,6 @@ def run_superadmin_issue_detection():
 
     except Exception as e:
         db.session.rollback()
-        current_app.logger.exception("Automated issue detection failed")
         return jsonify({
             "success": False,
             "message": "Automated issue detection failed",
@@ -1820,7 +1818,6 @@ def get_superadmin_issues():
         }), 200
 
     except Exception as e:
-        current_app.logger.exception("Fetching Super Admin issues failed")
         return jsonify({
             "success": False,
             "message": "Error fetching issues",

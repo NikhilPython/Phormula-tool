@@ -635,7 +635,6 @@ def build_rolling_monthly_series(
 
         # TEMPORARY SAFE CHECK (prevents crash so we can see prints)
         if not isinstance(snapshot, dict) or not snapshot:
-            print("❌ Skipping due to invalid snapshot")
             continue
 
 
@@ -1205,7 +1204,6 @@ def compute_period_pct_changes(df_current_total, df_prev_total):
 
         
         if cur is None or prev in (None, 0):
-            print("DEBUG STORAGE: missing values or prev=0")
             return None
 
         cur_abs = abs(cur)
@@ -2382,7 +2380,6 @@ def fetch_high_alert_threshold(user_id: int, country: str) -> float | None:
         return round(float(threshold_weeks) / 4.345, 2)
 
     except Exception as e:
-        print("[WARN] Failed to fetch high alert threshold:", e)
         return None
 
 
@@ -3125,7 +3122,6 @@ def fetch_high_alert_threshold(user_id: int, country: str):
                 "country": str(country or "").strip().lower(),
             }).mappings().first()
     except Exception as e:
-        print("[WARN] Failed to fetch high alert threshold:", e)
         return None
 
     if not row:
@@ -4061,49 +4057,9 @@ def render_month_end_summary(
 #         sku_prev = yearly_compare["sku_prev"]
 
 #     ###############################################
-#         # print("\n================ YEARLY COMPARE DEBUG ================")
-#         # print("period:", period, "timeline:", timeline, "year:", year)
-#         # print("comparison_months:", comparison_months)
 
-#         # print("CURRENT yearly comparison total row:")
-#         # print(
-#         #     df_current_total_for_comparison[
-#         #         [
-#         #             c for c in [
-#         #                 "advertising_total",
-#         #                 "advertising_total_final",
-#         #                 "net_sales",
-#         #                 "acos"
-#         #             ]
-#         #             if c in df_current_total_for_comparison.columns
-#         #         ]
-#         #     ].to_dict(orient="records")
-#         # )
 
-#         # print("PREVIOUS yearly comparison total row:")
-#         # print(
-#         #     df_prev_total_for_comparison[
-#         #         [
-#         #             c for c in [
-#         #                 "advertising_total",
-#         #                 "advertising_total_final",
-#         #                 "net_sales",
-#         #                 "acos"
-#         #             ]
-#         #             if c in df_prev_total_for_comparison.columns
-#         #         ]
-#         #     ].to_dict(orient="records")
-#         # )
 
-#         # print(
-#         #     "current ads final:",
-#         #     _advertising_total_final_value(df_current_total_for_comparison)
-#         # )
-#         # print(
-#         #     "previous ads final:",
-#         #     _advertising_total_final_value(df_prev_total_for_comparison)
-#         # )
-#         # print("======================================================\n")    
 # ############################################################################################################################
 #     else:
 #         (p_period, p_timeline, p_year), _ = resolve_comparison(period, timeline, year)
@@ -4150,24 +4106,6 @@ def render_month_end_summary(
 #             df_prev_total_for_comparison,
 #         )
 # #####################################################################################
-#         # print("\n================ PERIOD CHANGE DEBUG ================")
-#         # print("period_absolute_changes:", json.dumps(period_absolute_changes, indent=2))
-#         # print("period_pct_changes:", json.dumps(period_pct_changes, indent=2))
-#         # print(
-#         #     "manual ads pct from final values:",
-#         #     round(
-#         #         (
-#         #             _advertising_total_final_value(df_current_total_for_comparison)
-#         #             - _advertising_total_final_value(df_prev_total_for_comparison)
-#         #         )
-#         #         / abs(_advertising_total_final_value(df_prev_total_for_comparison))
-#         #         * 100,
-#         #         2
-#         #     )
-#         #     if _advertising_total_final_value(df_prev_total_for_comparison) not in (None, 0)
-#         #     else None
-#         # )
-#         # print("=====================================================\n")
 # #######################################################################################
 
 #         # -------------------------------------------------
@@ -4437,38 +4375,17 @@ def render_month_end_summary(
 #         try:
 #             analysis_insights = json.loads(analysis_raw)
 #         except Exception:
-#             print("\n❌ Prompt-1 JSON PARSE FAILED")
 #             analysis_insights = {}
 
-#         # print("\n================ AI PAYLOAD ADS DEBUG ================")
-#         # print("period_pct_changes sent to LLM:", json.dumps(period_pct_changes, indent=2))
-#         # print(
-#         #     "period_absolute_changes sent to LLM:",
-#         #     json.dumps(period_absolute_changes, indent=2)
-#         # )
-#         # print("======================================================\n")
 
 #         # analysis_raw = run_prompt_1_analysis(ai_payload)
 
-#         # print("\n================ PROMPT 1 RAW OUTPUT DEBUG ================")
-#         # print(analysis_raw)
-#         # print("===========================================================\n")
 
 #         # try:
 #         #     analysis_insights = json.loads(analysis_raw)
 
-#         #     print("\n================ PARSED ANALYSIS ADS DEBUG ================")
-#         #     print(
-#         #         "parsed advertising:",
-#         #         analysis_insights
-#         #         .get("executive_summary_signals", {})
-#         #         .get("cost_pressure", {})
-#         #         .get("advertising", {})
-#         #     )
-#         #     print("===========================================================\n")
 
 #         except Exception:
-#             print("\n❌ Prompt-1 JSON PARSE FAILED")
 #             analysis_insights = {}
 # #############################################################################################
 
@@ -4595,7 +4512,6 @@ def render_month_end_summary(
 #                 sku_actions["remaining_skus_inventory_recommendation"] = remaining_inventory_rec
 
 #         except Exception:
-#             print("\n❌ Prompt-2 JSON PARSE FAILED")
 #             sku_actions = {}
 
 
@@ -5117,29 +5033,11 @@ def get_or_create_summary(
             "acos": _total_value(previous_values_source, "acos"),
         }
 
-        # print("\n================ OVERALL SUMMARY AI TOTAL VALUES DEBUG ================")
-        # print("user_id:", user_id)
-        # print("country:", country)
-        # print("period:", period)
-        # print("timeline:", timeline)
-        # print("year:", year)
 
-        # print("\nCURRENT VALUES SENT TO AI:")
-        # print(json.dumps(period_absolute_changes.get("current_values", {}), indent=2, default=str))
 
-        # print("\nPREVIOUS VALUES SENT TO AI:")
-        # print(json.dumps(period_absolute_changes.get("previous_values", {}), indent=2, default=str))
 
-        # print("\nABSOLUTE CHANGES SENT TO AI:")
-        # print(json.dumps({
-        #     k: v for k, v in period_absolute_changes.items()
-        #     if k not in ("current_values", "previous_values")
-        # }, indent=2, default=str))
 
-        # print("\nPERCENTAGE CHANGES SENT TO AI:")
-        # print(json.dumps(period_pct_changes or {}, indent=2, default=str))
 
-        # print("=======================================================================\n")
 
     # ============================================================
     # YEARLY ADVERTISING OVERRIDE SAFETY FIX
@@ -5350,7 +5248,6 @@ def get_or_create_summary(
         try:
             analysis_insights = json.loads(analysis_raw)
         except Exception:
-            print("\n❌ Prompt-1 JSON PARSE FAILED")
             analysis_insights = {}
 
     # ============================================================
@@ -5462,7 +5359,6 @@ def get_or_create_summary(
                 sku_actions["remaining_skus_inventory_recommendation"] = remaining_inventory_rec
 
         except Exception:
-            print("\n❌ Prompt-2 JSON PARSE FAILED")
             sku_actions = {}
 
     # ============================================================
@@ -5608,7 +5504,6 @@ def fetch_global_sku_mapping(user_id: int) -> list[dict]:
         with phormula_engine.connect() as conn:
             df = pd.read_sql(text(query), conn, params={"user_id": user_id})
     except Exception as e:
-        print(f"❌ Failed to fetch global SKU mapping: {e}")
         return []
 
     if df.empty:
@@ -7014,7 +6909,6 @@ def run_global_comparison_prompt(global_payload: dict) -> dict:
     try:
         return json.loads(resp.choices[0].message.content)
     except Exception:
-        print("\n❌ Global comparison JSON parse failed")
         return {
             "global_summary": "",
             "country_comparison": [],

@@ -741,10 +741,8 @@ def _load_inventory_and_sales_artifacts(
     # ===== Inventory (xlsx) — lowercased filename =====
     inv_file = f"user_{user_id}_{country_n}_{_month_token_lower(year_i, mv_n)}_inventory_file.xlsx"
     inv_path = os.path.join( inv_file)
-    print(f"[manual]_load_artifacts: looking for inventory: {inv_path}")
 
     if not os.path.exists(inv_path):
-        print(f"[manual]_load_artifacts: inventory file MISSING (allow_missing={allow_missing_inventory})")
         if allow_missing_inventory:
             inventory_data = pd.DataFrame(columns=['SKU', 'Ending Warehouse Balance'])
         else:
@@ -761,7 +759,6 @@ def _load_inventory_and_sales_artifacts(
                 inventory_data['Ending Warehouse Balance'],
                 errors='coerce'
             ).fillna(0.0)
-        print(f"[manual]_load_artifacts: inventory rows={len(inventory_data)} unique_SKU={inventory_data.get('SKU', pd.Series()).nunique() if 'SKU' in inventory_data.columns else 0}")
 
     # ===== Sales table (mv-1 by default) — TitleCase month for DB =====
     if sales_month_override_title is None:
@@ -771,7 +768,6 @@ def _load_inventory_and_sales_artifacts(
     meta.clear(); meta.reflect(bind=engine)
     tables = {t.lower(): t for t in meta.tables.keys()}
     table_name = f"user_{user_id}_{country_n}_{sales_month_override_title}_data"
-    print(f"[manual]_load_artifacts: looking for sales table: {table_name}")
 
     if table_name.lower() in tables:
         sales_table = Table(tables[table_name.lower()], meta, autoload_with=engine)
@@ -779,7 +775,6 @@ def _load_inventory_and_sales_artifacts(
             sales_data = pd.read_sql(sales_table.select(), conn)
 
         sales_data_orders = sales_data[sales_data.get('type') == 'Order'].copy()
-        print(f"[manual]_load_artifacts: sales rows={len(sales_data)} orders_only={len(sales_data_orders)}")
 
         if not sales_data_orders.empty:
             # normalize fields
@@ -810,24 +805,20 @@ def _load_inventory_and_sales_artifacts(
                 sales_data_orders.groupby('sku', dropna=False)['price_in_gbp']
                 .first().to_dict()
             )
-            print(f"[manual]_load_artifacts: sales_summary rows={len(sales_summary)} sum_units={sales_summary['Last Month Sales(Units)'].sum()}")
         else:
             sales_summary = pd.DataFrame(columns=['sku', 'Last Month Sales(Units)'])
             product_names = pd.DataFrame(columns=['sku', 'Product Name'])
             price_map = {}
-            print("[manual]_load_artifacts: no 'Order' rows in sales table")
     else:
         sales_summary = pd.DataFrame(columns=['sku', 'Last Month Sales(Units)'])
         product_names = pd.DataFrame(columns=['sku', 'Product Name'])
         price_map = {}
-        print("[manual]_load_artifacts: sales table NOT FOUND")
 
     inv_totals = (
         inventory_data.groupby('SKU', dropna=False)['Ending Warehouse Balance']
         .sum().reset_index()
         .rename(columns={'Ending Warehouse Balance': 'Inventory at Month End'})
     )
-    print(f"[manual]_load_artifacts: inv_totals rows={len(inv_totals)} sum_inv={inv_totals['Inventory at Month End'].sum() if 'Inventory at Month End' in inv_totals else 0}")
 
     return inv_totals, sales_summary, product_names, price_map
 
@@ -854,10 +845,8 @@ def fetch_and_merge_inventory_hotfix(forecast_totals: pd.DataFrame, engine1) -> 
     """
 
     inv_df = pd.read_sql(text(sql_latest_per_sku), con=engine1)
-    print(f"[INV] Rows fetched: {len(inv_df)}")
     if not inv_df.empty:
-        print("[INV] Sample:")
-        print(inv_df.head(10).to_string())
+        pass
 
     # Prepare inventory frame
     inventory_totals = inv_df[['SKU', 'Ending Warehouse Balance']].copy()
@@ -872,12 +861,9 @@ def fetch_and_merge_inventory_hotfix(forecast_totals: pd.DataFrame, engine1) -> 
     out['sku_norm'] = out['sku'].map(_norm_sku)
 
     # Quick diagnostics
-    print(f"[MERGE] Forecast SKUs (unique norm): {out['sku_norm'].nunique()}")
-    print(f"[MERGE] Inventory SKUs (unique norm): {inventory_totals['sku_norm'].nunique()}")
     common = set(out['sku_norm']) & set(inventory_totals['sku_norm'])
-    print(f"[MERGE] Common normalized SKUs: {len(common)}")
     if common:
-        print(f"[MERGE] Example keys: {list(sorted(common))[:10]}")
+        pass
 
     # Merge on normalized key
     out = out.merge(
@@ -890,9 +876,6 @@ def fetch_and_merge_inventory_hotfix(forecast_totals: pd.DataFrame, engine1) -> 
         pd.to_numeric(out['Inventory at Month End'], errors='coerce').fillna(0).astype(int)
     )
 
-    print(f"[MERGE] ✓ After merge: {len(out)} rows")
-    print(f"[MERGE] ✓ Non-zero 'Inventory at Month End': {(out['Inventory at Month End'] > 0).sum()}")
-    print(out[['sku', 'Inventory at Month End']].head(10).to_string())
 
     return out
 
@@ -956,13 +939,6 @@ def generate_manual_forecast(
     # covers the complete transit + stock-buffer window.
     horizon = int(np.ceil(total_horizon_weeks / 4.345)) if total_horizon_weeks > 0 else 0
 
-    print(
-        f"[manual] generate_manual_forecast: user={user_id} country={country} "
-        f"mv={mv} year={req_year} transit_mode={transit_mode} "
-        f"selected_transit_weeks={selected_transit_weeks} "
-        f"stock_buffer_weeks={buffer_weeks} total_horizon_weeks={total_horizon_weeks} "
-        f"horizon_months={horizon} preview={preview}"
-    )
 
     # ---- 1) Build monthly actuals ----
     df = new_df.copy()
@@ -984,7 +960,6 @@ def generate_manual_forecast(
     df = df.loc[mask_good].copy()
     df.index = pd.DatetimeIndex(dt[mask_good], name="date_time")
 
-    print(f"[manual] after datetime clean: rows={len(df)} dropped_bad={bad_count} date_min={df.index.min()} date_max={df.index.max()}")
 
     if df.empty:
         return jsonify({"error": "no_valid_datetimes", "detail": f"All {bad_count} rows had invalid date_time"}), 400
@@ -997,7 +972,6 @@ def generate_manual_forecast(
     df['quantity'] = pd.to_numeric(df['quantity'], errors='coerce').fillna(0.0)
     df = df[['sku', 'quantity']].sort_index()
 
-    print(f"[manual] unique SKUs in new_df={df['sku'].nunique()} total_qty={df['quantity'].sum()}")
 
     monthly_actuals = (
         df.groupby("sku")["quantity"]
@@ -1007,11 +981,9 @@ def generate_manual_forecast(
           .reset_index()
     )
     monthly_actuals['Label'] = pd.to_datetime(monthly_actuals['Month']).dt.strftime("%b'%y")
-    print(f"[manual] monthly_actuals rows={len(monthly_actuals)} labels_present={sorted(monthly_actuals['Label'].unique().tolist())}")
 
     # ---- 2) Last 3 months & last month ----
     sold_m3, sold_m2, sold_m1 = _sold_labels_before(req_year, mv)
-    print(f"[manual] sold labels -> last3={[sold_m3, sold_m2, sold_m1]}")
 
     last3_mask = monthly_actuals["Label"].isin([sold_m3, sold_m2, sold_m1])
     last3_raw = (
@@ -1034,22 +1006,17 @@ def generate_manual_forecast(
         overall_peak_month_label = None
         overall_peak_units = 0
 
-    print(f"[manual] overall last3 totals -> {totals_by_month.to_dict() if not totals_by_month.empty else {}}")
-    print(f"[manual] overall peak month -> {overall_peak_month_label} ({overall_peak_units} units)")
 
     peak_series = last3_raw.max(axis=1).rename("peak_last3") if not last3_raw.empty else pd.Series(dtype=float, name="peak_last3")
     last_month_series = _last_month_units(monthly_actuals, sold_m1).rename("last_month_units")
-    print(f"[manual] nonzero last_month_units SKUs={(last_month_series>0).sum()} nonzero peak_last3 SKUs={(peak_series>0).sum()}")
 
     # ---- 3) Horizon months ----
     last_label_dt = datetime.strptime(sold_m1, "%b'%y")
     horizon_labels = [month_label(add_months(last_label_dt, i)) for i in range(1, horizon + 1)]
     forecast_cols = horizon_labels[:]
-    print(f"[manual] horizon_labels={forecast_cols}")
 
     # ---- 4) Forecast per SKU ----
     all_skus = monthly_actuals["sku"].dropna().unique().tolist()
-    print(f"[manual] all_skus_count={len(all_skus)}")
     manual_rows = []
 
     for sku in all_skus:
@@ -1063,7 +1030,6 @@ def generate_manual_forecast(
             row[mlabel] = float(np.round(val, 0))
         manual_rows.append(row)
 
-        print(f"[manual] SKU={sku} peak={peak_units} g%={g_pct} -> first_forecast={np.round(peak_units * g, 0)}")
 
     if not manual_rows:
         manual_rows = [{"sku": "Total", **{ml: 0.0 for ml in forecast_cols}}]
@@ -1071,17 +1037,12 @@ def generate_manual_forecast(
     forecast_pivot = pd.DataFrame(manual_rows).fillna(0.0)
     master_skus = load_marketplace_skus(engine, user_id, country)
     forecast_pivot = include_master_skus(forecast_pivot, master_skus, forecast_cols)
-    print(f"[manual] forecast_pivot rows={len(forecast_pivot)}")
 
     # ---- 5) Enrich with inventory & sales (DB-backed) ----
     # (A) Inventory: replicate generate_forecast behavior using engine1/db_url2
     month_start = datetime(req_year, req_month_num, 1)
     month_end = (month_start + relativedelta(months=1)).replace(day=1)
 
-    print("\n" + "="*60)
-    print("INVENTORY DATA FETCH (manual->fixed to match generate_forecast)")
-    print("="*60)
-    print(f"[INV] Window: {month_start:%Y-%m-%d} -> {month_end:%Y-%m-%d}")
 
     inv_sql_window = """
         SELECT DISTINCT ON (seller_sku)
@@ -1105,11 +1066,9 @@ def generate_manual_forecast(
     try:
         inv_df = pd.read_sql(text(inv_sql_window), con=engine1, params=params)
         if inv_df.empty:
-            print("[INV] No rows in window — using latest overall snapshot.")
             inv_df = pd.read_sql(text(inv_sql_fallback), con=engine1)
-        print(f"[INV] Rows fetched: {len(inv_df)}")
         if not inv_df.empty:
-            print(inv_df.head(5).to_string())
+            pass
 
         inventory_totals = inv_df[["SKU", "Ending Warehouse Balance"]].copy()
         inventory_totals.rename(columns={"SKU": "sku"}, inplace=True)
@@ -1120,8 +1079,7 @@ def generate_manual_forecast(
         # normalized key for robust join
         inventory_totals["sku_norm"] = inventory_totals["sku"].map(_norm_sku)
     except Exception as e:
-        print(f"[INV] ✗ ERROR querying inventory: {e}")
-        import traceback; traceback.print_exc()
+        pass; pass
         inventory_totals = pd.DataFrame({"sku": [], "Ending Warehouse Balance": [], "sku_norm": []})
 
     # (B) Sales + product names (unchanged from your function)
@@ -1217,8 +1175,6 @@ def generate_manual_forecast(
     inventory_forecast = inventory_forecast.merge(product_names, on="sku", how="left").fillna("")
     inventory_forecast = apply_master_names(inventory_forecast, master_skus)
 
-    print(f"[manual] after merges rows={len(inventory_forecast)} "
-          f"missing_inv={(inventory_forecast['Inventory at Month End']==0).sum() if 'Inventory at Month End' in inventory_forecast else 'n/a'}")
 
     # ---- 6) Add last 3 months sold ----
     inventory_forecast["SKU Type"] = "-"
@@ -1362,7 +1318,6 @@ def generate_manual_forecast(
                    "Last Month Growth (%)": last_month_growth_pct}
             row.update(horizon_vals)
             rows.append(row)
-        print("[manual] PREVIEW sample rows:", rows[:3])
         return jsonify({"preview": True, "horizon_months": forecast_cols,
                         "overall_peak_month": overall_peak_month_label,
                         "overall_peak_units": overall_peak_units, "rows": rows}), 200
@@ -1400,5 +1355,4 @@ def generate_manual_forecast(
     inventory_forecast.to_excel(out_path, index=False)
     _ = _encode_file_to_base64(out_path)
 
-    print(f"[manual] FINAL: wrote {forecast_path} and {out_path}")
     return jsonify({"message": "Inventory processed successfully (manual)", "file_path": out_path}), 200

@@ -28,7 +28,7 @@ db_url1 = os.getenv('DATABASE_ADMIN_URL') or db_url  # fallback
 if not db_url:
     raise RuntimeError("DATABASE_URL is not set")
 if not db_url1:
-    print("[WARN] DATABASE_ADMIN_URL not set; falling back to DATABASE_URL")
+    pass
 
 amazon_sales_api_bp = Blueprint("amazon_sales_api", __name__)
 
@@ -1559,35 +1559,29 @@ def _enrich_from_settlement_report(
         reports = _list_settlement_reports_recent(days_back=180)
         if not reports:
             if log:
-                log.info("No recent DONE settlement reports; enrichment skipped.")
+                pass
             return
 
         chosen = _choose_report_for_window(reports, start_dt, end_dt)
         if not chosen:
             if log:
-                log.info("No settlement report overlaps requested window; enrichment skipped.")
+                pass
             return
 
         if log:
-            log.info(
-                "Using settlement report %s | dataStart=%s dataEnd=%s created=%s",
-                chosen.get("reportId"),
-                chosen.get("dataStartTime"),
-                chosen.get("dataEndTime"),
-                chosen.get("createdTime"),
-            )
+            pass
 
         doc = _get_report_document(chosen.get("reportId"))
         if not doc:
             if log:
-                log.warning("Settlement report document missing; enrichment skipped.")
+                pass
             return
 
         csv_bytes = _download_report_bytes(doc)
         df = _parse_settlement_csv_to_df(csv_bytes)
         if df.empty:
             if log:
-                log.warning("Parsed report but required columns missing (delimiter/headers).")
+                pass
             return
 
         lut = _build_settlement_lookup(df)
@@ -1643,22 +1637,15 @@ def _enrich_from_settlement_report(
 
 
         if log:
-            log.info(
-                "Settlement LUT built: rows=%d, unique keys=%d",
-                len(df),
-                len(lut),
-            )
+            pass
 
         ...
         if log:
-            log.info(
-                "Enrichment complete: matched=%d, filled=%d; parsed columns=%s",
-                matched, filled, ", ".join(df.columns.tolist()[:12]),
-            )
+            pass
 
     except Exception as e:
         if log:
-            log.exception("Settlement enrichment failed: %s", e)
+            pass
 
 
 # ---------------------------------------------------------------------------

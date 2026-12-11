@@ -2,14 +2,12 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any, Dict, Optional, List
-import logging
 from flask import current_app
 from flask_mail import Message
 import csv
 import io
 from app import mail
 from app.models.user_models import User
-logger = logging.getLogger(__name__)
 from openpyxl import Workbook
 from openpyxl.styles import Font
 
@@ -215,7 +213,7 @@ def build_email_html(state: Dict[str, Any]) -> str:
                 )
 
         except Exception:
-            logger.exception("[EMAIL_INSIGHTS_ERROR]")
+            pass
 
     # -------- MULTI-DIM --------
     elif analysis.get("type") == "multi_dimensional":

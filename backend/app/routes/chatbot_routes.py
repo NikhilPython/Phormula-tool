@@ -1,7 +1,6 @@
 from __future__ import annotations
 import os
 import re
-import logging
 import calendar
 from openai import OpenAI 
 from typing import Any, Dict, List, Optional, Tuple
@@ -45,22 +44,16 @@ SECRET_KEY = os.getenv("SECRET_KEY")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 DB_URL = os.getenv("DATABASE_URL")
 
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
 
 # Create SQLAlchemy engine
 try:
     engine = create_engine(DB_URL, pool_pre_ping=True, pool_recycle=1800)
-    logger.info("Database engine initialized successfully")
 except Exception:
-    logger.exception("DB engine init error")
     engine = None
 
 try:
     oa_client = OpenAI(api_key=OPENAI_API_KEY)
-    logger.info("OpenAI client initialized")
 except Exception:
-    logger.exception("Failed to init OpenAI client")
     oa_client = None
 
 # Blueprint
@@ -102,9 +95,7 @@ st_model = None
 if SentenceTransformer is not None:
     try:
         st_model = SentenceTransformer("all-MiniLM-L6-v2")
-        logger.info("Sentence transformer model loaded")
     except Exception as e:
-        logger.warning("Error loading sentence transformer: %s", e)
         st_model = None
 
 
@@ -213,7 +204,6 @@ def save_chat_to_db(user_id, message, response):
         return rec.id
     except Exception as e:
         db.session.rollback()
-        logger.exception("Failed to save chat to database")
         return None
     
 _LAST_N_RE = re.compile(r"\b(last|past|previous)\s+(\d+)\s+months?\b", re.I)
@@ -271,7 +261,6 @@ def get_earliest_data_year_month(user_id: int, country: Optional[str]) -> tuple[
                 return (1970, 1)
             return (int(d.year), int(d.month))
     except Exception:
-        logger.exception("get_earliest_data_year_month failed")
         return (1970, 1)
 
 
@@ -321,7 +310,6 @@ def get_latest_data_year_month(user_id: int, country: Optional[str]) -> tuple[in
                 return (1970, 1)
             return (int(d.year), int(d.month))
     except Exception:
-        logger.exception("get_latest_data_year_month failed")
         return (1970, 1)
     
 def get_data_span_year_month(user_id: int, country: Optional[str]) -> tuple[tuple[int, int], tuple[int, int]]:
@@ -393,7 +381,6 @@ def get_data_span_year_month(user_id: int, country: Optional[str]) -> tuple[tupl
                 return (1970, 1), (1970, 1)
             return (int(min_d.year), int(min_d.month)), (int(max_d.year), int(max_d.month))
     except Exception:
-        logger.exception("get_data_span_year_month failed")
         return (1970, 1), (1970, 1)
 
 ############################################################################################
@@ -590,7 +577,6 @@ class VectorDatabase:
 
     def initialize_vectors(self, user_id: str, country: Optional[str] = None) -> bool:
         if not engine:
-            logger.error("DB engine is not initialized")
             return False
         try:
             key = self._key(user_id, country)
@@ -606,17 +592,14 @@ class VectorDatabase:
                 df = pd.DataFrame(result.fetchall(), columns=result.keys())
 
             if df.empty:
-                logger.warning("No data found in table %s", table_name)
                 return False
 
             searchable = df.fillna("").astype(str).agg(" | ".join, axis=1).tolist()
             vectors = self.vectorizer.fit_transform(searchable)
             self.vectors_by_key[key] = vectors
             self.data_cache[key] = df
-            logger.info("Vector DB initialized for %s with %d rows", table_name, len(df))
             return True
         except Exception:
-            logger.exception("initialize_vectors error")
             return False
 
     def semantic_search(self, query: str, user_id: str, country: Optional[str] = None, top_k: int = 5):
@@ -639,7 +622,6 @@ class VectorDatabase:
                     })
             return res
         except Exception:
-            logger.exception("semantic_search error")
             return []
 
 
@@ -1024,7 +1006,6 @@ class FilterParser:
                             terms.add(tok.lower())
                 return terms
             except Exception as e:
-                print("[DEBUG] metric_terms_cached failed:", e)
                 return set()
 
         METRIC_TERMS = _metric_terms_cached()
@@ -1107,21 +1088,16 @@ class FilterParser:
 
             cand = " ".join(toks_out).strip(" .,-:/\\|()[]{}'\"")
             if cut_at:
-                print(f"[DEBUG] {label} boundary stop at:", cut_at, "→ cand:", repr(cand))
+                pass
             if not cand:
-                print(f"[DEBUG] {label} → rejected (empty after boundary filtering)")
                 return None
             if len(cand) > 80:
-                print(f"[DEBUG] {label} → rejected (len>80):", len(cand), repr(cand))
                 return None
             if self._looks_like_money(cand.lower()):
-                print(f"[DEBUG] {label} → rejected (looks like money):", repr(cand))
                 return None
             if _looks_like_time_phrase(cand):
-                print(f"[DEBUG] {label} → rejected (looks like time phrase):", repr(cand))
                 return None
             if cand.lower() in METRIC_TERMS:
-                print(f"[DEBUG] {label} → rejected (looks like metric term):", repr(cand))
                 return None
 
             cand = re.sub(r"\s{2,}", " ", cand)
@@ -1179,7 +1155,7 @@ class FilterParser:
             raw = m.group(1)
             first_tok = re.split(r"\s+", raw.strip(), 1)[0].strip(" .,-:/\\|()[]{}'\"").lower()
             if first_tok in METRIC_TERMS:
-                print("[DEBUG] in_phrase rejected: starts with metric term:", first_tok)
+                pass
             else:
                 cand = _clean_candidate('in_phrase', raw)
                 if cand and (cand.lower() not in self.COUNTRY_WORDS) and (cand.lower() not in self.MONTH_WORDS) \
@@ -1187,7 +1163,7 @@ class FilterParser:
                     
                     return cand
                 else:
-                    print("[DEBUG] in_phrase candidate rejected:", repr(cand))
+                    pass
 
         # ---------- of_for patterns ----------
         patterns = [
@@ -1208,7 +1184,7 @@ class FilterParser:
                     
                     return cand
                 else:
-                    print(f"[DEBUG] of_for_{idx} rejected (time/country/year/metric) cand=", repr(cand))     
+                    pass
         return None
 
 
@@ -1582,7 +1558,6 @@ def resolve_family_skus(user_id: int, country: Optional[str], family_token: str,
 
         return skus
     except Exception:
-        logging.exception("resolve_family_skus failed")
         return []
 
 
@@ -1686,7 +1661,6 @@ class DataAnalyzer:
 
             return {"summary": summary, "insights": insights, "record_count": len(df), "columns_analyzed": list(df.columns)}
         except Exception:
-            logger.exception("analyze_results error")
             return {"summary": "Error analyzing data", "insights": []}
 
     def natural_response(self, analysis: Dict[str, Any], query: str) -> str:
@@ -1711,7 +1685,6 @@ class DataAnalyzer:
                 pass
             return resp
         except Exception:
-            logger.exception("natural_response error")
             return "I found some data but had trouble analyzing it. Please try rephrasing your question."
 
 # ---------- special calculations ----------
@@ -1880,7 +1853,6 @@ def resolve_product_by_sku(engine, user_id: int, country: Optional[str], sku: st
             row = conn.execute(sql, {"sku": sku.strip()}).fetchone()
         return (row[0] or "").strip() if row else None
     except Exception:
-        logger.exception("resolve_product_by_sku failed")
         return None
 
 
@@ -1968,7 +1940,6 @@ def apply_reply_to_pending(user_id: int, reply_text: str, engine) -> Optional[di
    
                     continue
                 else:
-                    logging.warning(f"SKU lookup failed for '{user_choice}' (user_id={user_id}, country={eff_country})")
                     plan["needs_clarification"] = True
                     still_missing.append("product")
                     continue
@@ -2150,7 +2121,7 @@ def exec_plan_via_formula(self, *, plan: dict, query: str, user_id: str, country
                 if widened and widened.get("start") and widened.get("end"):
                     return {"start": widened["start"][:10], "end": widened["end"][:10]}
             except Exception as e:
-                print(f"[DEBUG][coerce_time_range] clamp failed for '{s}': {e}")
+                pass
 
         # ---------- step 3: plain YYYY-MM (month) ----------
         m = re.fullmatch(r"(\d{4})-(0?[1-9]|1[0-2])", s)
@@ -2308,7 +2279,7 @@ def exec_plan_via_formula(self, *, plan: dict, query: str, user_id: str, country
                 plan["time_range"] = clamp_try
                 
         except Exception as e:
-            print(f"[DEBUG][time-fallback] clamp failed: {e}")
+            pass
 
     # 🔄 Recompute coerced to stay in sync with possibly updated plan.time_range
     coerced = coerced or _coerce_time_range(plan.get("time_range"), user_id=int(user_id), country=country)
@@ -2577,7 +2548,7 @@ def exec_plan_via_formula(self, *, plan: dict, query: str, user_id: str, country
                 try:
                     filter_numeric.append((fld, opf if opf != "eq" else "=", float(val)))
                 except Exception:
-                    print(f"[DEBUG] ignoring non-numeric value for numeric filter {fld} {opf} {val}")
+                    pass
                 continue
 
             if opf in {"=", "eq"} and fld in REAL_TEXT_COLS:
@@ -2590,7 +2561,7 @@ def exec_plan_via_formula(self, *, plan: dict, query: str, user_id: str, country
     # ---------- PATCH D ----------
     try:
         if has_sku_clause:
-            print(f"[DEBUG] PATCH D: has explicit SKU clause → skip SKU disambiguation")
+            pass
         else:
             fam = (plan.get("product") or "").strip()
             force_product_only = bool(plan.get("force_product_only"))
@@ -2598,7 +2569,7 @@ def exec_plan_via_formula(self, *, plan: dict, query: str, user_id: str, country
             if fam and not is_mix_metric:
                 if force_product_only:
                     # Explicit: sirf is product ko hi lo, family logic bilkul mat chalao
-                    print(f"[DEBUG] PATCH D: force_product_only=True for '{fam}' → skipping family-SKU logic")
+                    pass
                 else:
                     # ✅ Family-SKU logic sirf tab jab user khud bole
                     # "all variants" / "full range" / "family total" / etc.
@@ -2610,12 +2581,12 @@ def exec_plan_via_formula(self, *, plan: dict, query: str, user_id: str, country
 
                     if not wants_all_intent:
                         # Normal case: "classic" → sirf product_name filter, no family merge/clarify
-                        print(f"[DEBUG] PATCH D: no all-variants intent detected for '{fam}' → skipping family-SKU logic")
+                        pass
                     else:
                         # User ne explicitly bola hai ke saare variants chahiye
                         skus_for_family = resolve_family_skus(int(user_id), country, fam, limit=500)
                         if len(skus_for_family) == 0:
-                            print(f"[DEBUG] PATCH D: no SKUs found for '{fam}'")
+                            pass
                         elif len(skus_for_family) == 1:
                             only = skus_for_family[0]
                             filter_like  = [(c, v) for (c, v) in filter_like  if c.lower() != "product_name"]
@@ -2629,7 +2600,7 @@ def exec_plan_via_formula(self, *, plan: dict, query: str, user_id: str, country
                             filter_in_list.append(("sku", skus_for_family))
                             
     except Exception as _e:
-        print("[DEBUG][WARN] PATCH D failed:", _e)
+        pass
 
 
     # ===== MIX METRIC FIX (final) =====
@@ -2673,14 +2644,14 @@ def exec_plan_via_formula(self, *, plan: dict, query: str, user_id: str, country
             rs = conn.execute(text(sql), params)
             df = pd.DataFrame(rs.fetchall(), columns=rs.keys())
     except Exception as e:
-        import traceback; traceback.print_exc()
+        pass; pass
         return pd.DataFrame({"_":[f"SQL error: {e}"]}), "sql_special"
 
     try:
         debug_money_sums(df, label=f"metric={metric_name} time={plan.get('time_range')} country={country}", fields=MONETARY_FIELDS)
         debug_money_sums(df, label="by SKU snapshot", fields=MONETARY_FIELDS, per="sku", top=10)
     except Exception as _e:
-        print("[DEBUG] debug_money_sums failed:", _e)
+        pass
 
     # ---------- SPECIAL CALCULATIONS (RUN BEFORE FE) ----------
     try:
@@ -2695,7 +2666,7 @@ def exec_plan_via_formula(self, *, plan: dict, query: str, user_id: str, country
         if special_daily:
             return pd.DataFrame({"_":[special_daily]}), "sql_special"
     except Exception as e:
-        print("[DEBUG][WARN] Special calculations failed:", repr(e))
+        pass
 
     # Compute via FormulaEngine
     gb_current = (plan.get("group_by") or "").lower().strip()
@@ -2718,15 +2689,15 @@ def exec_plan_via_formula(self, *, plan: dict, query: str, user_id: str, country
     
     try:
         if metric_name == "sales":
-            print(f"[TRACE][FE] evaluator is fe._sales? {evaluator is fe._sales}")
+            pass
         elif metric_name == "profit":
-            print(f"[TRACE][FE] evaluator is fe._profit? {evaluator is fe._profit}")
+            pass
         elif metric_name == "tax":
-            print(f"[TRACE][FE] evaluator is fe._tax? {evaluator is fe._tax}")
+            pass
         elif metric_name == "credits":
-            print(f"[TRACE][FE] evaluator is fe._credits? {evaluator is fe._credits}")
+            pass
     except Exception as _e:
-        print("[TRACE][FE] evaluator identity check failed:", _e)
+        pass
 
     if evaluator is None:
         return pd.DataFrame({"_":[f"I can’t compute '{metric_name}'. Try one of: {', '.join(sorted(fe.registry.keys()))}."]}), "sql_special"
@@ -2734,7 +2705,7 @@ def exec_plan_via_formula(self, *, plan: dict, query: str, user_id: str, country
     try:
         payload = evaluator(df, ctx)
     except Exception as e:
-        import traceback; traceback.print_exc()
+        pass; pass
         return pd.DataFrame({"_":[f"Compute error: {e}"]}), "sql_special"
 
     # --- Operation post-processing -------------------------------------------
@@ -3369,7 +3340,7 @@ def _auto_fill_defaults(plan, query, user_id, country_override, lc):
                 filled = True
                 
     except Exception as e:
-        print("[DEBUG][defaults] product auto-pick failed:", e)
+        pass
 
     if filled:
         plan["needs_clarification"] = False
@@ -3413,7 +3384,6 @@ class QueryEngine:
                     return n
             return names[0]
         except Exception:
-            logger.exception("resolve_product_name error")
             return None
 
     def _fee_rows_for_product(self, *, user_id: str, country: Optional[str], product_phrase: str, time_entities: Dict[str, Any], ql: str) -> pd.DataFrame:
@@ -3484,7 +3454,6 @@ class QueryEngine:
                 rs = conn.execute(text(sql), params)
                 return pd.DataFrame(rs.fetchall(), columns=rs.keys())
         except Exception:
-            logger.exception("fee query error")
             return pd.DataFrame()
 
     def process(self, *, query: str, user_id: str, country_override: Optional[str] = None) -> Tuple[pd.DataFrame, str]:
@@ -3532,7 +3501,6 @@ class QueryEngine:
             filter_entities = self.filters.parse_filters(query)
 
         except Exception as e:
-            print("[DEBUG][ERROR] Parsing phase failed:", repr(e))
             raise
 
         ql = query.lower()
@@ -3571,7 +3539,7 @@ class QueryEngine:
 
 
         except Exception as e:
-            print("[DEBUG][ERROR] Product resolution failed:", repr(e))
+            pass
             # continue; we can still try to answer without product narrowing
 
         # ---------------- PATCH D: prefer SKU filters over product_name LIKE ----------------
@@ -3598,7 +3566,7 @@ class QueryEngine:
                 filter_entities.setdefault("in_list", []).append(("sku", skus_for_family))
 
         except Exception as _e:
-            print("[DEBUG][WARN] SKU preference patch failed:", _e)
+            pass
         # -----------------------------------------------------------------------------
 
         # --- Breakdown policy ------------------------------------------------------
@@ -3609,7 +3577,6 @@ class QueryEngine:
 
         # --- Fee-special path (EXISTS query) --------------------------------------
         if fee_intent and (resolved_exact or guessed_phrase):
-            print("[DEBUG] Fee intent + product detected → running _fee_rows_for_product()")
             try:
                 t_fee = time.perf_counter()
                 df_fee = self._fee_rows_for_product(
@@ -3624,7 +3591,7 @@ class QueryEngine:
 
                     return df_fee, "sql"
             except Exception as e:
-                print("[DEBUG][ERROR] _fee_rows_for_product failed:", repr(e))
+                pass
 
         # --- Decide SQL vs vector --------------------------------------------------
         try:
@@ -3647,7 +3614,7 @@ class QueryEngine:
 
                     return df, "vector"
         except Exception as e:
-            print("[DEBUG][ERROR] Vector flow failed:", repr(e))
+            pass
             # fall back to SQL
 
         # --- Build + run SQL -------------------------------------------------------
@@ -3672,7 +3639,6 @@ class QueryEngine:
             dt_exec = (time.perf_counter()-t_exec)*1000.0
     
         except Exception as e:
-            print("[DEBUG][ERROR] SQL phase failed:", repr(e))
             raise
 
         # --- Special calculations --------------------------------------------------
@@ -3688,7 +3654,7 @@ class QueryEngine:
 
                 return pd.DataFrame({"_": [special_daily]}), "sql_special"
         except Exception as e:
-            print("[DEBUG][WARN] Special calculations failed:", repr(e))
+            pass
 
         # --- Formula evaluation ----------------------------------------------------
         try:
@@ -3726,9 +3692,9 @@ class QueryEngine:
 
                             return pretty, "sql_formula"
                 else:
-                    print("[DEBUG][WARN] No evaluator for formula:", formula_name)
+                    pass
         except Exception as e:
-            print("[DEBUG][ERROR] Formula evaluation failed:", repr(e))
+            pass
             # fall through to default return
 
         # --- Default return --------------------------------------------------------
@@ -4011,7 +3977,6 @@ def run_ai_advisor(
         return lines or ["I couldn’t generate recommendations right now."], "advisor"
 
     except Exception as e:
-        print("[DEBUG][ai-advisor] failed:", e)
         return ["I couldn’t generate recommendations right now."], "advisor"
 
 
@@ -4097,7 +4062,7 @@ def chatbot():
                 store[int(user_id)]["objective"] = objective
 
         except Exception as _e:
-            print("[DEBUG][followup] failed to stash context:", _e)
+            pass
 
     def ok(payload: dict):
         if "success" not in payload:
@@ -4125,7 +4090,6 @@ def chatbot():
 
                 return _df, _mode
             except Exception as e:
-                print(f"[DEBUG][recover] {tag} failed:", e)
                 return None, None
 
         # 0) Drop literal 'all products' equals filters and switch to per-product breakdown
@@ -4327,13 +4291,8 @@ def chatbot():
             # Only accept if EXACTLY one match (no ambiguity)
             if len(cands) == 1:
                 target_sku = cands[0].get("sku")
-                print(
-                    f"[DEBUG][EARLY_PRODUCT_MATCH] "
-                    f"product_name='{cands[0].get('product_name')}' "
-                    f"sku='{target_sku}'"
-                )
         except Exception as e:
-            print("[DEBUG][EARLY_PRODUCT_MATCH] failed:", e)
+            pass
 
     # ------------------------------------------------------------------
     # Current user objective (AI Analyst context)
@@ -4355,9 +4314,8 @@ def chatbot():
             cands = product_candidates(engine, user_id, eff_country, query.strip(), limit=5) or []
             if len(cands) == 1:
                 target_sku = cands[0].get("sku") or cands[0].get("product_name")
-                print(f"[DEBUG][PRODUCT_MATCH] matched product_name='{cands[0].get('product_name')}'")
         except Exception as e:
-            print("[DEBUG][PRODUCT_MATCH] failed:", e)
+            pass
 
 
  
@@ -4424,13 +4382,9 @@ def chatbot():
 
                 if matched_skus:
                     target_sku = matched_skus
-                    print(
-                        f"[DEBUG][OBJECTIVE_PRODUCT_GROUP] "
-                        f"product_name='{query}' skus={matched_skus}"
-                    )
 
             except Exception as e:
-                print("[DEBUG][OBJECTIVE_PRODUCT_GROUP] failed:", e)
+                pass
 
         # ---------------------------------------------------------
         # 🔒 Fallback: explicit SKU token only (never overrides)
@@ -4438,10 +4392,6 @@ def chatbot():
         if not target_sku:
             target_sku = _extract_target_sku_from_query(query)
 
-        print(
-            f"[DEBUG][OBJECTIVE_ADVISOR] "
-            f"country={eff_country} month={timeline}-{year} target_sku={target_sku}"
-        )
 
         # 5️⃣ Run AI Analyst
         lines = BusinessAdvisor.recommend(
@@ -4509,7 +4459,7 @@ def chatbot():
                     if not plan.get("group_by"):
                         plan["group_by"] = "product"
             except Exception as _e:
-                print("[DEBUG][WARN] pending 'all products' normalization failed:", _e)
+                pass
 
            
             # ✅ ADD THIS EXACTLY HERE
@@ -4537,7 +4487,7 @@ def chatbot():
                     target_sku = plan.get("product")
 
             except Exception as _e:
-                print("[DEBUG][target_sku][pending] extraction failed:", _e)
+                pass
 
             # Advisor short-circuit (pending)
             lines, mode_used = run_ai_advisor(
@@ -4712,9 +4662,9 @@ def chatbot():
                         "table": table_records
                     })
                 except Exception as e:
-                    print("[DEBUG][new-products] overview fast-path failed, falling back:", e)
+                    pass
     except Exception as e:
-        print("[DEBUG][new-products] detection failed:", e)
+        pass
 
     # ------------ STEP 3.44: Follow-up vs New Query decision ----------------
     # ADDED: Safe defaults so later blocks never crash if decide_* throws.
@@ -4733,23 +4683,22 @@ def chatbot():
 
         # Run updated decision logic
         decision = decide_followup_or_new(query, lc, last_user_msg, now_ts=time.time())
-        print(f"[DEBUG][followup-decision] {decision}")
 
         if decision.get("mode") == "followup":
             # ⛔️ Do NOT overwrite the user's text.
             # Keep synth around only to *prime* the planner later.
             if decision.get("synth"):
-                print(f"[DEBUG][followup] (keeping user text) synth query → {decision['synth']}")
+                pass
             else:
-                print("[DEBUG][followup] no synthesized query; will backfill from LAST_CONTEXT")
+                pass
     except Exception as _e:
-        print("[DEBUG][followup-decision] failed:", _e)
+        pass
 
     # ------------ STEP 3.45: Follow-up synthesis (context-driven, no keyword heuristics) ----------
     if decision.get("mode") == "followup" and not decision.get("synth"):
         # Nothing was synthesized in decide_followup_or_new.
         # We'll let the planner pick the operation, but backfill context below.
-        print("[DEBUG][followup] no synthesized query; will backfill from LAST_CONTEXT")
+        pass
 
     # Build a planning prompt that preserves the user’s wording,
     # and only APPENDS hints (clamped time, synthesized follow-up, and strict context).
@@ -4817,7 +4766,7 @@ def chatbot():
                 plan["explicit_sku"] = True
 
     except Exception as _e:
-        print("[DEBUG][target_sku] extraction failed:", _e)
+        pass
 
 
 
@@ -4846,7 +4795,7 @@ def chatbot():
                 plan["group_by"] = "product" if (plan.get("operation") in {"rank","breakdown"}) else None
             
     except Exception as _e:
-        print("[DEBUG] SKU sanitize failed:", _e)
+        pass
 
     if decision.get("mode") == "followup":
         # Context backfill for missing slots
@@ -4882,7 +4831,7 @@ def chatbot():
                     plan["time_range"] = {"start": tr["start"], "end": tr["end"]}
                    
         except Exception as e:
-            print("[DEBUG][followup] clamp fill failed:", e)
+            pass
 
     # ------------ STEP 3.5: Automatic intent routing -------------------------
     intent = None
@@ -4893,7 +4842,6 @@ def chatbot():
         conf = float(r.get("confidence") or 0.0)
    
     except Exception as e:
-        print("[DEBUG][router] intent routing failed:", e)
         intent = intent or "analytics"
 
     try:
@@ -4975,7 +4923,7 @@ def chatbot():
                     return ok({"mode": mode_used, "response": reply, "message_id": msg_id})
 
             except Exception as e:
-                print("[DEBUG][advisor-fallback] failed:", e)
+                pass
 
             # --- 2) Only if no usable data, fall back to generic LLM ---
             reply = generate_general_answer(query)
@@ -5042,7 +4990,7 @@ def chatbot():
                     return ok({"mode": mode_used, "response": reply, "message_id": msg_id})
 
             except Exception as e:
-                print("[DEBUG][advisor-fallback] failed:", e)
+                pass
 
             reply = "That seems outside my scope. Could you rephrase your question to focus on finance, business, or your Amazon data?"
             msg_id = save_chat_to_db(user_id, query, reply) or None
@@ -5050,7 +4998,7 @@ def chatbot():
 
         # else intent == analytics → fall through to planner
     except Exception as e:
-        print("[DEBUG][router] intent routing failed (outer):", e)
+        pass
         # Fall through to planner on any unexpected routing error.
 
     # ------------ STEP 3.48: SKU lookup (router-gated, no early exit on empty) ------------
@@ -5139,7 +5087,7 @@ def chatbot():
                     plan["explicit_sku"] = True
 
         except Exception as _e:
-            print("[DEBUG][target_sku] extraction failed:", _e)
+            pass
 
 
         lc_for_defaults = (globals().setdefault("LAST_CONTEXT", {}).get(int(user_id)) or {})
@@ -5185,7 +5133,7 @@ def chatbot():
                         plan["time_range"] = {"start": tr["start"], "end": tr["end"]}
 
             except Exception as e:
-                print("[DEBUG][followup/main] clamp fill failed:", e)
+                pass
 
 
         # Advisor short-circuit (main branch) — unified AI Analyst
@@ -5273,9 +5221,9 @@ def chatbot():
                     }
 
             except Exception as e:
-                print("[DEBUG][WARN] Future clamp failed:", e)
+                pass
         except Exception as _e:
-            print("[DEBUG][WARN] NL time backfill failed:", _e)
+            pass
 
         # Month-group fallback → span available history
         try:
@@ -5288,7 +5236,7 @@ def chatbot():
                 plan["time_range"] = {"start": start_span, "end": end_span}
 
         except Exception as _e:
-            print("[DEBUG][WARN] month-group default time fill failed:", _e)
+            pass
 
         # Country normalization
         try:
@@ -5304,7 +5252,7 @@ def chatbot():
                     plan["country"] = ctry
 
         except Exception as _e:
-            print("[DEBUG][WARN] country normalization failed:", _e)
+            pass
 
         # --- Product disambiguation (with context auto-pick) -----------------
         try:
@@ -5328,7 +5276,6 @@ def chatbot():
             raw_plan_product = (plan.get("product") or "").strip()
             if alias_name and raw_plan_product and raw_plan_product.lower() == alias_name.lower():
                 # e.g. "(alias: skin elements)" – this is the business alias, not a specific product
-                print(f"[DEBUG] product came only from alias '{alias_name}' → clearing plan['product']")
                 plan["product"] = None
                 raw_plan_product = ""
 
@@ -5341,7 +5288,6 @@ def chatbot():
 
             # 2) If there is NO product intent, skip disambiguation and pick portfolio defaults
             if not wants_split and not explicit_product:
-                print("[DEBUG] no product intent detected → portfolio-level analysis (no clarify)")
                 plan.pop("product", None)
                 plan["force_product_only"] = False
                 op = (plan.get("operation") or "").lower()
@@ -5381,7 +5327,7 @@ def chatbot():
                             if resolved:
                                 cands = [{"product_name": r.get("product_name")} for r in resolved if r.get("product_name")]
                     else:
-                        print("[DEBUG] product phrase invalid; skipping candidate lookup")
+                        pass
 
                 # 4) Apply context reuse or clarification logic
                 if not cands:
@@ -5435,7 +5381,7 @@ def chatbot():
                                     picked = True
 
                     except Exception as _e:
-                        print("[DEBUG] context auto-pick failed:", _e)
+                        pass
 
                     if not picked:
                         # IMPORTANT CHANGE:
@@ -5451,7 +5397,7 @@ def chatbot():
                                 # Simple choice: first candidate
                                 chosen = (cands[0].get("product_name") or "").strip()
                             except Exception as _e:
-                                print("[DEBUG] auto-pick from cands failed:", _e)
+                                pass
 
                             if chosen:
                                 plan["product"] = chosen
@@ -5463,7 +5409,7 @@ def chatbot():
                                 plan["force_product_only"] = False
 
         except Exception as _e:
-            print("[DEBUG][WARN] product disambiguation failed:", _e)
+            pass
 
         # --- Generic slot detection (top_k, country, time_range) --------------
         # Ensure country is set on follow-ups before we ask for it
@@ -5499,7 +5445,7 @@ def chatbot():
       
                 # (Fall through to the normal execution path below)
         except Exception as _e:
-            print("[DEBUG][advisor-skip] failed:", _e)
+            pass
 
         missing = slots_missing_for(plan, query, country_override, parse_time_fn=FilterParser().parse_time)
 
@@ -5580,7 +5526,6 @@ def chatbot():
                     })
 
                 except Exception as e:
-                    print("[DEBUG][advisor-main] failed, falling back to sql_formula narrative:", e)
                     reply = generate_openai_answer(
                         user_query=orig_q,
                         mode="sql_formula",
@@ -5643,8 +5588,6 @@ def chatbot():
         return ok({"response": reply, "message_id": msg_id, "mode": mode})
 
     except Exception as e:
-        import traceback
-        traceback.print_exc()
 
         return Response(
             json.dumps({
@@ -5682,7 +5625,6 @@ def chatbot_history():
             return jsonify({"success": True})
         except Exception:
             db.session.rollback()
-            logger.exception("Failed to delete chat history")
             return jsonify({"success": False, "message": "Could not clear history"}), 500
 
 
@@ -5715,7 +5657,6 @@ def chatbot_history():
             })
         return jsonify({"success": True, "items": items})
     except Exception:
-        logger.exception("History fetch error")
         return jsonify({"success": False, "message": "Could not load history"}), 500
 
 
@@ -5763,9 +5704,8 @@ def chatbot_feedback():
                 try:
                     learn_metric_alias(term, alias_of)
                     learned = {term: alias_of}
-                    logger.info("Learned alias (existing row): %r -> %r", term, alias_of)
                 except Exception:
-                    logger.exception("Could not learn alias (existing row)")
+                    pass
 
             return jsonify({"success": True, "message_id": row.id, "learned": learned})
 
@@ -5797,14 +5737,12 @@ def chatbot_feedback():
             try:
                 learn_metric_alias(term, alias_of)
                 learned = {term: alias_of}
-                logger.info("Learned alias (new row): %r -> %r", term, alias_of)
             except Exception:
-                logger.exception("Could not learn alias (new row)")
+                pass
 
         return jsonify({"success": True, "message_id": rec.id, "learned": learned})
 
     except Exception:
         db.session.rollback()
-        logger.exception("feedback error")
         return jsonify({"success": False, "message": "Could not save feedback"}), 500
 

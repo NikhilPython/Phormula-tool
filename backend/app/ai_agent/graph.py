@@ -1,6 +1,5 @@
 from __future__ import annotations
 import json
-import logging
 import os
 import re
 from dataclasses import dataclass
@@ -43,7 +42,6 @@ from app.ai_agent.semantic_layer import (
 )
 from app.ai_agent.state import AgentState
 
-logger = logging.getLogger(__name__)
 
 
 INSUFFICIENT_BALANCE_MESSAGE = (
@@ -460,7 +458,6 @@ class SimpleGraph:
             return _invoke_agent(state)
 
         except Exception as exc:
-            logger.exception("Agent invocation failed")
 
             if _is_insufficient_quota_error(exc):
                 state["error"] = "insufficient_quota"
@@ -518,15 +515,6 @@ def _apply_semantic_resolution(state: AgentState, semantic: Any) -> None:
 
     semantic_dict = semantic.to_dict() if hasattr(semantic, "to_dict") else dict(semantic)
     state["semantic_resolution"] = semantic_dict
-    logger.info(
-        "[SEMANTIC] primary=%s metrics=%s broad=%s anomaly=%s confidence=%s reason=%s",
-        semantic_dict.get("primary_metric_name"),
-        semantic_dict.get("metric_names"),
-        semantic_dict.get("is_broad_business_analysis"),
-        semantic_dict.get("needs_anomaly_scan"),
-        semantic_dict.get("confidence"),
-        semantic_dict.get("reason"),
-    )
 
     semantic_metrics = sanitize_metric_list(semantic_dict.get("metric_names") or [], allow_derived=True)
     semantic_primary = normalize_metric_name(semantic_dict.get("primary_metric_name"))
@@ -669,7 +657,6 @@ def _prepare_metrics_for_direct_tools(state: AgentState) -> None:
             semantic = dict(state.get("semantic_resolution") or {})
             semantic["direct_tool_dropped_derived_metrics"] = dropped_metrics
             state["semantic_resolution"] = semantic
-            logger.info("[SEMANTIC_DIRECT_GUARD] dropped non-queryable metrics=%s", dropped_metrics)
 
         if queryable_metrics:
             state["metric_names"] = queryable_metrics
@@ -682,7 +669,6 @@ def _prepare_metrics_for_direct_tools(state: AgentState) -> None:
     if state.get("metric_name") and not _queryable_metric(state.get("metric_name")):
         replacement = _first_queryable_metric(state.get("metric_names") or [])
         if replacement:
-            logger.info("[SEMANTIC_DIRECT_GUARD] metric %s -> %s", state.get("metric_name"), replacement)
             state["metric_name"] = replacement
 
 
@@ -1101,7 +1087,6 @@ def _resolve_product_queries_from_data(engine: Any, user_id: int, country: str, 
                     matches.append(product)
         return list(dict.fromkeys(matches))[:5]
     except Exception:
-        logger.debug("Product resolution from data failed", exc_info=True)
         return []
 
 
@@ -1243,12 +1228,10 @@ def _plan_request(query: str, email_requested: bool = False) -> RequestPlan:
             target_sales=result.target_sales,
         )
     except Exception as exc:
-        logger.exception("Planner failed")
 
         if _is_insufficient_quota_error(exc):
             raise
 
-        logger.warning("Planner failed; using heuristic fallback")
         return fallback
 
 
@@ -1860,7 +1843,6 @@ def _validate_and_replan_execution(state: AgentState) -> AgentState:
         "tool_trace": list(state.get("tool_trace") or []),
     }
     state["execution_validation"] = validation
-    logger.info("[EXECUTION_VALIDATION] %s", validation)
 
     if valid or state.get("contract_replan_attempted"):
         return state
@@ -1869,15 +1851,8 @@ def _validate_and_replan_execution(state: AgentState) -> AgentState:
     already_ran = set(state.get("tool_trace") or [])
     fallback_tools = [tool for tool in fallback_tools if tool not in already_ran]
     if not fallback_tools:
-        logger.warning("[EXECUTION_VALIDATION] Invalid shape but no fallback tool is available")
         return state
 
-    logger.warning(
-        "[CONTRACT_REPLAN] expected=%s actual=%s fallback=%s",
-        expected,
-        sorted(actual_shapes),
-        fallback_tools,
-    )
     state["contract_replan_attempted"] = True
     _clear_execution_payload_for_replan(state)
     _apply_expected_result_shape_to_state(state, expected)
@@ -1893,7 +1868,6 @@ def _validate_and_replan_execution(state: AgentState) -> AgentState:
         "tool_trace": list(state.get("tool_trace") or []),
         "replanned": True,
     }
-    logger.info("[EXECUTION_VALIDATION_AFTER_REPLAN] %s", state["execution_validation"])
     return state
 
 
@@ -1901,30 +1875,21 @@ def _build_tool_plan(state: AgentState) -> List[str]:
 
     contract_plan = _tool_plan_from_expected_shape(state)
     if contract_plan is not None:
-        logger.info(
-            "[CONTRACT_ROUTE] expected_shape=%s tools=%s",
-            state.get("expected_result_shape"),
-            contract_plan,
-        )
         return contract_plan
 
     if _is_pricing_recommendation_request(state):
-        logger.info("[ROUTE_FIX] pricing/ASP recommendation -> pricing_advisor tool")
         return ["pricing_advisor"]
 
     if _is_forecast_request(state):
-        logger.info("[ROUTE_FIX] forecast request -> forecast_analysis")
         return ["forecast_analysis"]
 
     if state.get("target_countries") and len(state.get("target_countries") or []) > 1:
-        logger.info("[ROUTE_FIX] multi-country request -> multi_country tool")
         return ["multi_country"]
     
     # -------- 🔥 COMPOSITE PRIORITY --------
     # Handles queries like:
     # "Which product contributed most to the second highest profit month?"
     if state.get("analysis_type") == "ranked_extreme_contribution":
-        logger.info("[ROUTE_FIX] ranked extreme contribution → ranked_extreme_contribution tool")
         return ["ranked_extreme_contribution"]
 
     # -------- 🔥 EXTREME PRIORITY --------
@@ -1937,7 +1902,6 @@ def _build_tool_plan(state: AgentState) -> List[str]:
             state["ranking_direction"] = "bottom" if any(token in query for token in ["lowest", "bottom", "worst"]) else "top"
         if not state.get("top_n") and "which " in _normalize(state.get("user_query") or ""):
             state["top_n"] = 1
-        logger.info("[ROUTE_FIX] product ranking query -> ranking tool")
         return ["ranking"]
 
     if state.get("dimension") == "sku" and state.get("answer_shape") in {"ranking", "extreme"}:
@@ -1946,31 +1910,25 @@ def _build_tool_plan(state: AgentState) -> List[str]:
             state["ranking_direction"] = "bottom" if state.get("extreme_type") == "min" else "top"
         if not state.get("top_n") and (state.get("extreme_type") or "which " in (state.get("user_query") or "").lower()):
             state["top_n"] = 1
-        logger.info("[ROUTE_FIX] SKU/product extreme request -> ranking tool")
         return ["ranking"]
 
     if state.get("answer_shape") == "extreme":
-        logger.info("[ROUTE_FIX] extreme → extreme tool")
         return ["extreme"]
 
     # -------- 🔥 EMAIL PRIORITY (FIXED) --------
     if state.get("intent") == "email":
         if state.get("analysis_type") == "summary":
-            logger.info("[ROUTE_FIX] email summary → summary tool")
             return ["summary"]
 
-        logger.info("[ROUTE] email → standard_analysis")
         return ["standard_analysis"]
 
     if state.get("intent") in {"chat", "explain", "clarify"}:
         return []
 
     if state.get("analysis_type") == "anomaly_scan" or _is_anomaly_request(state):
-        logger.info("[ROUTE_FIX] anomaly request -> anomaly_scan tool")
         return ["anomaly_scan"]
 
     if _requires_business_advisor(state):
-        logger.info("[ROUTE_FIX] advanced business request -> business_advisor tool")
         return ["business_advisor"]
 
     # if state.get("target_countries") and len(state.get("target_countries") or []) > 1:
@@ -1980,7 +1938,6 @@ def _build_tool_plan(state: AgentState) -> List[str]:
 
     if metric_name in INVENTORY_METRICS:
         if state.get("analysis_type") == "comparison" or state.get("answer_shape") == "comparison":
-            logger.info("[ROUTE_FIX] inventory comparison -> standard_analysis")
             return ["standard_analysis"]
         state["analysis_type"] = "diagnosis"
         return ["standard_analysis"]
@@ -1996,12 +1953,10 @@ def _build_tool_plan(state: AgentState) -> List[str]:
         metric_name in INVENTORY_METRICS
         and state.get("analysis_type") in {"diagnosis", "analysis"}
     ):
-        logger.info("[ROUTE_FIX] inventory diagnosis → standard_analysis")
         return ["standard_analysis"]
 
     # -------- 🔥 GROWTH PRIORITY --------
     if state.get("analysis_type") == "growth":
-        logger.info("[ROUTE_FIX] growth → standard_analysis")
         return ["standard_analysis"]
 
     period_payload = state.get("period_payload") or {}
@@ -2015,7 +1970,6 @@ def _build_tool_plan(state: AgentState) -> List[str]:
         state.get("analysis_type") == "absolute"
         and (state.get("answer_shape") == "multi_month" or has_month_list)
     ):
-        logger.info("[ROUTE_FIX] absolute multi-month lookup → multi_month tool")
         return ["multi_month"]
 
     # -------- 🔥 METRIC-AWARE ROUTING --------
@@ -2023,18 +1977,12 @@ def _build_tool_plan(state: AgentState) -> List[str]:
         try:
             metric_def = get_metric_def(metric_name)
 
-            logger.info(
-                f"[METRIC_BEHAVIOR] metric={metric_name}, "
-                f"entity={metric_def.entity_level}, "
-                f"product_breakdown={metric_def.supports_product_breakdown}, "
-                f"time_breakdown={metric_def.supports_time_breakdown}"
-            )
 
             if state.get("analysis_type") in {"breakdown", "trend", "comparison"}:
                 return ["standard_analysis"]
 
         except Exception:
-            logger.exception("[METRIC_BEHAVIOR_ERROR]")
+            pass
 
     # -------- INTENT --------
     if state.get("intent") == "event_planner" or state.get("analysis_type") == "event_plan":
@@ -2045,7 +1993,6 @@ def _build_tool_plan(state: AgentState) -> List[str]:
 
     # -------- 🔥 DECISION MODE --------
     if state.get("reasoning_mode") == "decision":
-        logger.info("[ROUTE_FIX] decision mode → decision tool")
         return ["decision"]
 
     # -------- SKU LOGIC --------
@@ -2320,7 +2267,6 @@ Keep it concise, business-focused, and actionable.
         return response.content if response else ""
 
     except Exception:
-        logger.exception("[BUSINESS_INSIGHTS_ERROR]")
         return ""
 
 
@@ -2371,7 +2317,6 @@ def _highest_month_for_metric(
                 month_key.year,
             )
         except Exception:
-            logger.debug("Ranking highest-month lookup failed", exc_info=True)
             continue
 
         value = monthly_result.get("total")
@@ -2429,7 +2374,6 @@ def _metric_for_exact_month_keys(
                 month_key.year,
             )
         except Exception as exc:
-            logger.warning("[METRIC_MONTH_SKIP] metric=%s month=%s reason=%s", metric_name, month_key.label, exc)
             continue
 
         loaded_months.append(month_key)
@@ -2516,7 +2460,6 @@ def _compute_ranking(state: AgentState) -> AgentState:
 
     # -------- 🔥 INVENTORY FIX (NEW BLOCK) --------
     if metric_name in INVENTORY_METRICS:
-        logger.info("[RANKING_FIX] Using inventory snapshot")
 
         if payload.get("type") == "single":
             month = int(payload.get("month"))
@@ -2598,7 +2541,6 @@ def _compute_ranking(state: AgentState) -> AgentState:
                 )
             ]
         except Exception:
-            logger.debug("Ranking period month list unavailable", exc_info=True)
             period_months = []
         result = get_metric_for_period(
             engine,
@@ -2675,7 +2617,7 @@ def _compute_ranking(state: AgentState) -> AgentState:
                     end_year = int(part["end_year"])
                 bounds.append((start_year, start_month, end_year, end_month))
             except Exception:
-                logger.debug("[RANKING_COMPARISON_PERIOD] Skipping invalid comparison part: %s", part)
+                pass
 
         if bounds:
             starts = sorted((start_year, start_month) for start_year, start_month, _, _ in bounds)
@@ -2698,7 +2640,6 @@ def _compute_ranking(state: AgentState) -> AgentState:
                     )
                 ]
             except Exception:
-                logger.debug("Ranking comparison period month list unavailable", exc_info=True)
                 period_months = []
 
             result = get_metric_for_period(
@@ -2760,7 +2701,6 @@ def _compute_extreme(state: AgentState) -> AgentState:
 
     # -------- 🔥 PRODUCT EXTREME FIX --------
     if state.get("dimension") == "sku":
-        logger.info("[EXTREME_FIX] SKU-level extreme")
 
         if payload.get("type") == "single":
             result = get_metric_for_month(
@@ -2775,7 +2715,6 @@ def _compute_extreme(state: AgentState) -> AgentState:
             rows = result.get("per_sku", [])
 
             if not rows:
-                logger.warning("[EXTREME_FIX] No SKU rows found")
                 state["analysis_result"] = {"type": "extreme"}
                 state["current_metrics"] = {}
                 return state
@@ -2894,10 +2833,6 @@ def _compute_multi_month(state: AgentState) -> AgentState:
     if not month_year_pairs and period_payload.get("type") == "single":
         month_year_pairs = [{"month": period_payload["month"], "year": period_payload["year"]}]
 
-    logger.info(
-        f"[MULTI_MONTH_INPUT] metrics={metric_names}, months={month_year_pairs}, "
-        f"product_queries={product_queries}"
-    )
 
     all_results = []
     successful_metrics: List[str] = []
@@ -2920,7 +2855,6 @@ def _compute_multi_month(state: AgentState) -> AgentState:
             )
             successful_metrics.append(metric_name)
         except Exception as exc:
-            logger.warning("[MULTI_MONTH_SKIP] metric=%s reason=%s", metric_name, exc)
             skipped_metrics.append({"metric": metric_name, "reason": str(exc)})
             continue
     result = {
@@ -3189,7 +3123,6 @@ def _compute_anomaly_scan(state: AgentState) -> AgentState:
                         month_key.year,
                     )
             except Exception:
-                logger.debug("[ANOMALY_METRIC_SKIP] metric=%s month=%s", metric_name, month_key.label, exc_info=True)
                 continue
 
             value = _safe_float(result.get("total"))
@@ -3340,7 +3273,7 @@ def _compute_decision(state: AgentState) -> AgentState:
                 try:
                     history[metric] = build_time_series_analysis(engine, state["user_id"], state["country"], metric, trend_months, product_match=product_match, time_unit=state.get("period_parsed", {}).get("unit"))
                 except Exception:
-                    logger.debug("Decision history unavailable for %s", metric, exc_info=True)
+                    pass
         else:
             current_pack = {"period_label": latest.label, "metrics": {}}
     else:
@@ -3356,12 +3289,12 @@ def _compute_decision(state: AgentState) -> AgentState:
             try:
                 history[metric] = build_time_series_analysis(engine, state["user_id"], state["country"], metric, trend_months, product_match=None, time_unit=state.get("period_parsed", {}).get("unit"))
             except Exception:
-                logger.debug("Decision history unavailable for %s", metric, exc_info=True)
+                pass
     if metric_name:
         try:
             growth_driver = get_growth_driver_insights(engine, state["user_id"], state["country"], "net_sales" if metric_name in {"sales_mix", "profit_mix"} else metric_name, latest.month, latest.year)
         except Exception:
-            logger.debug("Growth driver unavailable", exc_info=True)
+            pass
     state["current_metrics"] = {"metric": metric_name or "decision", "period_label": latest.label, "total": None}
     state["analysis_result"] = {
         "type": "decision",
@@ -3411,13 +3344,6 @@ def _compute_business_advisor(state: AgentState) -> AgentState:
             "delta": comparison_metric.get("delta"),
             "pct_change": comparison_metric.get("pct_change"),
         }
-        logger.info(
-            "[BUSINESS_COMPARISON] metric=%s period=%s drivers=%s unfavorable=%s",
-            metric_name,
-            period_label,
-            len(comparison_context.get("metric_drivers") or []),
-            len(comparison_context.get("unfavorable_metric_drivers") or []),
-        )
 
     state["business_context"] = context
     state["current_metrics"] = {
@@ -3514,7 +3440,7 @@ def _compute_sku_intelligence(state: AgentState) -> AgentState:
         try:
             previous_pack = pack_from_payload(previous_payload)
         except Exception:
-            logger.debug("Previous comparable period unavailable", exc_info=True)
+            pass
     deltas = {key: float(current_pack.get(key, 0.0)) - float(previous_pack.get(key, 0.0) if previous_pack else 0.0) for key in ["net_sales", "profit", "total_quantity", "asp", "sales_mix", "profit_mix"]}
     root_cause = _compute_root_cause(current_pack, previous_pack)
     summary_points = [
@@ -3771,7 +3697,6 @@ def _compute_multi_metric_comparison(state: AgentState) -> AgentState:
             comparison["display_delta_basis"] = "right_period_minus_left_period"
             results.append(comparison)
         except Exception as exc:
-            logger.warning("[MULTI_METRIC_COMPARISON_SKIP] metric=%s reason=%s", metric_name, exc)
             skipped.append({"metric": metric_name, "reason": str(exc)})
 
     state["comparison"] = {
@@ -3815,11 +3740,6 @@ def _compute_standard_analysis(state: AgentState) -> AgentState:
 
         state["product_queries"] = product_queries
 
-        logger.info(
-            f"[STANDARD_ANALYSIS_START] metric={metric_name}, "
-            f"analysis_type={analysis_type}, payload={payload}, "
-            f"metric_names={metric_names}, product_queries={product_queries}"
-        )
 
         # -------- MULTI-PERIOD PREP --------
         needs_month_expansion = bool(
@@ -3855,32 +3775,25 @@ def _compute_standard_analysis(state: AgentState) -> AgentState:
 
             if months:
                 state["target_months"] = months
-                logger.info(f"[MULTI_PERIOD_MONTHS] {months}")
 
         if payload.get("type") == "comparison" and metric_names and len(metric_names) > 1:
-            logger.info("[ROUTE] Multi-metric comparison analysis")
             return _compute_multi_metric_comparison(state)
 
         if metric_names and len(metric_names) > 1 and months and not (product_queries and len(product_queries) > 1):
-            logger.info("[ROUTE] Multi-metric monthly analysis")
             return _compute_multi_month(state)
 
         if product_queries and len(product_queries) > 1 and months:
-            logger.info("[ROUTE] Multi-dimensional analysis")
             return _compute_multi_dimensional(state)
 
         if analysis_type == "absolute" and payload.get("type") == "multi_month":
-            logger.info("[ROUTE] Absolute multi-month analysis")
             return _compute_multi_month(state)
 
         # -------- COMPARISON --------
         if payload.get("type") == "comparison":
-            logger.info("[ROUTE] Comparison analysis")
 
             p1, p2 = payload["p1"], payload["p2"]
 
             if metric_name in INVENTORY_METRICS:
-                logger.info("[ROUTE] Inventory comparison analysis")
                 return _compute_inventory_comparison(state, p1, p2)
 
             comp = compare_periods(
@@ -3899,7 +3812,6 @@ def _compute_standard_analysis(state: AgentState) -> AgentState:
                 skip_missing=True,
             )
 
-            logger.info(f"[COMPARISON_RESULT] {comp}")
 
             state["comparison"] = comp
             state["current_metrics"] = {
@@ -3928,7 +3840,6 @@ def _compute_standard_analysis(state: AgentState) -> AgentState:
                 )
 
             elif base.get("type") in {"range", "multi_month"}:
-                logger.info("[GROWTH] Using parsed range")
 
                 if "months" in base:
                     months_full = [
@@ -3952,7 +3863,6 @@ def _compute_standard_analysis(state: AgentState) -> AgentState:
                             cur_year += 1
 
             elif base.get("type") == "single":
-                logger.info("[GROWTH] Single month → expanding for growth")
 
                 months_full = _last_n_window(
                     engine,
@@ -3964,7 +3874,6 @@ def _compute_standard_analysis(state: AgentState) -> AgentState:
                 )
 
             else:
-                logger.info("[GROWTH] Fallback window")
 
                 months_full = _last_n_window(
                     engine,
@@ -3976,18 +3885,15 @@ def _compute_standard_analysis(state: AgentState) -> AgentState:
                 )
 
             if len(months_full) < 2:
-                logger.warning("[GROWTH] Not enough months")
                 state["analysis_result"] = {"type": "growth", "series": []}
                 return state
 
-            logger.info(f"[GROWTH_MONTHS] {[m.label for m in months_full]}")
 
             # -------- PRODUCT-AWARE GROWTH --------
             product_query = state.get("product_query")
             product_match = None
 
             if product_query:
-                logger.info(f"[GROWTH_PRODUCT] Filtering for product: {product_query}")
                 sample_month = months_full[-1]
                 sample = get_unified_metric(
                     engine,
@@ -4024,7 +3930,6 @@ def _compute_standard_analysis(state: AgentState) -> AgentState:
 
         # -------- TREND --------
         if analysis_type == "trend":
-            logger.info("[ROUTE] Trend analysis")
 
             months_full = _months_from_period_payload(
                 engine,
@@ -4035,11 +3940,9 @@ def _compute_standard_analysis(state: AgentState) -> AgentState:
             )
 
             if not months_full:
-                logger.warning("[TREND] No months found")
                 state["analysis_result"] = {"type": "trend", "series": []}
                 return state
 
-            logger.info(f"[TREND_MONTHS] {[m.label for m in months_full]}")
 
             # 🔥 ADD THIS BLOCK
             product_query = state.get("product_query")
@@ -4074,7 +3977,6 @@ def _compute_standard_analysis(state: AgentState) -> AgentState:
                 time_unit=state.get("period_parsed", {}).get("unit")
             )
 
-            logger.info(f"[TREND_RESULT] {series_result}")
 
             state["analysis_result"] = {"type": "trend", **series_result}
             state["current_metrics"] = {
@@ -4087,7 +3989,6 @@ def _compute_standard_analysis(state: AgentState) -> AgentState:
 
         # -------- BREAKDOWN --------
         if analysis_type == "breakdown":
-            logger.info("[ROUTE] Breakdown analysis")
 
             metric_def = get_metric_def(metric_name)
 
@@ -4141,7 +4042,6 @@ def _compute_standard_analysis(state: AgentState) -> AgentState:
             period_label = f"{months[0].label} to {months[-1].label}" if months else "No data"
 
             if metric_def.supports_product_breakdown:
-                logger.info("[BREAKDOWN_MODE] SKU breakdown")
 
                 combined = _metric_for_exact_month_keys(
                     engine,
@@ -4168,7 +4068,6 @@ def _compute_standard_analysis(state: AgentState) -> AgentState:
                 return state
 
             elif metric_def.supports_time_breakdown:
-                logger.info("[BREAKDOWN_MODE] TOTAL → time breakdown")
 
                 series = []
                 for mk in months:
@@ -4198,7 +4097,6 @@ def _compute_standard_analysis(state: AgentState) -> AgentState:
                 return state
 
             else:
-                logger.warning("[BREAKDOWN_INVALID] metric does not support any breakdown")
 
                 state["analysis_result"] = {
                     "type": "invalid",
@@ -4209,7 +4107,6 @@ def _compute_standard_analysis(state: AgentState) -> AgentState:
 
         # -------- ABSOLUTE MULTI-METRIC + PRODUCT --------
         if analysis_type == "absolute" and metric_names and len(metric_names) > 1 and product_queries and len(product_queries) == 1:
-            logger.info("[ROUTE] Absolute single-product multi-metric analysis")
 
             month = None
             year = None
@@ -4265,13 +4162,11 @@ def _compute_standard_analysis(state: AgentState) -> AgentState:
             return state
 
         # -------- DEFAULT --------
-        logger.info("[ROUTE] Standard absolute analysis")
 
         payload = state.get("period_payload", {})
 
 # -------- 🔥 FIX: HANDLE RANGE PROPERLY --------
         if payload.get("type") == "range":
-            logger.info("[ABSOLUTE_RANGE_FIX] Aggregating full range")
 
             total_value = 0.0
             all_rows = []
@@ -4329,7 +4224,6 @@ def _compute_standard_analysis(state: AgentState) -> AgentState:
         product_query = state.get("product_query")
 
         if product_query:
-            logger.info(f"[ABSOLUTE_PRODUCT_FILTER] {product_query}")
 
             rows = result.get("per_sku", [])
             value = 0.0
@@ -4353,10 +4247,6 @@ def _compute_standard_analysis(state: AgentState) -> AgentState:
             result["total"] = value
         # -------- 🔥 END --------
 
-        logger.info(
-            f"[STANDARD_RESULT] total={result.get('total')}, "
-            f"rows={len(result.get('per_sku', []))}"
-        )
 
         state["current_metrics"] = result
 
@@ -4365,7 +4255,6 @@ def _compute_standard_analysis(state: AgentState) -> AgentState:
             state.get("analysis_type") == "diagnosis"
             and metric_name in INVENTORY_METRICS
         ):
-            logger.info("[INVENTORY_DIAGNOSIS] Running inventory checks")
 
             rows = result.get("per_sku", [])
 
@@ -4385,7 +4274,6 @@ def _compute_standard_analysis(state: AgentState) -> AgentState:
             # -------- 🔥 STEP 2: TOP N USING NET SALES --------
             elif top_n:
                 try:
-                    logger.info("[TOP_N] Using net sales ranking")
 
                     latest = latest_available_month(
                         state["engine"],
@@ -4422,7 +4310,6 @@ def _compute_standard_analysis(state: AgentState) -> AgentState:
                     ]
 
                 except Exception:
-                    logger.exception("[TOP_N_FALLBACK] fallback to simple slicing")
                     rows = rows[:top_n]
 
             # -------- 🔥 STEP 3: ELSE → KEEP ALL --------
@@ -4497,7 +4384,6 @@ def _compute_standard_analysis(state: AgentState) -> AgentState:
 
         return state
     except Exception as e:
-        logger.exception("[STANDARD_ANALYSIS_ERROR]")
         state["error"] = str(e)
         return state
 
@@ -4668,7 +4554,6 @@ def _apply_product_scoped_metric_mapping(state: AgentState) -> None:
     metric_name = state.get("metric_name")
     mapped_metric = PRODUCT_SCOPED_METRIC_MAP.get(str(metric_name or "").strip().lower())
     if mapped_metric and mapped_metric != metric_name:
-        logger.info("[PRODUCT_SCOPE_METRIC] metric %s -> %s", metric_name, mapped_metric)
         state["metric_name"] = mapped_metric
 
     mapped_metrics: List[str] = []
@@ -4684,7 +4569,7 @@ def _apply_product_scoped_metric_mapping(state: AgentState) -> None:
     if mapped_metrics:
         state["metric_names"] = mapped_metrics
         if changed:
-            logger.info("[PRODUCT_SCOPE_METRICS] metrics -> %s", mapped_metrics)
+            pass
 
 
 def _is_anomaly_request(state: AgentState) -> bool:
@@ -5478,7 +5363,7 @@ def _pricing_forecast_context(state: AgentState, identity: Dict[str, Any]) -> Di
                 )
                 break
         except Exception:
-            logger.debug("[PRICING_FORECAST] P&L forecast unavailable", exc_info=True)
+            pass
 
     for candidate in query_candidates or [None]:
         try:
@@ -5505,7 +5390,7 @@ def _pricing_forecast_context(state: AgentState, identity: Dict[str, Any]) -> Di
                 context["available"] = bool(context.get("available") or forecast_units)
                 break
         except Exception:
-            logger.debug("[PRICING_FORECAST] Inventory forecast unavailable", exc_info=True)
+            pass
 
     if context.get("forecast_units") and context.get("forecast_sales"):
         context["forecast_asp"] = _safe_div(context["forecast_sales"], context["forecast_units"])
@@ -5731,7 +5616,6 @@ def _months_from_period_payload(
             )
             return [month_key for month_key, _ in period_dfs]
         except Exception:
-            logger.warning("[PERIOD_MONTHS] No available month tables for range payload=%s", payload)
             return []
 
     if ptype in {"last_n", "last_n_months"}:
@@ -5838,13 +5722,6 @@ def _aggregate_summary_metric(
                 product_query,
             )
         except Exception:
-            logger.debug(
-                "Skipping summary metric %s for %s %s",
-                metric_name,
-                country,
-                month_key.label,
-                exc_info=True,
-            )
             continue
 
         found_value = True
@@ -5880,7 +5757,6 @@ def _top_sales_product_for_summary(
                 month_key.year,
             )
         except Exception:
-            logger.debug("Summary top product unavailable for %s %s", country, month_key.label, exc_info=True)
             continue
 
         for row in result.get("per_sku", []):
@@ -6250,13 +6126,6 @@ def _compute_ranked_extreme_contribution(state: AgentState) -> AgentState:
 
     selected_month = month_scores[extreme_rank - 1]
 
-    logger.info(
-        f"[RANKED_EXTREME_SELECTED] "
-        f"rank={extreme_rank}, "
-        f"month={selected_month['month']}, "
-        f"year={selected_month['year']}, "
-        f"value={selected_month['value']}"
-    )
 
     # -------- RANK PRODUCTS INSIDE SELECTED MONTH --------
     contribution_result = get_metric_for_month(
@@ -6320,7 +6189,7 @@ def _month_keys_from_period_part(part: Dict[str, Any]) -> List[MonthKey]:
                 )
             )
     except Exception:
-        logger.debug("[RAW_LINE_ITEMS_PERIOD] Could not parse period part: %s", part)
+        pass
     return []
 
 
@@ -6375,7 +6244,7 @@ def _raw_line_item_months_for_state(state: AgentState) -> List[MonthKey]:
         if ptype == "latest_month":
             return [latest_available_month(engine, user_id, country)]
     except Exception:
-        logger.exception("[RAW_LINE_ITEMS_PERIOD] Failed to resolve requested period")
+        pass
 
     return [latest_available_month(engine, user_id, country)]
 
@@ -6487,7 +6356,7 @@ def _compute_raw_line_items(state: AgentState) -> AgentState:
                 "sales_percentage": (burden / abs(net_sales_total) * 100.0) if net_sales_total else None,
             }
     except Exception:
-        logger.exception("[RAW_LINE_ITEMS_IMPACT] Failed to calculate business impact")
+        pass
 
     state["current_metrics"] = {
         "metric": metric_name,
@@ -6527,18 +6396,8 @@ def _execute_tool(state: AgentState, tool_name: str) -> AgentState:
 
     try:
         # -------- TOOL START --------
-        logger.info(f"[TOOL_EXEC] Starting tool: {tool_name}")
 
         # Log key state inputs (safe subset)
-        logger.info(
-            f"[TOOL_INPUT] tool={tool_name}, "
-            f"metric={state.get('metric_name')}, "
-            f"metrics={state.get('metric_names')}, "
-            f"product={state.get('product_query')}, "
-            f"products={state.get('product_queries')}, "
-            f"analysis_type={state.get('analysis_type')}, "
-            f"period={state.get('period_payload')}"
-        )
 
         # Track execution
         state.setdefault("tool_trace", []).append(tool_name)
@@ -6550,16 +6409,10 @@ def _execute_tool(state: AgentState, tool_name: str) -> AgentState:
         result_state = registry[tool_name](state)
 
         # -------- TOOL OUTPUT --------
-        logger.info(
-            f"[TOOL_DONE] tool={tool_name}, "
-            f"current_metrics={result_state.get('current_metrics')}, "
-            f"analysis_type={result_state.get('analysis_result', {}).get('type')}"
-        )
 
         return result_state
 
     except Exception as e:
-        logger.exception(f"[TOOL_ERROR] tool={tool_name} failed")
 
         # Attach error but don't crash agent
         state["tool_error"] = {
@@ -6595,7 +6448,7 @@ def _generate_advice(state: AgentState) -> AgentState:
             state["advice"] = [line for line in lines[:5]]
             return state
         except Exception:
-            logger.exception("Advice generation failed; using deterministic fallback")
+            pass
     advice: List[str] = []
     comp = state.get("comparison") or {}
     root_cause = (state.get("sku_intelligence_result") or {}).get("root_cause") or {}
@@ -6619,10 +6472,8 @@ def _generate_advice(state: AgentState) -> AgentState:
 
 def _send_email_if_requested(state: AgentState) -> AgentState:
     # -------- ENTRY LOG --------
-    logger.info("[EMAIL] Entered _send_email_if_requested")
 
     if not state.get("email_requested"):
-        logger.info("[EMAIL] Skipped (email_requested=False)")
         return state
 
     # -------- SUBJECT BUILD --------
@@ -6645,33 +6496,26 @@ def _send_email_if_requested(state: AgentState) -> AgentState:
 
     subject = f"Phormula AI {subject_metric.replace('_', ' ').title()} - {subject_period}"
 
-    logger.info(f"[EMAIL] Subject: {subject}")
 
     # -------- BODY BUILD (STRUCTURED HTML) --------
     try:
         html = build_email_html(state)
-        logger.info("[EMAIL] HTML report built successfully")
     except Exception:
-        logger.exception("[EMAIL] Failed to build HTML report")
         html = "<p>Failed to build report.</p>"
 
     # -------- ATTACHMENTS --------
     attachments = []
 
     if state.get("include_csv"):
-        logger.info("[EMAIL] CSV requested → building attachment")
         try:
             csv_file = build_excel_attachment(state)
             attachments.append(csv_file)
-            logger.info("[EMAIL] CSV attachment created")
         except Exception:
-            logger.exception("[EMAIL] Failed to build CSV attachment")
+            pass
 
-    logger.info(f"[EMAIL] Attachments: {[a['filename'] for a in attachments]}")
 
     # -------- SEND EMAIL --------
     try:
-        logger.info("[EMAIL] Sending email...")
 
         result = send_agent_email(
             user_id=state["user_id"],
@@ -6680,11 +6524,9 @@ def _send_email_if_requested(state: AgentState) -> AgentState:
             attachments=attachments,
         )
 
-        logger.info(f"[EMAIL] SUCCESS: {result}")
         state["email_result"] = result
 
     except Exception as e:
-        logger.exception("[EMAIL_ERROR] Failed to send email")
 
         state["email_result"] = {
             "status": "failed",
@@ -6692,7 +6534,6 @@ def _send_email_if_requested(state: AgentState) -> AgentState:
         }
 
     # -------- EXIT LOG --------
-    logger.info(f"[EMAIL] Final email_result: {state.get('email_result')}")
 
     # -------- FINAL RESPONSE --------
     if state.get("email_result", {}).get("status") == "sent":
@@ -6953,7 +6794,6 @@ def _display_product_name(product: Optional[str]) -> str:
 #                     })
 
 #         except Exception as e:
-#             logger.exception("[TOP_GROWTH_DRIVER_ERROR]")
 
 #         response = {
 #             "type": "trend",
@@ -10279,12 +10119,11 @@ def _render_response(state: AgentState) -> AgentState:
     
     if state.get("intent") == "chat":
         if chat_llm:
-            logger.info("[LLM_FALLBACK_TRIGGERED]")
             try:
                 state["final_response"] = chat_llm.invoke(state.get("user_query", "")).content
                 return state
             except Exception:
-                logger.exception("Chat render failed")
+                pass
         state["final_response"] = "Hi! Tell me which metric or report you want me to analyze."
         return state
     
@@ -10294,7 +10133,7 @@ def _render_response(state: AgentState) -> AgentState:
                 state["final_response"] = explain_llm.invoke(state.get("user_query", "")).content
                 return state
             except Exception:
-                logger.exception("Explain render failed")
+                pass
         state["final_response"] = "Ask me about a metric like profit, sales, ACOS, or ASP and I’ll explain it."
         return state
     
@@ -10344,7 +10183,6 @@ def _render_response(state: AgentState) -> AgentState:
     # -------- 🔥 EMAIL RESPONSE HANDLING (FIXED) --------
     # Do NOT override final_response here
     # Let _send_email_if_requested handle confirmation after sending
-    pass
     
     current = state.get("current_metrics") or {}
     metric_name = current.get("metric") or state.get("metric_name") or "metric"
@@ -10493,7 +10331,7 @@ def _render_response(state: AgentState) -> AgentState:
                 state["final_response"] = advisor_llm.invoke(prompt).content
                 return state
             except Exception:
-                logger.exception("Business advisor render failed")
+                pass
 
         state["final_response"] = _render_business_advisor_fallback(state, analysis)
         return state
@@ -10619,7 +10457,6 @@ def _render_response(state: AgentState) -> AgentState:
             sku = sku_map.get(name)
             flag = flags.get(sku, {})
 
-            logger.info(f"[DEBUG] name={name}, sku={sku}, flag={flag}")
 
             coverage = flag.get("inventory_coverage_ratio")
             recommendation = flag.get("inventory_recommendation")
@@ -10686,7 +10523,7 @@ def _render_response(state: AgentState) -> AgentState:
                 state["final_response"] = advisor_llm.invoke(prompt).content
                 return state
             except Exception:
-                logger.exception("Decision render failed")
+                pass
         state["final_response"] = "I could not build a reliable recommendation."
         return state
 
@@ -10804,7 +10641,6 @@ def _render_response(state: AgentState) -> AgentState:
         
         # -------- 🔥 SMART GROWTH RENDER --------
         if state.get("analysis_type") == "growth" and mom:
-            logger.info("[RENDER] Rendering intelligent growth")
 
             latest = series[-1]["__metric__"]
             previous = series[-2]["__metric__"] if len(series) > 1 else 0
@@ -10899,7 +10735,7 @@ def _render_response(state: AgentState) -> AgentState:
                                 )
 
                 except Exception:
-                    logger.exception("[GROWTH_DRIVER_ERROR]")
+                    pass
 
             state["final_response"] = "\n".join(lines)
             return state
@@ -10942,7 +10778,6 @@ def _render_response(state: AgentState) -> AgentState:
     
     # -------- 🔥 HANDLE SKU BREAKDOWN + RANKING --------
     if analysis.get("type") in {"ranking", "breakdown"} and analysis.get("per_sku"):
-        logger.info("[RENDER] Rendering SKU breakdown")
 
         rows = analysis.get("per_sku", [])
         direction = analysis.get("ranking_direction", "top")
@@ -11499,7 +11334,7 @@ def _render_response(state: AgentState) -> AgentState:
                 lines.append("\n--- Insights ---\n")
                 lines.append(insights)
         except Exception:
-            logger.exception("[BUSINESS_INSIGHTS_ERROR]")
+            pass
 
         state["final_response"] = "\n".join(lines)
         return state
@@ -11554,7 +11389,7 @@ def _render_response(state: AgentState) -> AgentState:
             return state
 
         except Exception:
-            logger.exception("[LLM_FALLBACK_FAILED]")
+            pass
 
 
     # -------- SAFE FINAL FALLBACK --------
@@ -11582,7 +11417,6 @@ def _restore_memory_email(state: AgentState, plan: RequestPlan, history: List[Di
         return None
 
     # -------- 🔥 DEBUG LOG (STEP 2) --------
-    logger.info("[MEMORY_RESTORE] Condition passed → restoring previous result")
 
     # -------- RESTORE STATE --------
     state["intent"] = "email"
@@ -11607,10 +11441,6 @@ def _restore_memory_email(state: AgentState, plan: RequestPlan, history: List[Di
 
     state["engine"] = get_engine()
 
-    logger.info(
-        f"[MEMORY_RESTORE] Restored metric={state['metric_name']}, "
-        f"type={state['analysis_type']}, period={state['period_parsed']}"
-    )
 
     # -------- RENDER RESPONSE --------
     state = _render_response(state)
@@ -11713,11 +11543,9 @@ def _resolve_followup_with_llm(
     try:
         last_meta = load_last_analysis_from_history(history)
     except Exception:
-        logger.exception("[FOLLOWUP_RESOLUTION] Failed to load last analysis")
         return None
 
     if not last_meta:
-        logger.info("[FOLLOWUP_RESOLUTION] No previous analysis found")
         return None
 
     try:
@@ -11737,20 +11565,10 @@ def _resolve_followup_with_llm(
             + json.dumps(payload, default=str)
         )
 
-        logger.info(
-            f"[FOLLOWUP_RESOLUTION] "
-            f"is_followup={result.is_followup}, "
-            f"reuse_previous_period={result.reuse_previous_period}, "
-            f"metric={result.metric_name}, "
-            f"analysis_type={result.analysis_type}, "
-            f"answer_shape={result.answer_shape}, "
-            f"reason={result.reason}"
-        )
 
         return result
 
     except Exception:
-        logger.exception("[FOLLOWUP_RESOLUTION] LLM resolver failed")
         return None
 
 
@@ -11890,7 +11708,6 @@ def _previous_period_from_history(
     try:
         last_meta = load_last_analysis_from_history(history)
     except Exception:
-        logger.exception("[FOLLOWUP_PERIOD] Failed to load last analysis")
         return None
 
     if not last_meta:
@@ -11904,18 +11721,15 @@ def _previous_period_from_history(
         for key in ["months_found", "months_used"]:
             period = _period_from_month_entries(source.get(key))
             if period:
-                logger.info(f"[FOLLOWUP_PERIOD] Reusing previous {source_name}.{key}: {period}")
                 return period
 
     for source_name, source in [("current_metrics", current), ("analysis_result", analysis)]:
         for key in ["period_label", "label"]:
             period = _period_from_label(source.get(key))
             if period:
-                logger.info(f"[FOLLOWUP_PERIOD] Reusing previous {source_name}.{key}: {period}")
                 return period
 
     if parsed.get("type") and parsed.get("type") != "latest_month":
-        logger.info(f"[FOLLOWUP_PERIOD] Reusing previous parsed period: {parsed}")
         return parsed
 
     month = (
@@ -11931,7 +11745,6 @@ def _previous_period_from_history(
     )
 
     if not month or not year:
-        logger.info("[FOLLOWUP_PERIOD] No reusable month/range found in previous result")
         return None
 
     try:
@@ -11941,7 +11754,6 @@ def _previous_period_from_history(
             "year": int(year),
         }
     except Exception:
-        logger.exception("[FOLLOWUP_PERIOD] Invalid previous month/year")
         return None
 
 
@@ -12036,22 +11848,10 @@ def _resolve_composite_with_llm(state: AgentState) -> Optional[CompositeResoluti
             + json.dumps(payload, default=str)
         )
 
-        logger.info(
-            f"[COMPOSITE_RESOLUTION] "
-            f"is_composite={result.is_composite}, "
-            f"base_metric={result.base_metric_name}, "
-            f"contribution_metric={result.contribution_metric_name}, "
-            f"extreme_type={result.extreme_type}, "
-            f"extreme_rank={result.extreme_rank}, "
-            f"dimension={result.dimension}, "
-            f"top_n={result.top_n}, "
-            f"reason={result.reason}"
-        )
 
         return result
 
     except Exception:
-        logger.exception("[COMPOSITE_RESOLUTION] LLM resolver failed")
         return None
 
 
@@ -12061,7 +11861,6 @@ def _invoke_agent(state: AgentState) -> AgentState:
         query = state.get("user_query", "")
         history = state.get("chat_history", [])
 
-        logger.info(f"[START] Query: {query}")
 
         # -------- 🔥 SMART INTENT + METRIC NORMALIZATION --------
         q_lower = query.lower()
@@ -12071,12 +11870,10 @@ def _invoke_agent(state: AgentState) -> AgentState:
         # ✅ Single-country query: "in US", "in UK"
         if len(target_countries) == 1:
             state["country"] = target_countries[0]
-            logger.info(f"[COUNTRY_OVERRIDE] country={state['country']}")
 
         # ✅ Multi-country query: "US and UK", "both countries"
         elif len(target_countries) > 1:
             state["target_countries"] = target_countries
-            logger.info(f"[MULTI_COUNTRY] countries={target_countries}")
 
         elif any(x in q_lower for x in ["which country", "both countries", "compare them", "performing better", "performing well"]):
             try:
@@ -12084,13 +11881,11 @@ def _invoke_agent(state: AgentState) -> AgentState:
                 previous_countries = last_meta.get("target_countries") if last_meta else None
                 if previous_countries and len(previous_countries) > 1:
                     state["target_countries"] = previous_countries
-                    logger.info(f"[MULTI_COUNTRY_FOLLOWUP] countries={previous_countries}")
             except Exception:
-                logger.debug("[MULTI_COUNTRY_FOLLOWUP] No previous country scope", exc_info=True)
+                pass
 
         # -------- CSV / DOWNLOAD DETECTION --------
         if any(word in q_lower for word in ["csv", "download", "excel", "sheet"]):
-            logger.info("[EXPORT] CSV/Download requested")
             state["include_csv"] = True
 
         # SMART BREAKDOWN DETECTION
@@ -12112,14 +11907,11 @@ def _invoke_agent(state: AgentState) -> AgentState:
 
         if has_breakdown:
             if has_product:
-                logger.info("[SMART_INTENT] breakdown → SKU")
                 state["analysis_type"] = "breakdown"
                 state["dimension"] = "sku"
             elif has_time:
-                logger.info("[SMART_INTENT] breakdown → TREND")
                 state["analysis_type"] = "trend"
             else:
-                logger.info("[SMART_INTENT] breakdown → default SKU")
                 state["analysis_type"] = "breakdown"
 
         # METRIC NORMALIZATION
@@ -12141,51 +11933,43 @@ def _invoke_agent(state: AgentState) -> AgentState:
 
         if "cm2" in q_lower:
             if is_productwise_query:
-                logger.info("[METRIC_FIX] productwise cm2 → cm2_profit")
                 state["metric_name"] = "cm2_profit"
                 state["dimension"] = "sku"
                 state["analysis_type"] = state.get("analysis_type") or "breakdown"
             else:
-                logger.info("[METRIC_FIX] total cm2 → total_cm2_profit")
                 state["metric_name"] = "total_cm2_profit"
 
         elif any(x in q_lower for x in ["sponsored product", "sponsor product", "sp ads", "sp spend", "product ads spend", "product ad spend"]):
-            logger.info("[METRIC_FIX] sponsored product spend → product_spend")
             state["metric_name"] = "product_spend"
             if is_productwise_query:
                 state["dimension"] = "sku"
                 state["analysis_type"] = state.get("analysis_type") or "breakdown"
 
         elif any(x in q_lower for x in ["sponsored brand", "sponsor brand", "sb ads", "sb spend", "brand ads spend", "brand ad spend"]):
-            logger.info("[METRIC_FIX] sponsored brand spend → brand_spend")
             state["metric_name"] = "brand_spend"
             if is_productwise_query:
                 state["dimension"] = "sku"
                 state["analysis_type"] = state.get("analysis_type") or "breakdown"
 
         elif any(x in q_lower for x in ["sponsored display", "sponsor display", "sd ads", "sd spend", "display ads spend", "display ad spend"]):
-            logger.info("[METRIC_FIX] sponsored display spend → display_spend")
             state["metric_name"] = "display_spend"
             if is_productwise_query:
                 state["dimension"] = "sku"
                 state["analysis_type"] = state.get("analysis_type") or "breakdown"
 
         elif any(x in q_lower for x in ["sp ads sales", "sp sales", "sponsored product sales", "sponsor product sales", "product ads sales"]):
-            logger.info("[METRIC_FIX] sponsored product sales → sp_ads_sales")
             state["metric_name"] = "sp_ads_sales"
             if is_productwise_query:
                 state["dimension"] = "sku"
                 state["analysis_type"] = state.get("analysis_type") or "breakdown"
 
         elif any(x in q_lower for x in ["sb ads sales", "sb sales", "sponsored brand sales", "sponsor brand sales", "brand ads sales"]):
-            logger.info("[METRIC_FIX] sponsored brand sales → sb_ads_sales")
             state["metric_name"] = "sb_ads_sales"
             if is_productwise_query:
                 state["dimension"] = "sku"
                 state["analysis_type"] = state.get("analysis_type") or "breakdown"
 
         elif any(x in q_lower for x in ["sd ads sales", "sd sales", "sponsored display sales", "sponsor display sales", "display ads sales"]):
-            logger.info("[METRIC_FIX] sponsored display sales → sd_ads_sales")
             state["metric_name"] = "sd_ads_sales"
             if is_productwise_query:
                 state["dimension"] = "sku"
@@ -12193,33 +11977,21 @@ def _invoke_agent(state: AgentState) -> AgentState:
 
         elif any(x in q_lower for x in ["ads", "ad spend", "advertising"]):
             if is_productwise_query:
-                logger.info("[METRIC_FIX] productwise ads → ads_spend")
                 state["metric_name"] = "ads_spend"
                 state["dimension"] = "sku"
                 state["analysis_type"] = state.get("analysis_type") or "breakdown"
             else:
-                logger.info("[METRIC_FIX] total ads → total_ads")
                 state["metric_name"] = "total_ads"
 
         elif "acos" in q_lower:
-            logger.info("[METRIC_FIX] acos detected")
             state["metric_name"] = "acos"
 
         elif "asp" in q_lower:
-            logger.info("[METRIC_FIX] asp detected")
             state["metric_name"] = "asp"
 
         # -------- PLAN --------
         plan = _plan_request(q_lower, email_requested=bool(state.get("email_requested")))
 
-        logger.info(
-            f"[PLAN] intent={plan.intent}, analysis_type={plan.analysis_type}, "
-            f"metric={plan.metric_name}, metric_names={plan.metric_names}, "
-            f"product_query={plan.product_query}, product_queries={plan.product_queries}, "
-            f"answer_shape={plan.answer_shape}, expected_shape={plan.expected_result_shape}, "
-            f"reasoning_mode={plan.reasoning_mode}, "
-            f"needs_forecast_data={plan.needs_forecast_data}"
-        )
         # -------- 🔥 LLM-BASED FOLLOW-UP RESOLUTION --------
         semantic_resolution = resolve_query_semantics(
             q_lower,
@@ -12233,7 +12005,6 @@ def _invoke_agent(state: AgentState) -> AgentState:
         restored = _restore_memory_email(state, plan, history)
 
         if restored is not None:
-            logger.info("[MEMORY] Restored previous analysis from history")
 
             # 🔥 FORCE email intent
             restored["email_requested"] = True
@@ -12247,7 +12018,7 @@ def _invoke_agent(state: AgentState) -> AgentState:
         if not state.get("analysis_type"):
             state["analysis_type"] = plan.analysis_type
         else:
-            logger.info(f"[ANALYSIS_LOCKED] {state['analysis_type']}")
+            pass
 
         state["dimension"] = plan.dimension or state.get("dimension")
         state["reasoning_mode"] = plan.reasoning_mode or "lookup"
@@ -12256,7 +12027,7 @@ def _invoke_agent(state: AgentState) -> AgentState:
         if not state.get("metric_name"):
             state["metric_name"] = plan.metric_name
         else:
-            logger.info(f"[METRIC_LOCKED] {state['metric_name']}")
+            pass
 
         state["product_query"] = plan.product_query
         state["metric_names"] = plan.metric_names
@@ -12283,7 +12054,6 @@ def _invoke_agent(state: AgentState) -> AgentState:
 
         # -------- 🔥 APPLY LLM FOLLOW-UP OVERRIDES --------
         if followup_resolution and followup_resolution.is_followup:
-            logger.info("[FOLLOWUP_APPLY] Applying follow-up resolution")
 
             current_has_explicit_metric = bool(
                 plan.metric_name
@@ -12302,38 +12072,25 @@ def _invoke_agent(state: AgentState) -> AgentState:
             )
 
             if _requires_business_advisor(state):
-                logger.info("[FOLLOWUP_APPLY] Preserving business advisor routing")
                 if followup_resolution.top_n:
                     state["top_n"] = followup_resolution.top_n
             else:
                 if followup_resolution.metric_name:
                     if current_has_explicit_metric:
-                        logger.info(
-                            "[FOLLOWUP_APPLY] Keeping current metric=%s; resolver suggested=%s",
-                            state.get("metric_name"),
-                            followup_resolution.metric_name,
-                        )
+                        pass
                     else:
                         state["metric_name"] = followup_resolution.metric_name
                         state["metric_names"] = [followup_resolution.metric_name]
 
                 if followup_resolution.analysis_type:
                     if current_has_explicit_analysis:
-                        logger.info(
-                            "[FOLLOWUP_APPLY] Keeping current analysis_type=%s; resolver suggested=%s",
-                            state.get("analysis_type"),
-                            followup_resolution.analysis_type,
-                        )
+                        pass
                     else:
                         state["analysis_type"] = followup_resolution.analysis_type
 
                 if followup_resolution.answer_shape:
                     if current_has_explicit_analysis:
-                        logger.info(
-                            "[FOLLOWUP_APPLY] Keeping current answer_shape=%s; resolver suggested=%s",
-                            state.get("answer_shape"),
-                            followup_resolution.answer_shape,
-                        )
+                        pass
                     else:
                         state["answer_shape"] = followup_resolution.answer_shape
 
@@ -12351,7 +12108,6 @@ def _invoke_agent(state: AgentState) -> AgentState:
 
         # -------- 🔥 APPLY COMPOSITE OVERRIDES --------
         if composite_resolution and composite_resolution.is_composite:
-            logger.info("[COMPOSITE_APPLY] Applying composite resolution")
 
             state["analysis_type"] = "ranked_extreme_contribution"
 
@@ -12379,7 +12135,6 @@ def _invoke_agent(state: AgentState) -> AgentState:
             state["top_n"] = composite_resolution.top_n or 1
 
         if _is_anomaly_request(state):
-            logger.info("[ANOMALY_ROUTE] Broad anomaly scan enabled")
             state["intent"] = "report"
             state["analysis_type"] = "anomaly_scan"
             state["answer_shape"] = "summary"
@@ -12397,7 +12152,6 @@ def _invoke_agent(state: AgentState) -> AgentState:
                 metric for metric in BUSINESS_ANALYSIS_DEFAULT_METRICS
                 if metric != primary_metric
             ]
-            logger.info("[BUSINESS_ANALYSIS_ROUTE] Using broad metric pack with primary=%s", primary_metric)
             state["intent"] = "report"
             state["metric_name"] = primary_metric
             state["metric_names"] = metric_pack
@@ -12410,7 +12164,6 @@ def _invoke_agent(state: AgentState) -> AgentState:
         _ensure_expected_result_shape(state)
 
         if state["intent"] in {"chat", "explain", "clarify"}:
-            logger.info(f"[SHORT-CIRCUIT] intent={state['intent']}")
             return _render_response(state)
 
         # -------- 🔥 METRIC RECOVERY (CRITICAL FIX) --------
@@ -12420,12 +12173,10 @@ def _invoke_agent(state: AgentState) -> AgentState:
             resolved_metric = _metric_from_query(q_lower)
 
             if resolved_metric:
-                logger.info(f"[METRIC_RECOVERED] {resolved_metric}")
                 state["metric_name"] = resolved_metric
 
             # 🔥 STEP 2: Decision fallback
             elif state.get("reasoning_mode") == "decision":
-                logger.info("[DECISION] No metric → defaulting intelligently")
 
                 state["metric_name"] = "profit"
                 state["metric_names"] = ["profit", "net_sales"]
@@ -12433,7 +12184,6 @@ def _invoke_agent(state: AgentState) -> AgentState:
 
             # 🔥 STEP 3: Product fallback (SAFE NOW)
             elif _is_broad_business_analysis_request(state):
-                logger.info("[BUSINESS_ANALYSIS_ROUTE] Recovered broad business metric pack")
                 state["metric_name"] = "profit"
                 state["metric_names"] = BUSINESS_ANALYSIS_DEFAULT_METRICS
                 state["subject_scope"] = "business"
@@ -12442,16 +12192,13 @@ def _invoke_agent(state: AgentState) -> AgentState:
                 state["use_multi_metric"] = True
 
             elif state.get("product_query"):
-                logger.info("[PRODUCT_QUERY] trying metric recovery")
 
                 resolved_metric = _metric_from_query(q_lower)
 
                 if resolved_metric:
                     state["metric_name"] = resolved_metric
-                    logger.info(f"[METRIC_FROM_PRODUCT_QUERY] {resolved_metric}")
                 else:
                     state["metric_name"] = "profit"
-                    logger.info("[METRIC] Defaulted to 'profit'")
 
             # 🔥 STEP 4: Final clarify
             elif (
@@ -12460,14 +12207,12 @@ def _invoke_agent(state: AgentState) -> AgentState:
                 and state.get("intent") != "event_planner"
                 and not _is_forecast_request(state)
             ):
-                logger.warning("[CLARIFY] No metric found, asking user")
                 state["intent"] = "clarify"
                 state["clarification_question"] = "Which metric would you like me to analyze?"
                 return _render_response(state)
 
         # -------- ENGINE --------
         state["engine"] = get_engine()
-        logger.info("[ENGINE] Database engine initialized")
 
         # -------- PERIOD PARSING --------
         parsed_period = parse_period(q_lower)
@@ -12477,8 +12222,6 @@ def _invoke_agent(state: AgentState) -> AgentState:
             state["analysis_type"] = "comparison"
             state["answer_shape"] = "comparison"
             state["intent"] = "comparison"
-            logger.info(f"[PERIOD_COMPARISON_OVERRIDE] {parsed_period}")
-        logger.info(f"[PERIOD_PARSED_RAW] {parsed_period}")
 
         inherited_period = None
 
@@ -12488,22 +12231,20 @@ def _invoke_agent(state: AgentState) -> AgentState:
             and followup_resolution.reuse_previous_period
         ):
             if _query_has_explicit_period(parsed_period, q_lower):
-                logger.info("[FOLLOWUP_PERIOD] Explicit period in current query; not inheriting previous period")
+                pass
             elif (
                 _is_forecast_request(state)
                 and parsed_period.get("type") == "latest_month"
                 and not _forecast_query_has_contextual_period_reference(q_lower)
             ):
-                logger.info("[FORECAST_PERIOD] Generic forecast request -> using latest available forecast, not inherited chat period")
+                pass
             else:
                 inherited_period = _previous_period_from_history(history)
 
         if inherited_period:
             state["period_parsed"] = inherited_period
-            logger.info(f"[PERIOD_INHERITED] {state['period_parsed']}")
         else:
             state["period_parsed"] = parsed_period
-            logger.info(f"[PERIOD_PARSED] {state['period_parsed']}")
 
         if state["period_parsed"].get("type") in {"single", "range"}:
             state["period_payload"] = state["period_parsed"]
@@ -12513,7 +12254,6 @@ def _invoke_agent(state: AgentState) -> AgentState:
                 state["analysis_type"]
             )
 
-        logger.info(f"[PERIOD_PAYLOAD] {state['period_payload']}")
         _ensure_expected_result_shape(state)
 
         # -------- 🔥 INVENTORY DIAGNOSIS FIX --------
@@ -12521,7 +12261,6 @@ def _invoke_agent(state: AgentState) -> AgentState:
             state.get("metric_name") in INVENTORY_METRICS
             and state.get("analysis_type") in {"diagnosis", "analysis"}
         ):
-            logger.info("[PRODUCT_SKIP] inventory analysis → keeping product/top_n context")
 
             # Keep product_query and top_n because inventory status may be scoped.
             state["dimension"] = None
@@ -12533,19 +12272,16 @@ def _invoke_agent(state: AgentState) -> AgentState:
                     state["engine"], state["user_id"], state["country"], q_lower
                 )
 
-                logger.info(f"[PRODUCT_RESOLUTION] Found: {resolved_products}")
 
                 if len(resolved_products) == 1:
                     state["product_query"] = resolved_products[0]
                     state["dimension"] = "sku"
                     state["subject_scope"] = "product"
-                    logger.info(f"[PRODUCT_SELECTED] {resolved_products[0]}")
 
                 elif len(resolved_products) > 1:
                     state["product_queries"] = resolved_products
                     state["dimension"] = "sku"
                     state["subject_scope"] = "products"
-                    logger.info(f"[MULTI_PRODUCT_SELECTED] {resolved_products}")
 
         _apply_product_scoped_metric_mapping(state)
         _prepare_metrics_for_direct_tools(state)
@@ -12565,13 +12301,8 @@ def _invoke_agent(state: AgentState) -> AgentState:
                     require_breakdown=require_breakdown,
                 )
 
-                logger.info(
-                    f"[COMPATIBILITY_CHECK] metric={metric_name}, "
-                    f"product={product_query}, breakdown={require_breakdown}, valid={is_valid}"
-                )
 
                 if not is_valid:
-                    logger.warning(f"[COMPATIBILITY_FAIL] {reason}")
                     state["intent"] = "clarify"
                     state["clarification_question"] = (
                         reason + ". Do you want a time-based analysis instead?"
@@ -12579,17 +12310,14 @@ def _invoke_agent(state: AgentState) -> AgentState:
                     return _render_response(state)
 
             except Exception:
-                logger.exception("[COMPATIBILITY_CHECK_ERROR]")        
+                pass
 
         # -------- TOOL PLAN --------
         planned_tools = _build_tool_plan(state)
-        logger.info(f"[TOOLS] Planned tools: {planned_tools}")
 
         # -------- TOOL EXECUTION --------
         for tool_name in planned_tools:
-            logger.info(f"[TOOL_EXEC] Running: {tool_name}")
             state = _execute_tool(state, tool_name)
-            logger.info(f"[TOOL_DONE] Completed: {tool_name}")
 
         state = _validate_and_replan_execution(state)
 
@@ -12600,11 +12328,9 @@ def _invoke_agent(state: AgentState) -> AgentState:
         # -------- EMAIL --------
         state = _send_email_if_requested(state)
 
-        logger.info("[END] Response generated successfully")
         return state
 
     except Exception as exc:
-        logger.exception("[FATAL ERROR] Agent execution failed")
 
         if _is_insufficient_quota_error(exc):
             state["error"] = "insufficient_quota"

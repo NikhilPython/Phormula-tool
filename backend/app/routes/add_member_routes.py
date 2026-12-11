@@ -781,7 +781,6 @@ def add_member():
             email_sent = True
             email_message = "Invitation email sent successfully."
         except Exception as e:
-            current_app.logger.exception("Member invite email failed")
             email_message = f"Member created but invite email failed: {str(e)}"
 
         return jsonify({

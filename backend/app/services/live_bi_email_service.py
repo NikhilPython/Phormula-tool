@@ -292,7 +292,6 @@ def build_live_mtd_bi_payload(
             country=country,
         )
     except Exception as e:
-        print("[WARN] Failed to build portfolio inventory alerts:", e)
         portfolio_inventory_alerts = {}
 
     inventory_signals = {}
@@ -334,7 +333,6 @@ def build_live_mtd_bi_payload(
             else {}
         )
     except Exception as e:
-        print("[WARN] Failed to build SKU→product map:", e)
         sku_to_product = {}
 
     payload_ai = build_ai_summary(
@@ -425,7 +423,6 @@ def build_live_mtd_bi_payload(
             focus_skus=[r.get("sku") for r in top_80_skus],
         )
     except Exception as e:
-        print("[WARN] Failed to build SKU inventory flags:", e)
         sku_inventory_flags = {}
 
     sku_ads_context = []
@@ -462,7 +459,7 @@ def build_live_mtd_bi_payload(
                 anchor_month=anchor_month,
             )
         except Exception as e:
-            print("[WARN] Failed to build time series for", sku, e)
+            pass
 
     remaining_series = []
     try:
@@ -475,7 +472,7 @@ def build_live_mtd_bi_payload(
             months=24,
         )
     except Exception as e:
-        print("[WARN] Remaining SKU series failed:", e)
+        pass
 
     try:
         strategy_raw = run_prompt_2_strategy(
@@ -496,7 +493,6 @@ def build_live_mtd_bi_payload(
         )
         strategy_parsed = json.loads(strategy_raw) if strategy_raw else {}
     except Exception as e:
-        print("[STRATEGY ERROR]", e)
         strategy_parsed = {}
 
     portfolio_recommendation = strategy_parsed.get("portfolio_recommendation")

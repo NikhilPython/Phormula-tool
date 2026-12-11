@@ -3,7 +3,7 @@ from math import isfinite
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import jwt
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, jsonify, request
 from flask_mail import Message
 from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.exceptions import BadRequest, Conflict, Forbidden, NotFound, ServiceUnavailable, Unauthorized
@@ -28,7 +28,6 @@ action_item_assignment_bp = Blueprint("action_item_assignments", __name__, url_p
 @action_item_assignment_bp.errorhandler(SQLAlchemyError)
 def assignment_database_error(error):
     db.session.rollback()
-    current_app.logger.error("Action item assignment database operation failed", exc_info=error)
     return jsonify(error="Could not load or save assigned action items"), 503
 
 
@@ -277,7 +276,6 @@ def deliver_email(owner_id, assignment_id, viewer_member_id=None, *, expected_as
         except Exception:
             result = serialize(member, assignment_id, record, viewer_member_id)
             db.session.rollback()
-            current_app.logger.exception("Could not send action item assignment email for assignment %s", assignment_id)
             return result
         record = {**record, "email_sent_at": assignment_timestamp(datetime.now(timezone.utc))}
         put_assignment(member, assignment_id, record)

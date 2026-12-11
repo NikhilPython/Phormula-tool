@@ -507,7 +507,7 @@ def upload():
     for col in df.columns:
                 if df[col].dtype == 'object':  # likely a string column
                     if df[col].str.contains(',').any():
-                        print(f"Column {col} contains comma-formatted numbers!")
+                        pass
     for col in df.columns:
                 if df[col].dtype == 'object':  # likely to have commas or bad data
                     # Remove commas and convert to numeric
@@ -524,7 +524,7 @@ def upload():
     for col in df.columns:
                 if df[col].dtype == 'object':  # likely a string column
                     if df[col].str.contains(',').any():
-                        print(f"Column {col} contains comma-formatted numbers!")
+                        pass
     for col in df.columns:
                 if df[col].dtype == 'object':  # likely to have commas or bad data
                     # Remove commas and convert to numeric
@@ -589,7 +589,7 @@ def upload():
             if col in df_usd.columns:
                 df_usd[col] = pd.to_numeric(df_usd[col], errors='coerce') * currency_rate 
     else:
-        print("⚠️ No conversion rate found for:", currency1, country, month, year)
+        pass
 
     # ✅ Step 4: Insert the USD converted data into global table
     global_table_name = f"user_{user_id}_total_country_global_data"
@@ -850,7 +850,7 @@ def upload():
             for col in df.columns:
                 if df[col].dtype == 'object':  # likely a string column
                     if df[col].str.contains(',').any():
-                        print(f"Column {col} contains comma-formatted numbers!")
+                        pass
             for col in df.columns:
                         if df[col].dtype == 'object':  # likely to have commas or bad data
                             # Remove commas and convert to numeric
@@ -1014,7 +1014,6 @@ def upload():
                 next_table = f"skuwisemonthly_{user_id}_{country}_{next_month}{next_year}"
 
                 if table_exists(engine, next_table):
-                    print("Table exists! Running next month logic...")
     # Run for next month too
                     if country.lower() == 'uk':
                         total_cous, total_amazon_fee, cm2_profit, rembursement_fee, platform_fee, total_expense, total_profit, total_fba_fees, advertising_total, taxncredit, reimbursement_vs_sales, cm2_margins, acos, rembursment_vs_cm2_margins, total_sales, unit_sold, total_product_sales = process_skuwise_data(user_id, country, next_month, next_year)
@@ -1022,7 +1021,7 @@ def upload():
                         platform_fee, rembursement_fee, total_cous, total_amazon_fee,  total_profit, total_expense, total_fba_fees, cm2_profit, cm2_margins, acos, rembursment_vs_cm2_margins, advertising_total, reimbursement_vs_sales, unit_sold, total_sales, otherwplatform,taxncredit = process_skuwise_us_data(user_id, country, next_month, next_year)
 
                 else:
-                    print("Table does NOT exist for next month.")
+                    pass
 
                       
             
@@ -1049,7 +1048,6 @@ def upload():
             else:
                 return jsonify({'success': False, 'message': 'Referral fee not found for the SKUs in the uploaded file.'}), 400
         except Exception as e:
-            print("Error:", e)
             return jsonify({'success': False, 'message': 'An error occurred while processing your request.'}), 500
 
     else:
@@ -1701,7 +1699,6 @@ def multiCountry():
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
     except Exception as e:
-        print(f"Error processing file: {str(e)}")
         return jsonify({'error': f'Error processing file: {str(e)}'}), 500
 
 
@@ -1736,7 +1733,6 @@ def detect_amazon_skus_for_sheet():
         detected = detect_stocked_amazon_skus(user_engine, user_id, month, year)
         return jsonify({'success': True, 'skus': detected}), 200
     except Exception:
-        current_app.logger.exception("Failed detecting Amazon SKUs for user %s", user_id)
         return jsonify({'error': 'Failed to check for new Amazon SKUs'}), 500
 
 
@@ -1759,7 +1755,6 @@ def get_current_sku_sheet():
                 mark_pending_sku_rows(rows, pending_amazon_skus(conn, user_id, rows))
         return jsonify({'success': True, 'rows': rows}), 200
     except Exception:
-        current_app.logger.exception("Failed to fetch SKU sheet for user %s", user_id)
         return jsonify({'error': 'Failed to fetch SKU sheet'}), 500
 
 
@@ -1867,7 +1862,6 @@ def download_current_sku_sheet():
             mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
     except Exception:
-        current_app.logger.exception("Failed downloading SKU sheet for user %s", user_id)
         return jsonify({'error': 'Failed to download SKU sheet'}), 500
 
 
@@ -1908,7 +1902,6 @@ def check_file_upload_status():
         return jsonify({'file_uploaded': result > 0}), 200
 
     except Exception as e:
-        print(f"Error checking file upload status: {str(e)}")
         return jsonify({'error': 'Server error'}), 500
 
 
@@ -2076,9 +2069,7 @@ def upload_history():
                     )
     except Exception as e:
         # Keep upload_history usable even if trend fails
-        import traceback
-        print("Unexpected error computing performance_trend in /upload_history:", e)
-        print(traceback.format_exc())
+        pass
 
     response_payload = {
         'uploads': response,

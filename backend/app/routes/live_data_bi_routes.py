@@ -696,7 +696,6 @@ def fetch_current_global_monthly_ads_cm2(
             ).scalar()
 
             if not exists:
-                print(f"[WARN] Current global monthly table missing: {table_name}")
                 return {}, empty_totals
 
             df = pd.read_sql(
@@ -705,7 +704,6 @@ def fetch_current_global_monthly_ads_cm2(
             )
 
     except Exception as e:
-        print(f"[WARN] Failed reading current global table {table_name}: {e}")
         return {}, empty_totals
 
     if df is None or df.empty or "product_name" not in df.columns:
@@ -1296,7 +1294,6 @@ def build_global_country_recommendations(
             focus_skus=[r.get("sku") for r in top_80],
         )
     except Exception as e:
-        print("[WARN] Failed to build global country inventory flags:", country, e)
         sku_inventory_flags = {}
 
     # -------------------------------------------------
@@ -1342,7 +1339,7 @@ def build_global_country_recommendations(
                 anchor_month=anchor_month,
             )
         except Exception as e:
-            print("[WARN] Failed to build global country time series:", country, sku, e)
+            pass
 
     # -------------------------------------------------
     # 6. Prompt-2 strategy for ads/inventory/journey
@@ -1367,7 +1364,6 @@ def build_global_country_recommendations(
         strategy_parsed = json.loads(strategy_raw) if strategy_raw else {}
 
     except Exception as e:
-        print("[AI ERROR] Global country strategy generation failed:", country, e)
         strategy_parsed = {}
 
     sku_strategy_actions = strategy_parsed.get("sku_actions", {}) or {}
@@ -2195,7 +2191,6 @@ def build_live_email_high_alert_summary_from_inventory_current(
             build_high_alert_coverage_summary,
         )
     except Exception as e:
-        print("[WARN] Failed importing inventory current high-alert helpers:", e)
         return {
             "high_alert_sku_count": 0,
             "high_alert_unit_count": 0,
@@ -2809,7 +2804,6 @@ def save_weekly_email_summary_json(user_id, country, weekly_email_summary_json):
         return record
 
     except Exception as e:
-        print("[WARN] Failed to save weekly_email_summary_json:", e)
         db.session.rollback()
         return None
 
@@ -3045,16 +3039,6 @@ def live_mtd_vs_previous(period_mode=None):
         if country == "global" and not generate_ai_insights and not manual_ai_refresh:
             data_only_refresh = True
 
-#         print("\n[LIVE BI DEBUG] REQUEST FLAGS", {
-#     "country": country,
-#     "as_of": as_of,
-#     "start_day": start_day,
-#     "end_day": end_day,
-#     "generate_ai_insights": generate_ai_insights,
-#     "manual_ai_refresh": manual_ai_refresh,
-#     "data_only_refresh": data_only_refresh,
-#     "raw_args": dict(request.args),
-# })
 
         ranges = (
             get_last_30_days_ranges(as_of=as_of)
@@ -3198,12 +3182,6 @@ def live_mtd_vs_previous(period_mode=None):
                 curr_global_ads_cm2_totals.get("cm2_profit_source_column")
             )
 
-            # print("[GLOBAL CURRENT CM2 SOURCE FIX]", {
-            #     "correct_cm2": correct_global_current_cm2,
-            #     "correct_cm2_per_unit": correct_global_current_cm2_per_unit,
-            #     "source_table": curr_global_ads_cm2_totals.get("source_table"),
-            #     "source_column": curr_global_ads_cm2_totals.get("cm2_profit_source_column"),
-            # })
 
             curr_global_items = attach_current_global_ads_cm2_to_rows(
                 curr_global_items,
@@ -3744,7 +3722,6 @@ def live_mtd_vs_previous(period_mode=None):
                     )
 
             except Exception as e:
-                print("[WARN] Failed to build global portfolio inventory blocks:", e)
 
                 portfolio_inventory_alerts_uk = {}
                 portfolio_inventory_alerts_us = {}
@@ -4194,7 +4171,7 @@ def live_mtd_vs_previous(period_mode=None):
                     
 
                 except Exception as e:
-                    print("[AI ERROR] Failed to generate global summary:", e)
+                    pass
 
 
             # -------------------------------------------------
@@ -4300,12 +4277,8 @@ def live_mtd_vs_previous(period_mode=None):
 
                     global_strategy_parsed = json.loads(global_strategy_raw) if global_strategy_raw else {}
 
-                    # print("[DEBUG] global_strategy_parsed keys:", global_strategy_parsed.keys())
-                    # print("[DEBUG] remaining_skus_recommendation:", global_strategy_parsed.get("remaining_skus_recommendation"))
-                    # print("[DEBUG] remaining_skus_journey_summary:", global_strategy_parsed.get("remaining_skus_journey_summary"))
 
                 except Exception as e:
-                    print("[AI ERROR] Global portfolio strategy generation failed:", e)
                     global_strategy_parsed = {}
 
             portfolio_recommendation = (
@@ -4336,7 +4309,6 @@ def live_mtd_vs_previous(period_mode=None):
                     )
 
                 except Exception as e:
-                    print("[WARN] Failed to save global AI cache:", e)
 
                     ai_last_refreshed_at = format_ai_last_refreshed_at(
                         datetime.utcnow(),
@@ -4416,7 +4388,6 @@ def live_mtd_vs_previous(period_mode=None):
                         other_skus_journey = []
 
                 except Exception as e:
-                    print("[WARN] Failed to extract global Other SKUs strategy:", e)
                     other_skus_recommendation = None
                     other_skus_journey = []
 
@@ -4461,10 +4432,6 @@ def live_mtd_vs_previous(period_mode=None):
                     )
                     return items or [], daily_rows or []
                 except Exception as e:
-                    print(
-                        f"[WARN] Global chart previous {country.upper()} data unavailable "
-                        f"for {start_date} to {end_date}: {e}"
-                    )
                     return [], []
 
 
@@ -4489,10 +4456,6 @@ def live_mtd_vs_previous(period_mode=None):
                         dashboard_totals = {}
                     return items or [], daily_rows or [], dashboard_totals or {}
                 except Exception as e:
-                    print(
-                        f"[WARN] Global chart current {country.upper()} data unavailable "
-                        f"for {start_date} to {end_date}: {e}"
-                    )
                     return [], [], {}
 
 
@@ -5112,7 +5075,7 @@ def live_mtd_vs_previous(period_mode=None):
             try:
                 response_payload = round_numeric_values(response_payload, ndigits=2)
             except Exception as e:
-                print("[WARN] round_numeric_values failed for global:", e)
+                pass
 
             return jsonify(response_payload), 200
 
@@ -5256,7 +5219,6 @@ def live_mtd_vs_previous(period_mode=None):
             )
 
         except Exception as e:
-            print("[WARN] adsdaily MTD enrichment failed:", e)
 
             prev_ads_sku_map = {}
             curr_ads_sku_map = {}
@@ -5489,7 +5451,7 @@ def live_mtd_vs_previous(period_mode=None):
                 )
 
         except Exception as e:
-            print("[WARN] Failed to sync previous ads with finance MTD card:", e)
+            pass
 
         # ---------------------------
         # GROWTH
@@ -5757,7 +5719,6 @@ def live_mtd_vs_previous(period_mode=None):
                 country=country,
             )
         except Exception as e:
-            print("[WARN] Failed to build portfolio inventory alerts:", e)
             portfolio_inventory_alerts = {}
 
         # ---------------------------
@@ -5816,7 +5777,6 @@ def live_mtd_vs_previous(period_mode=None):
                 )
 
         except Exception as e:
-            print("[WARN] Failed to sync previous CM2 with finance MTD card:", e)
 
             # Fallback: old logic only if finance API helper fails.
             prev_ads_for_cm2 = float(prev_fee_totals.get("advertising", 0.0) or 0.0)
@@ -5910,7 +5870,6 @@ def live_mtd_vs_previous(period_mode=None):
                 month=ranges["meta"]["current_month"],
             )
         except Exception as e:
-            print("[WARN] Failed to fetch current inventory snapshot for AI summary:", e)
             frontend_inventory_totals = {
                 "available_total": 0.0,
                 "avg_coverage_ratio_months": 0.0,
@@ -5949,7 +5908,7 @@ def live_mtd_vs_previous(period_mode=None):
                         )
 
             except Exception as e:
-                print("[WARN] Failed to calculate avg coverage ratio directly:", e)
+                pass
 
         required_coverage_months = float(
             inventory_policy_context.get("required_coverage_months", 0.0) or 0.0
@@ -6019,7 +5978,6 @@ def live_mtd_vs_previous(period_mode=None):
                 else {}
             )
         except Exception as e:
-            print("[WARN] Failed to build SKU→product map:", e)
             sku_to_product = {}
 
 
@@ -6202,7 +6160,6 @@ def live_mtd_vs_previous(period_mode=None):
                         country,
                     )
             else:
-                print("[LIVE BI DEBUG] MANUAL REFRESH: skipping old cache lookup")
 
 
                 if cached_ai:
@@ -6293,7 +6250,6 @@ def live_mtd_vs_previous(period_mode=None):
 
         except Exception as e:
 
-            print("[AI ERROR] Failed to generate AI summary:", e)
 
             # fallback values (graphs still work)
             analysis = {}
@@ -6447,7 +6403,6 @@ def live_mtd_vs_previous(period_mode=None):
 
 
         except Exception as e:
-            print("[WARN] Failed to build SKU inventory flags:", e)
             sku_inventory_flags = {}
 
             
@@ -6562,7 +6517,7 @@ def live_mtd_vs_previous(period_mode=None):
                     anchor_month=anchor_month,
                 )
             except Exception as e:
-                print("[WARN] Failed to build time series for", sku, e)
+                pass
 
 
         # -------------------------------------------------
@@ -6580,7 +6535,7 @@ def live_mtd_vs_previous(period_mode=None):
                 months=24,
             )
         except Exception as e:
-            print("[WARN] Remaining SKU series failed:", e)        
+            pass
 
 
         # ---------------------------------------
@@ -6633,13 +6588,11 @@ def live_mtd_vs_previous(period_mode=None):
                     strategy_parsed = {}
 
             except Exception as e:
-                print("[AI ERROR] Strategy generation failed:", e)
                 strategy_raw = None
                 strategy_parsed = {}
 
             except Exception as e:
 
-                print("[AI ERROR] Strategy generation failed:", e)
 
                 strategy_parsed = {}
 
@@ -6650,7 +6603,6 @@ def live_mtd_vs_previous(period_mode=None):
 
             except Exception as e:
 
-                print("[AI ERROR] Strategy generation failed:", e)
 
                 strategy_parsed = {}
 
@@ -6688,7 +6640,6 @@ def live_mtd_vs_previous(period_mode=None):
 
       
             except Exception as e:
-                print("[WARN] Failed to save live AI cache:", e)
                 ai_last_refreshed_at = format_ai_last_refreshed_at(
                     datetime.utcnow(),
                     country,
@@ -6974,9 +6925,7 @@ def live_mtd_vs_previous(period_mode=None):
                         key, res = future.result()
                         insights[key] = res
                     except Exception as e:
-                        import traceback
-                        print("[LIVE MTD AI INSIGHT THREAD ERROR]", e)
-                        traceback.print_exc()
+                        pass
 
             for key, res in insights.items():
                 if not isinstance(res, dict):
@@ -7340,7 +7289,6 @@ def live_mtd_vs_previous(period_mode=None):
             current_year=ranges["meta"]["current_year"],
         )
 
-        # print("[EMAIL DEBUG] high_alert_coverage_summary:", high_alert_coverage_summary)
 
         from app.utils.live_bi_email_metrics import (
             build_email_metric_rows, build_email_dashboard_recap,
@@ -7695,13 +7643,13 @@ def live_mtd_vs_previous(period_mode=None):
                             if isinstance(parsed_dashboard_recap, dict):
                                 dashboard_recap = parsed_dashboard_recap
                     except (TypeError, ValueError):
-                        print("[WARN] Ignoring invalid dashboard recap snapshot for email.")
+                        pass
 
                     
 
 
                     if not weekly_email_summary_json:
-                        print("[WARN] weekly_email_summary_json missing. Email may fall back to old format.")
+                        pass
 
                     sent = send_live_bi_email(
                         to_email=user_email,
@@ -7721,27 +7669,24 @@ def live_mtd_vs_previous(period_mode=None):
                             mark_bi_email_sent(user_id, country)
                             _SENT_EMAIL_CACHE.add(cache_key)
 
-                        print("[INFO] Weekly Live BI email sent.")
                     else:
-                        print("[WARN] Live BI email was not sent, so not marking as sent.")
+                        pass
 
                 except Exception as e:
-                    print("[WARN] Error sending live BI email:", e)
+                    pass
             else:
-                print("[INFO] Email skipped because it was already sent recently.")
+                pass
         elif not user_email:
-            print("[WARN] No user email found, skipping Live BI email.")
+            pass
 
         try:
             response_payload = round_numeric_values(response_payload, ndigits=2)
         except Exception as e:
-            print("[WARN] round_numeric_values failed:", e)
+            pass
 
         return jsonify(response_payload), 200
 
     except Exception as e:
-        import traceback
-        traceback.print_exc()
         return jsonify({"error": "Server error", "details": str(e)}), 500
 
 
@@ -7779,14 +7724,9 @@ def fetch_conversion_rate(
             rate = conn.execute(sql, params).scalar_one_or_none()
     except SQLAlchemyError as exc:
         # Conversion rate should not make the complete Live BI endpoint fail.
-        current_app.logger.exception(
-            "Failed to fetch conversion rate; using 1.0 fallback: %s",
-            exc,
-        )
         return 1.0
 
     if rate is None:
-        current_app.logger.warning("Missing conversion rate: %s", params)
         return 1.0
 
     return float(rate)
@@ -8261,14 +8201,12 @@ def get_previous_global_data_for_live_bi(
         try:
             return _items_to_df(items or [], country)
         except Exception as e:
-            print(f"[WARN] Failed to convert {country.upper()} items to df: {e}")
             return pd.DataFrame()
 
     def safe_append_total_row(items, country):
         try:
             return _append_total_row(items or [], country)
         except Exception as e:
-            print(f"[WARN] Failed to append total row for {country.upper()}: {e}")
             return items or []
 
     def empty_aligned_totals():
@@ -8321,7 +8259,6 @@ def get_previous_global_data_for_live_bi(
                 total_previous_rembursement_fee_full_month=total_previous_rembursement_fee_full_month,
             )
         except Exception as e:
-            print(f"[WARN] Failed to build aligned totals: {e}")
             return empty_aligned_totals()
 
     def safe_build_derived_totals(skuwise_items, extra_totals):
@@ -8334,7 +8271,6 @@ def get_previous_global_data_for_live_bi(
                 extra_totals,
             )
         except Exception as e:
-            print(f"[WARN] Failed to build derived totals: {e}")
             return empty_derived_totals()
 
     # -------------------------------------------------------------------------
@@ -8409,7 +8345,7 @@ def get_previous_global_data_for_live_bi(
         try:
             uk_df = _convert_uk_to_usd(uk_df, uk_to_usd_rate)
         except Exception as e:
-            print(f"[WARN] Failed to convert UK previous data to USD: {e}")
+            pass
 
     if not us_df.empty:
         us_df["currency"] = "USD"
@@ -8430,7 +8366,6 @@ def get_previous_global_data_for_live_bi(
     try:
         skuwise_items_global = _build_global_skuwise(us_df, uk_df)
     except Exception as e:
-        print(f"[WARN] Failed to build previous global skuwise items: {e}")
         skuwise_items_global = []
 
     skuwise_items_uk = safe_append_total_row(skuwise_items_uk, "uk")
@@ -8443,31 +8378,26 @@ def get_previous_global_data_for_live_bi(
     try:
         uk_extra = _build_extra_totals_single(uk_daily, uk_to_usd_rate)
     except Exception as e:
-        print(f"[WARN] Failed to build UK extra totals: {e}")
         uk_extra = {}
 
     try:
         us_extra = _build_extra_totals_single(us_daily, 1.0)
     except Exception as e:
-        print(f"[WARN] Failed to build US extra totals: {e}")
         us_extra = {}
 
     try:
         global_extra = _build_extra_totals(uk_daily, us_daily, uk_to_usd_rate)
     except Exception as e:
-        print(f"[WARN] Failed to build global extra totals: {e}")
         global_extra = {}
 
     try:
         uk_full_totals = totals_from_daily_series(uk_daily_full)
     except Exception as e:
-        print(f"[WARN] Failed to build UK full-month totals: {e}")
         uk_full_totals = {}
 
     try:
         us_full_totals = totals_from_daily_series(us_daily_full)
     except Exception as e:
-        print(f"[WARN] Failed to build US full-month totals: {e}")
         us_full_totals = {}
 
     uk_total_previous_net_sales_full_month = (

@@ -408,7 +408,6 @@ def merge_monthly_ads_into_sku_grouped(conn, sku_grouped, user_id, country, mont
     ]:
         out[col] = pd.to_numeric(out[col], errors="coerce").replace([np.inf, -np.inf], 0).fillna(0.0)
 
-    print(f"[ADS] Applied SKU advertising data from {ads_table}")
     out.attrs["account_brand_spend"] = account_brand_spend
     out.attrs["account_sb_ads_sales"] = account_sb_ads_sales
     return out, True
@@ -486,7 +485,6 @@ def process_skuwise_data(user_id, country, month, year):
         query = f"SELECT * FROM {source_table}"
         df = pd.read_sql(query, conn)
         if df.empty:
-            print(f"No data found in {source_table}")
             return
 
         # Check if previous month table exists - PostgreSQL version
@@ -2635,10 +2633,9 @@ def process_skuwise_data(user_id, country, month, year):
                 session.commit()
 
             else:
-                print("Upload history for uk_usd skipped (country is not UK).")
+                pass
 
         except Exception as e:
-            print(f"Failed to save upload history for uk_usd: {e}")
             session.rollback()
         finally:
             session.close()
@@ -2674,7 +2671,6 @@ def process_skuwise_data(user_id, country, month, year):
                 reimbursement_vs_sales, cm2_margins, acos, rembursment_vs_cm2_margins, total_sales, total_quantity, total_product_sales)
 
     except Exception as e:
-        print(f"Error processing SKU-wise data: {e}")
         raise
     finally:
         try:
@@ -2686,7 +2682,6 @@ def process_skuwise_data(user_id, country, month, year):
             engine1.dispose()
         except Exception:
             pass
-        print("[process_skuwise_data] END")
 
 
 def process_quarterly_skuwise_data(user_id, country, month, year, q, db_url):
@@ -2716,7 +2711,6 @@ def process_quarterly_skuwise_data(user_id, country, month, year, q, db_url):
                 months_for_quarter = months
                 break
         else:
-            print("Invalid month provided.")
             return
 
         config_list = [
@@ -2743,7 +2737,6 @@ def process_quarterly_skuwise_data(user_id, country, month, year, q, db_url):
             selected_months = available_months_df["month"].tolist()
 
             if not selected_months:
-                print(f"No available months found in {source_table} for quarter {quarter_key}.")
                 continue
 
             placeholders = ', '.join(['%s'] * len(selected_months))
@@ -2799,7 +2792,6 @@ def process_quarterly_skuwise_data(user_id, country, month, year, q, db_url):
             df = pd.read_sql(query, conn, params=tuple(selected_months + [year]))
 
             if df.empty:
-                print(f"No data for selected months in {source_table}.")
                 continue
 
             sku_grouped = df.groupby('product_name').agg({
@@ -3023,7 +3015,7 @@ def process_quarterly_skuwise_data(user_id, country, month, year, q, db_url):
                 )
 
     except Exception as e:
-        print(f"❌ Error: {e}")
+        pass
     finally:
         try:
             conn.close()
@@ -3109,11 +3101,9 @@ def process_yearly_skuwise_data(user_id, country, year):
             try:
                 df = pd.read_sql(yearly_query, conn)
             except Exception as e:
-                print(f"❌ Failed to read from {source_table}: {e}")
                 continue
 
             if df.empty:
-                print(f"⚠️ No yearly data found for user={user_id}, country={logical_country}, year={year} in {source_table}")
                 continue
 
             sku_grouped = df.groupby('product_name').agg({
@@ -3326,7 +3316,6 @@ def process_yearly_skuwise_data(user_id, country, year):
             conn.commit()
 
     except Exception as e:
-        print(f"Error processing yearly SKU-wise data: {e}")
         conn.rollback()
         raise
     finally:

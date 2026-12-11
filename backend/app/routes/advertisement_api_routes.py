@@ -1206,7 +1206,6 @@ def monthly_sp_sd_to_db(
                 raw_sb_brand_spend = round(float(sb_q.scalar() or 0.0), 2)
 
             except Exception as e:
-                print("[WARN] SB brand_spend total fetch failed:", e)
                 raw_sb_brand_spend = 0.0
 
 
@@ -2007,7 +2006,7 @@ def monthly_sp_sd_to_db(
                         year=year,
                     )
                 except Exception as e:
-                    print("[WARN] Global SKU-wise ads rebuild failed:", e)
+                    pass
 
         except Exception:
             db.session.rollback()
@@ -2033,8 +2032,6 @@ def monthly_sp_sd_to_db(
         return jsonify({"error": str(e)}), 401
     except Exception as e:
         # ✅ show real error in terminal + return message
-        import traceback
-        traceback.print_exc()
         db.session.rollback()
         return jsonify({"error": str(e)}), 500
 
@@ -2554,8 +2551,6 @@ def daily_sp_sd_sb_to_db():
     except PermissionError as e:
         return jsonify({"error": str(e)}), 401
     except Exception as e:
-        import traceback
-        traceback.print_exc()
         db.session.rollback()
         return jsonify({"error": str(e)}), 500
 

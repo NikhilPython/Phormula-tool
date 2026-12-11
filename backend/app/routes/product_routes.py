@@ -1,7 +1,6 @@
 from flask import Blueprint, request, jsonify , send_file 
 from io import BytesIO
 import jwt
-import logging
 import os
 import re
 import threading
@@ -253,7 +252,7 @@ def _recalculate_fba_source_fees(frame, user_id, country):
                 min(report_dates), max(report_dates),
             ))
         except (OSError, ValueError) as exc:
-            logging.warning("Could not load FBA preview measurements: %s", type(exc).__name__)
+            pass
 
     amounts, reasons = [], []
     for row, shipped_on in zip(records, shipment_dates):
@@ -1507,7 +1506,6 @@ def _load_global_expense_reconciliation_from_countries(*, user_id, month, year, 
             currency_code=target_currency,
         )
     except (SQLAlchemyError, TypeError, ValueError, KeyError):
-        logging.exception("Failed to build Global expense reconciliation from UK/US reports")
         return None
 
 
@@ -4820,7 +4818,7 @@ def skutableprofit():
                     response_payload["card_metrics"]["previous"][metric] = ad_comparison["previous"][metric]
                     response_payload["card_metrics"]["deltas"][metric] = ad_comparison["deltas"][metric]
             except Exception:
-                logging.exception("Failed to load previous-month advertising comparison")
+                pass
 
         if recap_only:
             return jsonify({
@@ -5806,13 +5804,6 @@ def get_table_data(file_name):
         })
 
     except Exception as e:
-        logging.exception(
-            "Expense reconciliation table load failed (country=%s, month=%s, year=%s, range=%s)",
-            country,
-            month,
-            year,
-            range_,
-        )
         return jsonify({"error": str(e)}), 500
 
 

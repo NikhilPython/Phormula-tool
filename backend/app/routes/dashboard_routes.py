@@ -15,7 +15,6 @@ import os
 import base64
 import re
 import math
-import logging
 from datetime import datetime
 import pandas as pd
 from config import Config
@@ -158,7 +157,6 @@ def pnl_column_layout():
         return jsonify({'layout': layout}), 200
     except Exception as exc:
         db.session.rollback()
-        logging.exception('Could not load or save P&L column layout')
         return jsonify({'error': 'Could not save P&L column layout'}), 500
 
 
@@ -701,10 +699,6 @@ def getDispatchfile(*, dispatch_params=None, return_dataframe=False,
                     .fillna(0)
                 )
 
-            print(
-                "[DISPATCH] Monthly forecast columns merged:",
-                forecast_cols
-            )
 
             return dispatch_df
 
@@ -2151,16 +2145,7 @@ def getDispatchfile(*, dispatch_params=None, return_dataframe=False,
         df = read_dispatch_dataframe(data_bytes)
         df = exclude_discontinued_dispatch_skus(df, country.lower())
 
-        # print("\n========== DISPATCH DEBUG ==========")
-        # print("Requested month:", requested_month)
-        # print("Requested year:", requested_year)
-        # print("Stored file:", filename)
-        # print("RAW COLUMNS:")
-        # print(df.columns.tolist())
 
-        # print("\nFORECAST COLUMNS FOUND:")
-        # print(get_forecast_columns(df))
-        # print("====================================\n")
 
         df = clean_dispatch_dataframe(df)
         df = refresh_fba_in_transit_from_db(df, country.lower())
@@ -3596,10 +3581,7 @@ def cashflow():
                     try:
                         persist_per_unit_fields(engine, table_name, data_records)
                     except Exception:
-                        logging.exception(
-                            "Could not persist cashflow dashboard card columns for %s",
-                            table_name,
-                        )
+                        pass
 
                     totals = convert_uk_to_usd_if_needed(
                         totals=totals,

@@ -68,7 +68,7 @@ def callback():
         user_id = payload.get('user_id')
 
         if not user_id:
-            print("ERROR: user_id missing in JWT!")
+            pass
     except Exception as e:
         error_message = "Invalid or expired user token."
         return redirect(f"{FRONTEND_BASE_URL}/shopify-error?message={error_message}")
@@ -185,7 +185,7 @@ def upload_summary_to_shopify_db(user_id, month, year, total_discounts, total_pr
                 "net_sales": net_sales
             })
     except Exception as e:
-        print(f"[ERROR] upload_summary_to_shopify_db failed: {e}")
+        pass
 
 @shopify_bp.route('/shopify/dropdown', methods=['GET'])
 def get_dropdown_filters():

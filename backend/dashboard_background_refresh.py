@@ -5,7 +5,6 @@ and preserves the last published snapshot until every required step succeeds.
 """
 import copy
 import json
-import logging
 import os
 from datetime import date, datetime, timezone
 from urllib.parse import urlencode
@@ -184,7 +183,6 @@ def register_background_dashboard_refresh(celery_app, flask_app):
                 core_snapshot = make_snapshot(mtd, bi, "core")
                 publish(core_snapshot, "core")
                 snapshot["savedAt"] = core_snapshot["savedAt"]
-                logging.info("Core dashboard published; Ads reports will now run user=%s refresh=%s", uid, rid)
 
                 # Stage 2: slow Ads report generation / DB writes LAST.
                 call("sp_report", "POST", "/api/ads/manager/sp_advertised_product_report",
@@ -240,7 +238,7 @@ def register_background_dashboard_refresh(celery_app, flask_app):
                         "backendInventorySummaryOverview": action_data.get("inventory_summary_overview"),
                     })
                 except (requests.RequestException, ValueError, AttributeError):
-                    logging.warning("Could not refresh the dashboard Action Items for this run", exc_info=True)
+                    pass
                 # Preserve strictly increasing timestamp even on extremely fast
                 # API responses (the DB UPSERT rejects non-increasing saved_at).
                 final_snapshot["savedAt"] = max(final_snapshot["savedAt"],
@@ -248,7 +246,6 @@ def register_background_dashboard_refresh(celery_app, flask_app):
                 publish(final_snapshot, "final")
                 return {"success":True,"refresh_id":rid}
             except Exception as exc:
-                logging.exception("Celery background refresh failed user=%s run=%s",uid,rid)
                 fail(exc)
                 return {"success":False,"refresh_id":rid,"error":str(exc)[:500]}
     return refresh_dashboard_background

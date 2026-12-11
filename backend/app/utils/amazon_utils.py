@@ -1,5 +1,5 @@
 from __future__ import annotations
-import base64, io, os, calendar, logging, inspect
+import base64, io, os, calendar, inspect
 import urllib.parse
 from sqlalchemy import text
 from datetime import datetime, timedelta, date
@@ -59,8 +59,6 @@ DEFAULT_SKU_PRICE_CURRENCY = "INR"
 dotenv_path = find_dotenv(filename=".env", usecwd=True)
 load_dotenv(dotenv_path, override=True)
 
-logger = logging.getLogger("amazon_sp_api")
-logging.basicConfig(level=logging.INFO)
 load_dotenv()
 db_url  = os.getenv('DATABASE_URL')
 db_url1 = os.getenv('DATABASE_ADMIN_URL') or db_url  # fallback
@@ -72,7 +70,7 @@ if not db_url:
     raise RuntimeError("DATABASE_URL is not set")
 if not db_url1:
     # optional: log a warning if using fallback
-    print("[WARN] DATABASE_ADMIN_URL not set; falling back to DATABASE_URL")
+    pass
 
 
 # ------------------------------------------------- Amazon Client -------------------------------------------------
@@ -146,14 +144,9 @@ class AmazonSPAPIClient:
             try:
                 with open(".refresh_token", "r") as f:
                     self.refresh_token = f.read().strip()
-                    logger.info("Loaded refresh token from .refresh_token")
             except FileNotFoundError:
                 pass
 
-        logger.info(
-            f"SP-API init (prod) -> region={self.region} base={self.api_base_url} "
-            f"mkt={self.marketplace_id} has_refresh={bool(self.refresh_token)}"
-        )
 
     def set_region(self, region: str):
         if region not in self.PROD_ENDPOINTS:
@@ -179,7 +172,6 @@ class AmazonSPAPIClient:
         ):
             self._access_token = None
             self._token_expires_at = None
-        logger.info(f"SP-API region -> {region}; base={self.api_base_url}; mkt={self.marketplace_id}")
 
     def set_marketplace(self, mkt: str):
         if not mkt or mkt not in self.ALLOWED_MARKETPLACES:
@@ -225,18 +217,15 @@ class AmazonSPAPIClient:
                 self.refresh_token = refresh.strip()
                 with open(".refresh_token", "w") as f:
                     f.write(self.refresh_token)
-                logger.info("Saved refresh token to .refresh_token")
                 return self.refresh_token
-            logger.error(f"Auth code exchange ok but no refresh_token: {data}")
         except Exception as e:
-            logger.error(f"Auth code exchange failed: {e}")
+            pass
         return None
 
     def get_access_token(self):
         if self._access_token and self._token_expires_at and datetime.utcnow() < self._token_expires_at:
             return self._access_token
         if not self.refresh_token:
-            logger.error("No refresh token present.")
             return None
         r = requests.post(
             self.TOKEN_URL,
@@ -251,9 +240,9 @@ class AmazonSPAPIClient:
         )
         if r.status_code != 200:
             try:
-                logger.error(f"LWA token fetch failed: {r.status_code} {r.json()}")
+                pass
             except Exception:
-                logger.error(f"LWA token fetch failed: {r.status_code} {r.text}")
+                pass
             return None
         data = r.json()
         self._access_token = data["access_token"]
@@ -339,11 +328,6 @@ class AmazonSPAPIClient:
                         return {"status_code": resp.status_code, "ok": True}
 
                 err = _format_error_response(resp)
-                logger.warning(
-                    "SP-API %s %s -> %s | %s",
-                    method.upper(), endpoint, resp.status_code,
-                    err.get("response_json") or err.get("response_text"),
-                )
                 return err
 
             except requests.RequestException as e:
@@ -1632,7 +1616,6 @@ def _upsert_products_to_db(skus_data, marketplace_id, user_id=None) -> int:
         return len(rows)
     except Exception as e:
         db.session.rollback()
-        logger.error(f"Failed to upsert products: {e}")
         raise
 
 
@@ -1649,7 +1632,6 @@ def _get_seller_id() -> str | None:
     res = amazon_client.make_api_call("/sellers/v1/sellers", "GET")
 
     if not res or "error" in res:
-        logger.warning(f"Failed to get sellers: {res}")
         return None
 
     payload = res.get("payload")
@@ -1664,7 +1646,6 @@ def _get_seller_id() -> str | None:
         if seller_id:
             return seller_id
 
-    logger.warning(f"sellerId not found in /sellers/v1/sellers response: {res}")
     return None
 
 
@@ -1699,7 +1680,6 @@ def _fetch_listings_open_dates_by_sku(
         resp = amazon_client.make_api_call(endpoint, "GET", params=params)
 
         if not resp or "error" in resp:
-            logger.warning(f"getListingsItem failed for sku={sku}: {resp}")
             continue
 
         summaries = resp.get("summaries") or []
@@ -2929,7 +2909,6 @@ def fetch_conversion_rate(country: str, year: int, month_name: str,
         row = conn.execute(sql, params).fetchone()
 
     if not row or row[0] is None:
-        print("MISSING CONVERSION RATE:", params)
         return 1.0
 
     return float(row[0])
@@ -3059,10 +3038,6 @@ def upsert_liveorders_from_rows(rows, user_id: int, country: str, now_utc: datet
         selected_currency=selected_currency
     )
 
-    logger.info(
-        f"[COGS] country={country} month={month_name} year={now_utc.year} "
-        f"pair={user_currency}->{selected_currency} rate={conversion_rate}"
-    )
 
     # ✅ build tx_key for every row (INCLUDING order_id=None rows)
     for r in rows:

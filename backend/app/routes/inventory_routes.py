@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import os, re, io, csv, time, gzip, logging, json, jwt, calendar, requests
+import os, re, io, csv, time, gzip, json, jwt, calendar, requests
 from datetime import datetime, date, timezone
 from typing import Optional
 from dotenv import find_dotenv, load_dotenv
@@ -30,15 +30,13 @@ SECRET_KEY = Config.SECRET_KEY
 dotenv_path = find_dotenv(filename=".env", usecwd=True)
 load_dotenv(dotenv_path, override=True)
 
-logger = logging.getLogger("amazon_sp_api")
-logging.basicConfig(level=logging.INFO)
 
 db_url = os.getenv("DATABASE_URL")
 db_url1 = os.getenv("DATABASE_ADMIN_URL") or db_url
 if not db_url:
     raise RuntimeError("DATABASE_URL is not set")
 if not db_url1:
-    print("[WARN] DATABASE_ADMIN_URL not set; falling back to DATABASE_URL")
+    pass
 
 # ---------------------------------------------------------------------
 # AMAZON DB ENGINE (amazon_db)
@@ -128,7 +126,6 @@ def _fetch_fba_inventory_summaries(mp: str) -> list[dict]:
 
     res = amazon_client.make_api_call("/fba/inventory/v1/summaries", "GET", params)
     if not res or "error" in res:
-        logger.warning("Inventory summaries fetch failed: %s", res)
         return rows
 
     payload = res.get("payload") or res
@@ -143,7 +140,6 @@ def _fetch_fba_inventory_summaries(mp: str) -> list[dict]:
             {"nextToken": nxt, "marketplaceIds": [mp], "details": "true"},
         )
         if not page or "error" in page:
-            logger.warning("Inventory pagination failed: %s", page)
             break
         p2 = page.get("payload") or page
         for s in (p2.get("inventorySummaries") or []):
@@ -154,7 +150,7 @@ def _fetch_fba_inventory_summaries(mp: str) -> list[dict]:
     try:
         _enrich_product_names(rows, mp)
     except Exception as e:
-        logger.warning("Product-name enrichment failed: %s", e)
+        pass
 
     return rows
 
@@ -206,7 +202,6 @@ def _enrich_product_names(rows: list[dict], mp: str) -> None:
         }
         res = amazon_client.make_api_call("/catalog/2022-04-01/items", "GET", params)
         if not res or "error" in res:
-            logger.warning("Catalog items fetch failed for %s: %s", chunk, res)
             continue
 
         items = res.get("items") or res.get("payload") or []
@@ -280,10 +275,6 @@ def _request_inventory_age_report(mp: str, retry_count: int = 0) -> Optional[str
 
             # 🚨 1. HARD STOP ON 403
             if "403" in msg or "Unauthorized" in msg or "forbidden" in msg.lower():
-                logger.error(
-                    "❌ SP-API AUTH ERROR (NO RETRY) | marketplace=%s | error=%s",
-                    mp, msg
-                )
                 raise RuntimeError(
                     "SP-API 403 Unauthorized. Fix Seller Central permissions. DO NOT RETRY."
                 )
@@ -297,15 +288,10 @@ def _request_inventory_age_report(mp: str, retry_count: int = 0) -> Optional[str
             if any(t in msg for t in transient):
                 if retry_count < 2:
                     wait = 2 ** retry_count
-                    logger.warning(
-                        "Retrying SP-API report (attempt=%s, wait=%ss)",
-                        retry_count + 1, wait
-                    )
                     time.sleep(wait)
                     return _request_inventory_age_report(mp, retry_count + 1)
 
             # ❌ OTHER ERRORS → NO RETRY
-            logger.error("Non-retryable SP-API error: %s", msg)
             raise RuntimeError(msg)
 
         payload = res.get("payload") or res
@@ -314,11 +300,9 @@ def _request_inventory_age_report(mp: str, retry_count: int = 0) -> Optional[str
         if not report_id:
             raise RuntimeError(f"No reportId returned: {res}")
 
-        logger.info("✅ Created inventory health report: %s", report_id)
         return report_id
 
     except Exception as e:
-        logger.exception("Inventory report creation failed")
         raise
 
 def _wait_for_report(report_id: str, timeout_sec: int = 600, poll_interval: int = 20) -> Optional[str]:
@@ -338,47 +322,27 @@ def _wait_for_report(report_id: str, timeout_sec: int = 600, poll_interval: int 
         )
 
         if not res or "error" in res:
-            logger.warning(
-                "Error polling report %s (attempt %d): %s",
-                report_id,
-                attempts,
-                res,
-            )
             time.sleep(poll_interval)
             continue
 
         payload = res.get("payload") or res
         status = payload.get("processingStatus")
 
-        logger.info(
-            "Report %s status: %s (attempt %d)",
-            report_id,
-            status,
-            attempts,
-        )
 
         if status == "DONE":
             doc_id = payload.get("reportDocumentId")
-            logger.info("Report %s completed successfully, document: %s", report_id, doc_id)
             return doc_id
 
         if status in ("FATAL", "CANCELLED"):
-            logger.error(
-                "Report %s ended with status %s. Full response: %s",
-                report_id,
-                status,
-                payload,
-            )
 
             # Log any error details if available
             if "processingEndTime" in payload:
-                logger.error("Processing ended at: %s", payload["processingEndTime"])
+                pass
 
             return None
 
         time.sleep(poll_interval)
 
-    logger.warning("Timed out waiting for report %s after %d attempts", report_id, attempts)
     return None
 
 
@@ -395,7 +359,6 @@ def _download_report_document(report_document_id: str) -> Optional[bytes]:
         )
 
         if not meta or "error" in meta:
-            logger.warning("Error getting report document meta: %s", meta)
             return None
 
         payload = meta.get("payload") or meta
@@ -403,27 +366,21 @@ def _download_report_document(report_document_id: str) -> Optional[bytes]:
         compression = payload.get("compressionAlgorithm")
 
         if not url:
-            logger.warning("No URL found in report document metadata")
             return None
 
-        logger.info("Downloading report document from: %s", url[:100] + "...")
 
         resp = requests.get(url, timeout=120)
         resp.raise_for_status()
         content = resp.content
 
         if compression == "GZIP":
-            logger.info("Decompressing GZIP content")
             content = gzip.decompress(content)
 
-        logger.info("Successfully downloaded %d bytes", len(content))
         return content
 
     except requests.RequestException as e:
-        logger.error("Failed to download report document: %s", e)
         return None
     except Exception as e:
-        logger.error("Unexpected error downloading report: %s", e)
         return None
 
 
@@ -522,7 +479,6 @@ def _fetch_inventory_age_by_sku(mp: str) -> dict[str, int]:
     If the report fails or the structure is unexpected, returns {} and
     we leave inventory_age_days = 0.
     """
-    logger.info("Starting inventory health (age) report request for marketplace: %s", mp)
 
     try:
         try:
@@ -536,16 +492,11 @@ def _fetch_inventory_age_by_sku(mp: str) -> dict[str, int]:
 
         doc_id = _wait_for_report(report_id)
         if not doc_id:
-            logger.warning("No reportDocumentId for GET_FBA_INVENTORY_PLANNING_DATA")
             # Optionally: try some fallback like summaries
             return _estimate_age_from_summaries(mp)
 
         content = _download_report_document(doc_id)
         if not content:
-            logger.warning(
-                "No content downloaded for inventory health report document %s",
-                doc_id,
-            )
             return {}
 
         text = content.decode("utf-8-sig", errors="replace")
@@ -553,7 +504,6 @@ def _fetch_inventory_age_by_sku(mp: str) -> dict[str, int]:
         reader = csv.DictReader(f, delimiter="\t")
 
         if not reader.fieldnames:
-            logger.warning("Inventory health report has no header row")
             return {}
 
         age_by_sku: dict[str, int] = {}
@@ -570,22 +520,13 @@ def _fetch_inventory_age_by_sku(mp: str) -> dict[str, int]:
                 continue
             age_by_sku[sku] = _compute_inventory_age_from_row(row)
 
-        logger.info(
-            "Processed %d rows from inventory health report, mapped %d SKUs",
-            rows_count,
-            len(age_by_sku),
-        )
 
         if not age_by_sku:
-            logger.warning(
-                "Parsed %d rows from inventory health report but did not map any sku -> age",
-                rows_count,
-            )
+            pass
 
         return age_by_sku
 
     except Exception as e:
-        logger.error("Exception while fetching inventory health/age: %s", e, exc_info=True)
         return {}
 
 
@@ -594,7 +535,6 @@ def _estimate_age_from_summaries(mp: str) -> dict[str, int]:
     Fallback method: estimate age based on inventory summary data.
     This is less accurate but better than nothing. Currently a stub.
     """
-    logger.info("Using fallback method to estimate inventory age from summaries")
     return {}
 
 
@@ -683,13 +623,11 @@ def inventory_all():
                     r["inventory_age_days"] = age_by_sku.get(sku, 0)
 
         except Exception as e:
-            logger.error("Failed to fetch inventory health/age report: %s", e, exc_info=True)
             inventory_age_notice = (
                 f"Error fetching inventory age data: {str(e)}. "
                 "Inventory age will be set to 0."
             )
     else:
-        logger.info("Skipping inventory health/age report as requested")
         inventory_age_notice = "Inventory health/age report skipped per request parameter."
 
     out = {
@@ -708,7 +646,6 @@ def inventory_all():
             saved = _upsert_inventory_rows(rows, user_id)
             out["db"]["saved_inventory"] = saved
         except Exception as e:
-            logger.exception("Failed to upsert inventory rows")
             out["db"]["error"] = str(e)
 
     if refresh_names:
@@ -1059,7 +996,6 @@ def sync_inventory_aged():
 
     mp = request.args.get("marketplace_id", amazon_client.marketplace_id)
 
-    logger.info("Starting InventoryAged sync for marketplace %s (user_id=%s)", mp, user_id)
 
     # ---------------- REQUEST REPORT ----------------
     try:
@@ -1126,13 +1062,6 @@ def sync_inventory_aged():
     # Keep only current snapshot rows
     objs = [o for o in parsed_objs if o.snapshot_date == current_snapshot]
 
-    logger.info(
-        "InventoryAged parsed rows=%d, snapshot_dates=%s, current_snapshot=%s, keeping_rows=%d",
-        rows_count,
-        sorted([d.isoformat() for d in snapshot_dates]),
-        current_snapshot.isoformat(),
-        len(objs),
-    )
 
     # ---------------- DELETE OLD DATA (KEEP ONLY CURRENT SNAPSHOT) ----------------
     try:
@@ -1157,7 +1086,6 @@ def sync_inventory_aged():
         db.session.commit()
     except Exception as e:
         db.session.rollback()
-        logger.exception("Failed to delete old InventoryAged data")
         return jsonify({
             "success": False,
             "error": f"Failed to cleanup old data: {str(e)}",
@@ -1167,7 +1095,7 @@ def sync_inventory_aged():
     try:
         _attach_sku_product_names(objs, user_id)
     except Exception as e:
-        logger.exception("Failed to attach SKU product names: %s", e)
+        pass
 
     # ---------------- INSERT NEW DATA ----------------
     try:
@@ -1177,7 +1105,6 @@ def sync_inventory_aged():
         saved = len(objs)
     except Exception as e:
         db.session.rollback()
-        logger.exception("Failed to save InventoryAged rows")
         return jsonify({
             "success": False,
             "error": f"Failed to save rows: {str(e)}",
@@ -1191,7 +1118,6 @@ def sync_inventory_aged():
             country=country,
         )
     except Exception:
-        logger.exception("Failed to generate inventory alerts")
         inventory_alerts = {}
 
     # ---------------- RESPONSE ----------------
@@ -1663,7 +1589,6 @@ def _attach_product_names_to_rows(
         """), {"table_name": table_name}).all()
         available_columns = {row[0] for row in column_rows}
     except Exception:
-        logger.exception("Could not inspect SKU master table %s", table_name)
         return
 
     sku_column = next(
@@ -1671,7 +1596,6 @@ def _attach_product_names_to_rows(
         None,
     )
     if not sku_column or "product_name" not in available_columns:
-        logger.warning("No usable SKU/product columns found in public.%s for country=%s", table_name, country_key)
         return
 
     normalized_mskus = sorted({
@@ -1697,7 +1621,6 @@ def _attach_product_names_to_rows(
     try:
         result = db.session.execute(sql, params).mappings().all()
     except Exception:
-        logger.exception("Could not read product names from public.%s", table_name)
         return
 
     mapping = {
@@ -1748,7 +1671,6 @@ def _get_sku_product_name_lookup(
         """), {"table_name": table_name}).all()
         available_columns = {row[0] for row in column_rows}
     except Exception:
-        logger.exception("Could not inspect SKU master table %s", table_name)
         return {}
 
     sku_column = next(
@@ -1771,7 +1693,6 @@ def _get_sku_product_name_lookup(
               AND TRIM(CAST(product_name AS TEXT)) <> ''
         """)).mappings().all()
     except Exception:
-        logger.exception("Could not read SKU product names from public.%s", table_name)
         return {}
 
     lookup: dict[str, str] = {}
@@ -2112,7 +2033,6 @@ def inventory_ledger_summary():
                 if str(r.get("location") or "").strip().upper() == expected_location
             ]
     except Exception as e:
-        logger.exception("Failed to fetch ledger summary")
         msg = str(e)
 
         if "AMAZON_RATE_LIMIT_EXCEEDED" in msg:
@@ -2186,7 +2106,6 @@ def inventory_ledger_summary():
             )
 
         except Exception as e:
-            logger.exception("Failed to save monthwise inventory or create inventorymonthly table")
             out["db"]["error"] = str(e)
 
     if not display_rows:
@@ -2986,11 +2905,7 @@ def _attach_awd_quantities_to_rows(
                 snapshot_date=period_end,
             )
         except Exception:
-            logger.exception(
-                "Failed sanitizing non-AWD currentinventory table for country=%s marketplace=%s",
-                country,
-                marketplace_id,
-            )
+            pass
 
         current_inventory_awd_by_sku = {}
         awd_inventory_by_sku = {}
@@ -3213,7 +3128,6 @@ def _fetch_current_inventory_awd_by_sku(
         with user_engine.connect() as main_conn:
             return read_from(main_conn)
     except Exception:
-        logger.exception("Failed reading current inventory AWD snapshot for %s", table_name)
         return {}
 
 
@@ -3305,14 +3219,9 @@ def _attach_skuwise_units_to_rows(
         else:
             return None
     except Exception:
-        logger.exception("Could not read SKU-wise units for inventory reconciliation")
         return None
 
     if not result or not result.get("success"):
-        logger.warning(
-            "SKU-wise units unavailable for inventory reconciliation: %s",
-            (result or {}).get("details") or (result or {}).get("error"),
-        )
         return None
 
     skuwise_rows = result.get("items") or []
@@ -4092,7 +4001,6 @@ def inventory_ledger_summary_store_month():
         }), 200
 
     except Exception as e:
-        logger.exception("Failed to rebuild monthly inventory summary")
         return jsonify({"success": False, "error": str(e)}), 500
 
 
@@ -4825,11 +4733,6 @@ def sync_inventory_awd_from_amazon():
     # that is not explicitly supported. Returning HTTP 200 keeps the live
     # dashboard refresh flow running without producing a false 500 error.
     if mp not in AWD_SUPPORTED_MARKETPLACES:
-        logger.info(
-            "Skipping AWD inventory sync for unsupported marketplace=%s user_id=%s",
-            mp,
-            user_id,
-        )
         return jsonify({
             "success": True,
             "skipped": True,
@@ -4843,12 +4746,6 @@ def sync_inventory_awd_from_amazon():
             "items": [],
         }), 200
 
-    logger.info(
-        "Starting AWD inventory sync for marketplace=%s user_id=%s sku=%s",
-        mp,
-        user_id,
-        sku,
-    )
 
     try:
         rows = _fetch_awd_inventory_rows_from_amazon(
@@ -4878,7 +4775,6 @@ def sync_inventory_awd_from_amazon():
 
     except Exception as e:
         db.session.rollback()
-        logger.exception("Failed to fetch AWD inventory from Amazon")
 
         return jsonify({
             "success": False,
@@ -4958,11 +4854,6 @@ def _parse_snapshot_datetime(value):
         return datetime.strptime(s[:10], "%Y-%m-%d")
 
     except Exception as e:
-        logger.warning(
-            "Could not parse aged surcharge snapshot-date=%s | error=%s",
-            value,
-            e,
-        )
         return None
 
 
@@ -5098,7 +4989,6 @@ def _request_aged_inventory_surcharge_report(
     if not report_id:
         raise RuntimeError(f"No reportId returned for aged surcharge report: {res}")
 
-    logger.info("Created aged inventory surcharge report: %s", report_id)
     return report_id
 
 
@@ -5233,10 +5123,6 @@ def _attach_product_names_to_aged_surcharge_rows(
     sku_column = _get_sku_product_column_for_marketplace(marketplace_id)
 
     if not sku_column:
-        logger.info(
-            "Skipping aged surcharge product-name mapping for marketplace_id=%s",
-            marketplace_id,
-        )
         return 0
 
     skus = sorted({
@@ -5263,11 +5149,6 @@ def _attach_product_names_to_aged_surcharge_rows(
     try:
         result = db.session.execute(sql, params).mappings().all()
     except Exception as e:
-        logger.exception(
-            "Failed to read SKU product mapping table=%s column=%s",
-            sku_table,
-            sku_column,
-        )
         return 0
 
     mapping = {
@@ -5372,12 +5253,6 @@ def _upsert_inventory_aged_history_rows(
         if not mapped.get("snapshot_date"):
             skipped_missing_snapshot += 1
 
-            logger.warning(
-                "Skipping aged surcharge row because snapshot_date is missing/unparseable. "
-                "sku=%s raw_snapshot=%s",
-                sku,
-                r.get("snapshot-date"),
-            )
             continue
 
         db_rows.append(mapped)
@@ -5523,7 +5398,6 @@ def fetch_aged_inventory_surcharge():
         rows = _parse_aged_inventory_surcharge_rows(content)
 
     except Exception as e:
-        logger.exception("Failed to parse aged surcharge report")
 
         return jsonify({
             "success": False,
@@ -5562,7 +5436,6 @@ def fetch_aged_inventory_surcharge():
 
         except Exception as e:
             db.session.rollback()
-            logger.exception("Failed to save aged surcharge rows")
 
             return jsonify({
                 "success": False,
@@ -5951,7 +5824,6 @@ def fetch_aged_inventory_surcharge():
 #         if not next_token:
 #             break
 #         if str(next_token) in seen_tokens:
-#             logger.warning("Stopping AWD shipment pagination because nextToken repeated")
 #             break
 
 #         seen_tokens.add(str(next_token))
@@ -6208,7 +6080,6 @@ def fetch_aged_inventory_surcharge():
 #     try:
 #         shipments, pages_fetched = _fetch_all_awd_inbound_shipments(params)
 #     except Exception as exc:
-#         logger.exception("AWD listInboundShipments request failed")
 #         amazon_response = getattr(exc, "amazon_response", None) or {}
 #         status_code = int(amazon_response.get("status_code") or 502)
 #         return jsonify({
@@ -6233,7 +6104,6 @@ def fetch_aged_inventory_surcharge():
                 marketplace_id=mp,
             )
         except Exception as exc:
-            logger.exception("Failed to save AWD inbound shipments")
             db_result["error"] = str(exc)
 
     export_format = (request.args.get("format") or "json").strip().lower()
@@ -6251,7 +6121,6 @@ def fetch_aged_inventory_surcharge():
 #                 try:
 #                     details.append(_fetch_awd_shipment_detail_for_export(shipment_id))
 #                 except Exception as exc:
-#                     logger.exception("Could not fetch AWD detail for %s", shipment_id)
 #                     detail_errors.append({"shipment_id": shipment_id, "error": str(exc)})
 #         else:
 #             details = shipments
@@ -6392,10 +6261,6 @@ def fetch_aged_inventory_surcharge():
 #             params,
 #         )
 #     except Exception as exc:
-#         logger.exception(
-#             "Failed to fetch AWD inbound shipment %s",
-#             shipment_id,
-#         )
 
 #         return jsonify({
 #             "success": False,
@@ -6899,7 +6764,6 @@ def get_awd_inbound_dispatch_inputs():
                 "marketplace_id": marketplace_id,
             }).mappings().all()
     except Exception as exc:
-        logger.exception("Failed to read AWD dispatch inputs")
         return jsonify({"success": False, "error": str(exc)}), 500
 
     items = []
@@ -7207,9 +7071,6 @@ def get_fba_inbound_dispatch_inputs():
             ).mappings().all()
 
     except Exception as exc:
-        logger.exception(
-            "Failed to read FBA dispatch inputs"
-        )
 
         return jsonify({
             "success": False,
@@ -7365,7 +7226,6 @@ def save_awd_inbound_dispatch_inputs():
                 })
                 saved += int(result.rowcount or 0)
     except Exception as exc:
-        logger.exception("Failed to save AWD dispatch inputs")
         return jsonify({"success": False, "error": str(exc)}), 500
 
     return jsonify({
@@ -7443,7 +7303,6 @@ def save_fba_inbound_dispatch_inputs():
                 })
                 saved += int(result.rowcount or 0)
     except Exception as exc:
-        logger.exception("Failed to save FBA dispatch inputs")
         return jsonify({"success": False, "error": str(exc)}), 500
 
     return jsonify({
@@ -7729,7 +7588,6 @@ def get_all_awd_inbound_shipments_complete():
                 page_params,
             )
         except Exception as exc:
-            logger.exception("AWD listInboundShipments request failed")
             return jsonify({
                 "success": False,
                 "error": "Failed to list AWD inbound shipments",
@@ -7765,7 +7623,6 @@ def get_all_awd_inbound_shipments_complete():
 
         token_key = str(returned_next_token)
         if token_key in seen_tokens:
-            logger.warning("Stopping AWD pagination because nextToken repeated")
             next_token = returned_next_token
             break
 
@@ -7808,7 +7665,6 @@ def get_all_awd_inbound_shipments_complete():
                 {"skuQuantities": sku_quantities},
             )
         except Exception as exc:
-            logger.exception("Failed to fetch AWD shipment detail %s", shipment_id)
             detail_errors.append({
                 "shipment_id": shipment_id,
                 "error": str(exc),
@@ -7855,7 +7711,6 @@ def get_all_awd_inbound_shipments_complete():
                 marketplace_id=mp,
             )
         except Exception as exc:
-            logger.exception("Failed to save AWD inbound shipments")
             db_result["error"] = str(exc)
 
     export_format = (request.args.get("format") or "json").strip().lower()
@@ -8174,7 +8029,6 @@ def get_fba_inbound_shipments():
     try:
         return _get_fba_inbound_shipments_impl()
     except Exception as exc:
-        logger.exception("Unhandled FBA inbound shipments route failure")
         return jsonify({
             "success": False,
             "error": "FBA inbound shipments request failed",
@@ -8293,7 +8147,6 @@ def _get_fba_inbound_shipments_impl():
             )
             item_pages_total += item_pages
         except Exception as exc:
-            logger.exception("Failed to fetch items for FBA shipment %s", shipment_id)
             shipment_items = []
             item_errors.append({"shipment_id": shipment_id, "error": str(exc)})
 
@@ -8324,7 +8177,6 @@ def _get_fba_inbound_shipments_impl():
                 marketplace_id=marketplace_id,
             )
         except Exception as exc:
-            logger.exception("Failed to save FBA inbound shipment items")
             return jsonify({
                 "success": False,
                 "error": "Amazon data was fetched but database save failed",
@@ -8416,7 +8268,6 @@ def _fetch_fba_2024_shipment_boxes(
 
         token_key = str(returned_next_token)
         if token_key in seen_tokens:
-            logger.warning("Stopping FBA 2024 shipment-box pagination because nextToken repeated")
             next_token = returned_next_token
             break
 
@@ -8499,7 +8350,6 @@ def get_fba_2024_shipment_boxes():
             fetch_all=fetch_all,
         )
     except Exception as exc:
-        logger.exception("Failed to fetch FBA 2024 shipment boxes")
         return jsonify({
             "success": False,
             "error": "Amazon could not fetch FBA shipment boxes",
@@ -8566,7 +8416,6 @@ def _fetch_fba_2024_collection(
 
         token_key = str(returned_next_token)
         if token_key in seen_tokens:
-            logger.warning("Stopping FBA 2024 pagination for %s because nextToken repeated", endpoint)
             next_token = returned_next_token
             break
 
@@ -9179,7 +9028,6 @@ def get_fba_2024_inbound_plans_all():
                 summary["_requested_status"] = status
                 all_plan_summaries.append(summary)
         except Exception as exc:
-            logger.exception("Failed to list FBA 2024 inbound plans for status %s", status)
             list_errors.append({"status": status, "error": str(exc)})
 
     # deduped_summaries: list[dict] = []
@@ -9292,12 +9140,6 @@ def get_fba_2024_inbound_plans_all():
             # but rejects its FBA detail operation as unsupported.
             # Skip that individual plan instead of calling /items and /boxes.
             if "Amazon Warehousing and Distribution inbound plans" in error_text:
-                logger.warning(
-                    "Skipping unsupported inbound plan %s | status=%s | marketplace=%s",
-                    plan_id,
-                    requested_status,
-                    marketplace_id,
-                )
                 continue
 
             plan_record["errors"].append({
@@ -9425,7 +9267,6 @@ def get_fba_2024_inbound_plans_all():
                 marketplace_id=marketplace_id,
             )
         except Exception as exc:
-            logger.exception("Failed to save FBA 2024 inbound plan rows")
             return jsonify({
                 "success": False,
                 "error": "Amazon data was fetched but database save failed",

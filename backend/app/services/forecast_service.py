@@ -157,7 +157,7 @@ def generate_forecast_for_user(
             from app.routes.forecast_routes import send_forecast_email
             send_forecast_email(user_id, stored_inv.filename, mv, year)
         except Exception as e:
-            print(f"[EMAIL][WARN] send_forecast_email failed: {e}")
+            pass
 
     return {
         "success": True,

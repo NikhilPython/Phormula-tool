@@ -7,7 +7,6 @@ import base64
 import csv
 import gzip
 import io
-import logging
 import os
 import time
 from datetime import datetime, timedelta, timezone
@@ -37,8 +36,6 @@ SECRET_KEY = Config.SECRET_KEY
 dotenv_path = find_dotenv(filename=".env", usecwd=True)
 load_dotenv(dotenv_path, override=True)
 
-logger = logging.getLogger("amazon_sp_api")
-logging.basicConfig(level=logging.INFO)
 
 db_url = os.getenv("DATABASE_URL")
 db_url1 = os.getenv("DATABASE_ADMIN_URL") or db_url  # fallback
@@ -46,7 +43,7 @@ db_url1 = os.getenv("DATABASE_ADMIN_URL") or db_url  # fallback
 if not db_url:
     raise RuntimeError("DATABASE_URL is not set")
 if not db_url1:
-    print("[WARN] DATABASE_ADMIN_URL not set; falling back to DATABASE_URL")
+    pass
 
 fee_preview_bp = Blueprint("fee_preview", __name__)
 
@@ -116,10 +113,9 @@ def _apply_region_and_marketplace_from_request(marketplace_id: str | None = None
         try:
             amazon_client.set_marketplace(mp)
             # set_marketplace typically sets region/base internally
-            logger.info(f"SP-API set_marketplace({mp}) -> region={getattr(amazon_client,'region',None)} base={getattr(amazon_client,'api_base_url',None) or getattr(amazon_client,'base_url',None)}")
             return
         except Exception:
-            logger.exception("amazon_client.set_marketplace failed; falling back to attribute set")
+            pass
 
     # Fallback: attribute mutation (for older client implementations)
     if mp:
@@ -150,11 +146,6 @@ def _apply_region_and_marketplace_from_request(marketplace_id: str | None = None
                 except Exception:
                     pass
 
-    logger.info(
-        f"SP-API applied -> region={region or getattr(amazon_client,'region',None)}; "
-        f"base={base or getattr(amazon_client,'api_base_url',None) or getattr(amazon_client,'base_url',None)}; "
-        f"mkt={mp or getattr(amazon_client,'marketplace_id',None)}"
-    )
 
 # ============================================================
 # Header map & type coercion
@@ -381,7 +372,6 @@ def load_fba_report_measurements(user_id, marketplace_id, products, first_shipme
         try:
             raw = _download_report_document(document)
         except (OSError, ValueError) as exc:
-            logger.warning("Could not read an FBA preview document: %s", type(exc).__name__)
             continue
         for row in _read_fee_bytes(raw.removeprefix(b"\xef\xbb\xbf")):
             sku = (row.get("sku") or row.get("seller-sku") or "").strip()
@@ -445,7 +435,7 @@ def _assert_marketplace_allowed(marketplace_id: str):
             )
 
     except Exception:
-        logger.exception("Marketplace participation check failed (continuing).")
+        pass
 
 def _create_and_fetch_fee_preview_bytes(marketplace_id: str, timeout_seconds: int = 180) -> bytes:
     """
@@ -540,7 +530,6 @@ def _create_and_fetch_fee_preview_bytes(marketplace_id: str, timeout_seconds: in
         except Exception as e:
             detail = f"{rtype} (reportId={report_id or 'not created'}): {e}"
             errors.append(detail)
-            logger.warning("Fee preview attempt failed for marketplace %s: %s", marketplace_id, detail)
             continue
 
     raise RuntimeError("All fee preview report types failed. " + " | ".join(errors))
@@ -894,7 +883,7 @@ def _run_feepreview_upload_pipeline_from_fee_table(
                         {"user_id": user_id},
                     )
         except Exception:
-            logger.exception("SKU join update failed (ignored)")
+            pass
 
     # -----------------------------
     # 9) CountryProfile upsert
@@ -1002,7 +991,6 @@ def fees_sync():
         db.session.rollback()
         return jsonify({"success": False, "error": f"Timeout: {str(te)}"}), 504
     except Exception as e:
-        logger.exception("fees_sync failed")
         db.session.rollback()
         return jsonify({"success": False, "error": str(e)}), 500
 
@@ -1156,7 +1144,6 @@ def fees_sync_and_upload():
         db.session.rollback()
         return jsonify({"success": False, "error": f"Timeout: {str(te)}"}), 504
     except Exception as e:
-        logger.exception("fees_sync_and_upload failed")
         db.session.rollback()
         return jsonify({"success": False, "error": str(e)}), 500
 

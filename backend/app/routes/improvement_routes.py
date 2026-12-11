@@ -94,7 +94,6 @@
 #                     "profit_growth": row['profit_growth']
 #                 })
 #         except Exception as e:
-#             print(f"⚠️ Failed to collect history from {table_name}: {e}")
 #     return history
 
 
@@ -129,7 +128,6 @@
 #         )
 #         return response['choices'][0]['message']['content'].strip()
 #     except Exception as e:
-#         print(f"⚠️ AI footnote error for {product_name}: {e}")
 #         return ""
 
 
@@ -442,7 +440,6 @@
 #                     ])
 
 #                 except Exception as e:
-#                     print(f"❌ AI error for product {row['product_name']}: {str(e)}")
 #                     return pd.Series(["AI Error"] * 15)
 
 

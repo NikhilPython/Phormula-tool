@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 
 import jwt
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, jsonify, request
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import db
@@ -112,7 +112,6 @@ def dashboard_action_items():
                 )
             except SQLAlchemyError:
                 db.session.rollback()
-                current_app.logger.exception("Could not verify assigned action items")
         return jsonify(result), 200
     except ValueError as exc:
         return jsonify({"success": False, "message": str(exc)}), 400

@@ -1,7 +1,6 @@
 from __future__ import annotations
 import os
 import re
-import logging
 from openai import OpenAI 
 from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
@@ -29,8 +28,6 @@ from app.utils.monthwise_ai_summary_utils import get_or_create_summary
 
 load_dotenv()
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
 
 
 USE_SPACY = (os.getenv("USE_SPACY", "false").lower() in {"1","true","yes"})
@@ -44,9 +41,7 @@ def _ensure_spacy_nlp():
         import spacy
         model_name = os.getenv("SPACY_MODEL", "en_core_web_sm")
         _SPACY_NLP = spacy.load(model_name)
-        print(f"[DEBUG][spacy] Loaded spaCy model: {model_name}")
     except Exception as e:
-        print(f"[DEBUG][spacy] Failed to load spaCy: {e}")
         _SPACY_NLP = None
     return _SPACY_NLP
 
@@ -273,7 +268,7 @@ def resolve_product_entities(query: str, engine, user_id: int, country: str, top
 
 ##############################################################################################################################
 
-# add this helper near the top of chatbot_utils.py (after logger = ...)
+# OpenAI client initialization helper
 def _fallback_natural_response(analysis: dict, user_query: str) -> str:
     """Local, safe formatter to avoid circular imports on failure paths."""
     summary = (analysis or {}).get("summary") or "Here’s what I found."
@@ -288,9 +283,7 @@ def _fallback_natural_response(analysis: dict, user_query: str) -> str:
 
 try:
     oa_client = OpenAI(api_key=OPENAI_API_KEY)
-    logger.info("OpenAI client initialized")
 except Exception:
-    logger.exception("Failed to init OpenAI client")
     oa_client = None
 
 
@@ -573,7 +566,7 @@ def _normalize_plan_for_sku_language(plan: dict, query: str) -> dict:
             plan["group_by"] = "sku"
             
         else:
-            print(f"[DEBUG] ignore 'sku' token after keyword → {cand}")
+            pass
     elif "sku" in ql:
         # if they just said “sku …” but didn’t provide a value, default to grouping
         if not (plan.get("group_by") or "").strip():
@@ -684,7 +677,6 @@ def generate_openai_answer(*, user_query: str, mode: str,
 
     # If OpenAI client isn't available, fall back immediately
     if oa_client is None:
-        logger.warning("OpenAI client not initialized; falling back locally.")
         return _fallback_natural_response(_analysis, user_query)
 
     # Build messages for the LLM
@@ -707,7 +699,6 @@ def generate_openai_answer(*, user_query: str, mode: str,
         
         return text
     except Exception:
-        logger.exception("OpenAI call failed; using fallback renderer.")
         return _fallback_natural_response(_analysis, user_query)
 
 def infer_group_by(query: str, plan: dict) -> dict:
@@ -822,7 +813,7 @@ class FormulaEngine:
                 self.aliases.update(learned_map)
                 
         except Exception as _e:
-            logger.exception("Failed to load learned metric aliases")
+            pass
 #############################################################################################
     def _ctx_trace(self, ctx: dict) -> str:
         """Compact trace string for debugging context propagation."""
@@ -1462,10 +1453,6 @@ class FormulaEngine:
     # ---------- evaluators ----------
     
     def _sales(self, df: pd.DataFrame, ctx: Dict[str, Any]) -> Dict[str, Any]:
-        print(
-            f"[TRACE][FE] FormulaEngine._sales CALLED rows={len(df)} "
-            f"country={ctx.get('country')} want_breakdown={ctx.get('want_breakdown')}"
-        )
         import pandas as pd
 
         is_us = self._is_us(ctx, df)
@@ -1624,7 +1611,6 @@ class FormulaEngine:
                 }
 
             except Exception as e:
-                print("[ERROR][formula][UK]_sales centralized call failed:", e)
                 # strict: no fallback calc
                 try:
                     nan_val = float("nan")
@@ -1652,8 +1638,6 @@ class FormulaEngine:
 
    
     def _tax(self, df: pd.DataFrame, ctx: Dict[str, Any]) -> Dict[str, Any]:
-        print(f"[TRACE][FE] FormulaEngine._tax CALLED rows={len(df)} "
-            f"country={ctx.get('country')} want_breakdown={ctx.get('want_breakdown')}")
         import inspect, numpy as np, pandas as pd
 
         is_us = self._is_us(ctx, df)
@@ -1732,7 +1716,6 @@ class FormulaEngine:
                 return {"result": self._sr(total), "explanation": expl, "table_df": table}
 
             except Exception as e:
-                print("[ERROR][formula][UK]_tax centralized call failed:", e)
                 # strict: no fallback calc
                 try:
                     nan_val = float("nan")
@@ -1761,8 +1744,6 @@ class FormulaEngine:
 
 
     def _credits(self, df: pd.DataFrame, ctx: Dict[str, Any]) -> Dict[str, Any]:
-        print(f"[TRACE][FE] FormulaEngine._credits CALLED rows={len(df)} "
-            f"country={ctx.get('country')} want_breakdown={ctx.get('want_breakdown')}")
         import inspect, numpy as np, pandas as pd
 
         is_us = self._is_us(ctx, df)
@@ -1830,7 +1811,6 @@ class FormulaEngine:
                 return {"result": self._sr(total), "explanation": expl, "table_df": table}
 
             except Exception as e:
-                print("[ERROR][formula][UK]_credits centralized call failed:", e)
                 # strict: no fallback calc
                 try:
                     nan_val = float("nan")
@@ -1888,10 +1868,6 @@ class FormulaEngine:
 
    
     def _profit(self, df: pd.DataFrame, ctx: Dict[str, Any]) -> Dict[str, Any]:
-        print(
-            f"[TRACE][FE] FormulaEngine._profit CALLED rows={len(df)} "
-            f"country={ctx.get('country')} want_breakdown={ctx.get('want_breakdown')}"
-        )
         import pandas as pd
 
         is_us = self._is_us(ctx, df)
@@ -2617,7 +2593,6 @@ class FormulaEngine:
                 if not isinstance(sales_by_sku, pd.DataFrame):
                     sales_by_sku = pd.DataFrame()
             except Exception as e:
-                print("[ERROR][asp][UK] centralized uk_sales failed:", repr(e))
                 sales_total, sales_by_sku = 0.0, pd.DataFrame()
 
         # ---------- 2) TOTAL UNITS ----------
@@ -3023,7 +2998,7 @@ class FormulaEngine:
                     mask &= dt <= pd.to_datetime(date_to)
                 dfp = dfp.loc[mask]
         except Exception as _e:
-            print("[TRACE][FE][sales_mix] period slice failed:", _e)
+            pass
 
 
         # --- build components from the *period slice* ---
@@ -3055,7 +3030,7 @@ class FormulaEngine:
                         )
                         sales_by_product = prod_rows[["product_name", "__metric__"]]
             except Exception as e:
-                print("[TRACE][FE][sales_mix] UK per-product from _sales failed:", e)
+                pass
 
         if (sales_by_product is None or sales_by_product.empty) and (sales_by_sku is None or sales_by_sku.empty):
            
@@ -3094,7 +3069,7 @@ class FormulaEngine:
                     sel_value = float(match["result"].iloc[0])
        
                 else:
-                    print(f"[TRACE][FE][sales_mix] product '{target_product}' not found")
+                    pass
 
         # ---- Fallback: SKU-level breakdown (mostly US) ----
         elif sales_by_sku is not None and not sales_by_sku.empty:
@@ -3121,7 +3096,7 @@ class FormulaEngine:
                     sel_value = float(match["result"].iloc[0])
                     
                 else:
-                    print(f"[TRACE][FE][sales_mix] SKU '{target_sku}' not found")
+                    pass
 
 
         return {
@@ -3162,7 +3137,7 @@ class FormulaEngine:
                     mask &= dt <= pd.to_datetime(date_to)
                 dfp = dfp.loc[mask]
         except Exception as _e:
-            print("[TRACE][FE][profit_mix] period slice failed:", _e)
+            pass
 
        
         if "product_name" not in dfp.columns:
@@ -3215,7 +3190,7 @@ class FormulaEngine:
                 selected_value = float(match["result"].iloc[0])
                 
             else:
-                print(f"[TRACE][FE][profit_mix] product '{target_product}' not found")
+                pass
         elif target_sku and "sku" in dfp.columns:
             sku_map = dfp[["sku", "product_name"]].drop_duplicates()
             match_prod = sku_map[sku_map["sku"].astype(str).str.lower() == target_sku]
@@ -3226,7 +3201,7 @@ class FormulaEngine:
                     selected_value = float(match["result"].iloc[0])
                     
                 else:
-                    print(f"[TRACE][FE][profit_mix] SKU '{target_sku}' mapped product not found in table")
+                    pass
 
         return {
             "result": self._sr(selected_value),
@@ -4023,7 +3998,6 @@ def route_intent(user_query: str) -> Dict[str, Any]:
             intent = "general_finance"  # safe fallback
         return {"intent": intent, "confidence": conf, "reason": reason}
     except Exception as e:
-        logger.exception("Intent routing failed; defaulting to general_finance. %r", e)
         return {"intent": "general_finance", "confidence": 0.0, "reason": "router_error"}
 
 # ========= GENERAL FINANCE/BUSINESS FALLBACK =========
@@ -4051,7 +4025,6 @@ def generate_general_answer(user_query: str) -> str:
         )
         return (resp.choices[0].message.content or "").strip()
     except Exception:
-        logger.exception("General fallback failed; returning safety text.")
         return "I can explain that, but my language model call failed. Please try again."
 
 # ========= ONE-STOP HANDLER (ROUTER → ANALYTICS OR GENERAL) =========
@@ -4074,7 +4047,6 @@ def handle_user_query(
     parse_time_fn = parse_time_fn or (lambda _: {})
     r = route_intent(user_query)
     intent = r["intent"]
-    logger.info("Intent=%s conf=%.2f reason=%s", intent, r.get("confidence", 0.0), r.get("reason",""))
 
     if intent == "analytics":
         # Build planner plan
@@ -4165,7 +4137,7 @@ def first_seen_by_sku(engine, user_id: int, country: str | None) -> dict[str, st
             if sku and ym:
                 out[str(sku)] = str(ym)
     except Exception as e:
-        print("[DEBUG][first_seen_by_sku] failed:", e)
+        pass
     return out
 
 # ---- Overview helper --------------------------------------------------------
@@ -4416,10 +4388,6 @@ class BusinessAdvisor:
             period = "monthly"
             timeline = str(month)
 
-            print(
-                f"[DEBUG][OBJECTIVE_ADVISOR] "
-                f"country={country} month={month}-{year} target_sku={target_sku}"
-            )
 
             # 🔒 STEP 2: Always regenerate (advisor must be fresh)
             analyst_result = get_or_create_summary(
@@ -4444,7 +4412,6 @@ class BusinessAdvisor:
             return BusinessAdvisor._render_from_analyst(analyst_result)
 
         except Exception as e:
-            print("[BusinessAdvisor][ERROR]:", e)
             return [
                 "Something went wrong while fetching the analysis. "
                 "Please try again shortly."
@@ -4481,7 +4448,6 @@ def wants_advice(query: str, plan: dict | None = None) -> bool:
        
         return res
     except Exception as e:
-        print("[DEBUG][advisor_gate] failed:", e)
         # safe fallback: don’t force advice mode if gate fails
         return False
 

@@ -720,7 +720,6 @@ def merge_monthly_ads_into_sku_grouped(conn, sku_grouped, user_id, country, mont
     ]:
         out[col] = pd.to_numeric(out[col], errors="coerce").replace([np.inf, -np.inf], 0).fillna(0.0)
 
-    print(f"[ADS] Applied SKU advertising data from {ads_table}")
     return out, True, unsku_product_display_spend
 
 def ensure_payment_columns(conn, table_name: str):
@@ -1063,7 +1062,6 @@ def process_skuwise_us_data(user_id, country, month, year):
     try:
         df = pd.read_sql(f"SELECT * FROM {source_table}", conn)
         if df.empty:
-            print(f"No data found in {source_table}")
             return
 
         # ---------- previous month ----------
@@ -2653,7 +2651,6 @@ def process_skuwise_us_data(user_id, country, month, year):
         )
 
     except Exception as e:
-        print(f"Error processing SKU-wise US data: {e}")
         raise
     finally:
         try:
@@ -2682,7 +2679,6 @@ def process_us_yearly_skuwise_data(user_id, country, year):
         )
 
         if df.empty:
-            print(f"No data found for year {year} in {source_table}")
             return
 
         # Yearly amounts must reconcile to the finalized monthly reports.
@@ -2729,7 +2725,6 @@ def process_us_yearly_skuwise_data(user_id, country, year):
         return None
 
     except Exception as e:
-        print(f"Error processing yearly SKU-wise data: {e}")
         raise
 
     finally:
@@ -2751,7 +2746,6 @@ def process_us_quarterly_skuwise_data(user_id, country, month, year, quarter, db
             quarter = q_name
             break
     else:
-        print("Invalid month provided.")
         return
 
     quarter_table = f"{quarter}_{user_id}_{country}_{year}_table"
@@ -2772,7 +2766,6 @@ def process_us_quarterly_skuwise_data(user_id, country, month, year, quarter, db
         )
 
         if df.empty:
-            print(f"No data found for {quarter} in {source_table}")
             return
 
         # Quarter amounts must reconcile to the finalized monthly reports.
@@ -2819,7 +2812,6 @@ def process_us_quarterly_skuwise_data(user_id, country, month, year, quarter, db
         return None
 
     except Exception as e:
-        print(f"Error processing quarterly SKU-wise data: {e}")
         raise
 
     finally:

@@ -955,13 +955,10 @@ def save_business_journey_by_id(chatbot_engine, objective_id, business_journey):
             "objective_id": int(objective_id)
         })
 
-    print("rowcount:", result.rowcount)
 
     if result.rowcount > 0:
-        print("SAVED SUCCESSFULLY")
         return True
     else:
-        print(f"No row found with ID: {objective_id}")
         return False
 
 
