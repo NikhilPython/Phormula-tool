@@ -115,7 +115,22 @@ export default function BusinessAnalysis({ token, view, globalCountry, onGlobalC
   const [ageSummary, setAgeSummary] = useState<any[]>([]);
   const [currentInventory, setCurrentInventory] = useState<any>(null);
   const [ageLoading, setAgeLoading] = useState(false);
-  const period = response?.countryPeriods?.[scope] ?? { monthName: response?.monthName ?? "", year: response?.year ?? new Date().getFullYear() };
+  const fallbackPeriod = response?.countryPeriods?.[scope] ?? { monthName: response?.monthName ?? "", year: response?.year ?? new Date().getFullYear() };
+  // The web dashboard anchors inventory ageing to the saved dashboard refresh
+  // timestamp. countryPeriods is generated at request time, so it can point at
+  // a different month from the saved UK snapshot (and therefore compare the
+  // wrong pair of months for the 180+ delta).
+  const period = useMemo(() => {
+    const timestamp = response?.lastUpdatedAt;
+    if (!timestamp) return fallbackPeriod;
+    const timeZone = scope === "uk" ? "Europe/London" : scope === "us" ? "America/Los_Angeles" : scope === "ca" ? "America/Toronto" : "Europe/London";
+    const date = new Date(timestamp);
+    if (!Number.isFinite(date.getTime())) return fallbackPeriod;
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone, month: "long", year: "numeric" }).formatToParts(date);
+    const monthName = parts.find((part) => part.type === "month")?.value;
+    const year = Number(parts.find((part) => part.type === "year")?.value);
+    return monthName && Number.isFinite(year) ? { ...fallbackPeriod, monthName, year } : fallbackPeriod;
+  }, [response?.lastUpdatedAt, fallbackPeriod.monthName, fallbackPeriod.year, scope]);
   const month = period.monthName || response?.monthName || "";
   const year = period.year || response?.year || new Date().getFullYear();
 
@@ -142,17 +157,12 @@ export default function BusinessAnalysis({ token, view, globalCountry, onGlobalC
       if (!res.ok || json?.success === false) throw new Error(json?.message || json?.error || "Could not load inventory summary.");
       return json;
     };
-    const currentMonthIndex = currentMonth - 1;
-    const agePeriods = Array.from({ length: 6 }, (_, index) => {
-      const date = new Date(Date.UTC(currentYear, currentMonthIndex - (5 - index), 1));
-      return {
-        monthName: MONTH_NAMES[date.getUTCMonth()],
-        year: date.getUTCFullYear(),
-      };
-    });
     Promise.all([
-      Promise.allSettled(agePeriods.map((period) => fetchInventory("/inventory_current_age_summary", period.monthName, period.year)))
-        .then((results) => results.flatMap((result) => result.status === "fulfilled" ? [result.value] : [])),
+      // The endpoint already returns month_summary history. DashboardClient
+      // requests it once for the active month; requesting six months and
+      // summing each response double-counts historical rows (including the
+      // previous-month baseline used for this delta).
+      fetchInventory("/inventory_current_age_summary").then((value) => [value]),
       fetchInventory("/inventory_current").catch(() => null),
     ])
       .then(([ageResponses, inventory]) => {
