@@ -2,6 +2,8 @@
 
 import AuthGuard from "@/components/auth/AuthGuard";
 import { NotificationProvider } from "@/components/context/NotificationContext";
+import { TeamAssignmentsProvider } from "@/components/context/TeamAssignmentsContext";
+import TeamAssignmentDetails from "@/components/dashboard/TeamAssignmentDetails";
 import { useSidebar } from "@/context/SidebarContext";
 import AppHeader from "@/layout/AppHeader";
 import AppSidebar from "@/layout/AppSidebar";
@@ -11,6 +13,7 @@ import { useParams, usePathname } from "next/navigation";
 import ChatbotWidget from "@/components/chatbot/ChatbotWidget";
 // import PreviewModeNotice from "@/components/amazon/PreviewModeNotice";
 import { useGetUserDataQuery } from "@/lib/api/profileApi";
+import { normalizeMemberCountryAccess } from "@/lib/memberCountryAccess";
 import AmazonAdsSuccessPopup from "@/components/amazon/AmazonAdsSuccessPopup";
 
 export default function AdminLayout({
@@ -45,11 +48,18 @@ export default function AdminLayout({
     currentParams.month === "NA" ||
     currentParams.year === "NA";
   const isChatbotPage = pathname === "/chatbot" || pathname?.startsWith("/chatbot/");
+  const memberCountries = userData?.is_member
+    ? Object.keys(normalizeMemberCountryAccess(userData.country_access, userData.countries, userData.modules)).map((country) => country.toLowerCase())
+    : [];
+  const notificationCountry = memberCountries.length && !memberCountries.includes(currentParams.countryName?.toLowerCase() ?? "")
+    ? memberCountries[0]
+    : currentParams.countryName;
 
   return (
     <AuthGuard>
+      <TeamAssignmentsProvider>
       <NotificationProvider
-        countryName={currentParams.countryName}
+        countryName={notificationCountry}
         month={currentParams.month}
         year={currentParams.year}
         homeCurrency={userData?.homeCurrency}
@@ -88,6 +98,8 @@ export default function AdminLayout({
           <AmazonAdsSuccessPopup />
         </div>
       </NotificationProvider>
+      <TeamAssignmentDetails />
+      </TeamAssignmentsProvider>
     </AuthGuard>
   );
 }

@@ -1,6 +1,7 @@
 import { API_BASE } from "@/config/env";
 import type { DashboardActionItem } from "@/components/dashboard/DashboardActionItemsTab";
 import type { ActionThresholds, ThresholdObservations } from "./actionThresholds";
+import { assignmentRequest } from "./teamAssignments";
 
 const MONTH_NAMES = [
   "January", "February", "March", "April", "May", "June",
@@ -8,7 +9,7 @@ const MONTH_NAMES = [
 ];
 const MARKETPLACE_CURRENCIES: Record<string, string> = { uk: "GBP", ca: "CAD", canada: "CAD" };
 
-export function decodeJwtUserId(jwt: string): string | null {
+function decodeActionItemsToken(jwt: string): { user_id?: number; member_id?: number; is_member?: boolean } | null {
   try {
     const payloadPart = jwt.split(".")[1];
     if (!payloadPart) return null;
@@ -19,11 +20,15 @@ export function decodeJwtUserId(jwt: string): string | null {
         .map((character) => "%" + character.charCodeAt(0).toString(16).padStart(2, "0"))
         .join("")
     );
-    const payload = JSON.parse(json);
-    return payload?.user_id != null ? String(payload.user_id) : null;
+    return JSON.parse(json);
   } catch {
     return null;
   }
+}
+
+export function decodeJwtUserId(jwt: string): string | null {
+  const userId = decodeActionItemsToken(jwt)?.user_id;
+  return userId == null ? null : String(userId);
 }
 
 export function getActionItemsHref(country: string, month: string, year: string) {
@@ -71,6 +76,7 @@ export async function loadDashboardActionItems<Inventory = unknown>({
   signal: AbortSignal;
   homeCurrency?: string;
 }): Promise<ActionItemsPayload<Inventory>> {
+  const checkedAt = Date.now();
   const headers = { Accept: "application/json", Authorization: `Bearer ${token}` };
   const options = { headers, signal, cache: "no-store" as const };
   const response = await fetch(`${API_BASE}/dashboard/action-items?${params}`, options);
@@ -84,7 +90,8 @@ export async function loadDashboardActionItems<Inventory = unknown>({
   );
   const verified = Array.isArray(payload.verified_action_ids) ? [...payload.verified_action_ids] : [];
   const observations: ThresholdObservations = { ...payload.threshold_observations };
-  const userId = decodeJwtUserId(token);
+  const identity = decodeActionItemsToken(token);
+  const userId = identity?.user_id;
   const country = params.get("country_key");
   const month = params.get("month_name")?.toLowerCase();
   const year = params.get("year");
@@ -112,9 +119,19 @@ export async function loadDashboardActionItems<Inventory = unknown>({
         if (item) {
           items.push({
             ...item,
+            reconciliationObservations: fees,
             reason: `${previousMonthName} ${previousYear}. ${item.reason}`,
             actionHref: `/expense-reconciliation/${encodeURIComponent(country)}/${MONTH_NAMES[monthIndex]}/${year}`,
           });
+        }
+        if (checks.length && !identity?.member_id && !identity?.is_member && (params.get("start_day") ?? "1") === "1") {
+          await assignmentRequest("/fee-check", {
+            method: "POST", signal,
+            body: JSON.stringify({
+              country, month, year, start_day: 1, end_day: params.get("end_day"),
+              observations: fees, checked_at: checkedAt,
+            }),
+          }, token).catch(() => {});
         }
       }
     } catch {

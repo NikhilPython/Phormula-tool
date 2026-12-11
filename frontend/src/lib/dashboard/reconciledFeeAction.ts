@@ -37,7 +37,8 @@ export function buildReconciledFeeAction(report: ExpenseFeeReport, currency: str
   const symbol = CURRENCY_SYMBOLS[code] ?? `${code} `;
   const formatMoney = (cents: number) => `${symbol}${(cents / 100).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
   const metrics: DashboardActionItem["metrics"] = [];
-  const differences: string[] = [];
+  const affectedFees: string[] = [];
+  const amountMetrics: DashboardActionItem["metrics"] = [];
   const checks: string[] = [];
   const observations: ThresholdObservations = {};
   const triggerThresholds: Record<string, number> = {};
@@ -53,20 +54,20 @@ export function buildReconciledFeeAction(report: ExpenseFeeReport, currency: str
     triggerThresholds[key] = threshold;
 
     const percent = (Math.abs(difference) * 100 / applicable).toFixed(2);
-    if (label === "FBA fees") {
-      metrics.push({ label: "FBA Charged", value: formatMoney(charged) });
-      metrics.push({ label: "FBA Applicable", value: formatMoney(applicable) });
-    }
     metrics.push({ label: `${label} variance`, value: `${difference > 0 ? "+" : "-"}${percent}%` });
-    differences.push(`${label} are ${percent}% ${difference > 0 ? "above" : "below"} applicable fees.`);
+    if (label === "FBA fees") {
+      amountMetrics.push({ label: "FBA Charged", value: formatMoney(charged) });
+      amountMetrics.push({ label: "FBA Applicable", value: formatMoney(applicable) });
+    }
+    affectedFees.push(label);
   }
-  const item: DashboardActionItem | null = differences.length ? {
+  const item: DashboardActionItem | null = affectedFees.length ? {
     id: "fee-variance",
     category: "Finance",
     priority: "Medium",
     title: "Review referral and FBA fee variance",
-    reason: differences.join(" "),
-    metrics,
+    reason: `Review why ${affectedFees.join(" and ")} met the ${threshold}% variance threshold.`,
+    metrics: [...metrics, ...amountMetrics],
     action: "Review fees",
     triggerThresholds,
   } : null;

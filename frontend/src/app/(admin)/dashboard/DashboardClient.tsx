@@ -5640,10 +5640,14 @@ export default function DashboardPage() {
         dashboardSnapshotReady || (showDashboardDetails && activeTab === "action")
     );
     const actionItemsHref = getActionItemsHref(inventoryCountry, invMonthYear.month, invMonthYear.year);
+    const assignmentScope = {
+        country: inventoryCountry, month: invMonthYear.month, year: invMonthYear.year,
+        start_day: selectedStartDay ?? 1, end_day: Math.min(selectedEndDay ?? dashboardAllowedDay, dashboardAllowedDay),
+    };
     const actionThresholdsLink = !shouldShowDummyUi && !isMonthYearNA && (
         <Link
             href={getActionThresholdsHref(inventoryCountry, invMonthYear.month, invMonthYear.year)}
-            className="inline-flex shrink-0 items-center rounded-lg border border-[#9FD1C6] bg-white px-3 py-2 text-xs font-semibold text-[#087D68] transition hover:bg-[#EDF8F5]"
+            className="inline-flex h-9 shrink-0 items-center rounded-lg border border-[#9FD1C6] bg-white px-3 text-xs font-semibold text-[#087D68] transition hover:bg-[#EDF8F5]"
         >
             {userData?.is_member ? "View alert thresholds" : "Edit alert thresholds"}
         </Link>
@@ -15579,11 +15583,10 @@ export default function DashboardPage() {
                         </div>
                         {canLoadDashboardActions && (
                             <section aria-label="Action Items" className="space-y-3">
-                                <div className="flex flex-wrap items-center justify-between gap-3">
-                                    <PageBreadcrumb pageTitle="Action Items" variant="page" align="left" textSize="2xl" />
-                                    {actionThresholdsLink}
-                                </div>
+                                <PageBreadcrumb pageTitle="Action Items" variant="page" align="left" textSize="2xl" />
                                 <DashboardActionItemsTab
+                                    assignmentScope={assignmentScope}
+                                    settingsLink={actionThresholdsLink}
                                     actionItems={activeActionItems}
                                     resolvedItems={resolvedItems}
                                     onActionTaken={setActionTaken}
@@ -15657,23 +15660,21 @@ export default function DashboardPage() {
 
                                         {/* ================= ACTION ITEMS ================= */}
                                         <div className="border-t border-[#E6ECEF] pt-5">
-                                            <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-                                                <div>
-                                                    <PageBreadcrumb
-                                                        pageTitle="Action Items"
-                                                        variant="page"
-                                                        align="left"
-                                                        textSize="2xl"
-                                                    />
-
-                                                    <p className="mt-1 min-[1700px]:text-sm text-xs text-[#50627A]">
-                                                        Priority actions based on your current business performance.
-                                                    </p>
-                                                </div>
-                                                {actionThresholdsLink}
+                                            <div className="mb-4">
+                                                <PageBreadcrumb
+                                                    pageTitle="Action Items"
+                                                    variant="page"
+                                                    align="left"
+                                                    textSize="2xl"
+                                                />
+                                                <p className="mt-1 min-[1700px]:text-sm text-xs text-[#50627A]">
+                                                    Priority actions based on your current business performance.
+                                                </p>
                                             </div>
 
                                             <DashboardActionItemsTab
+                                                assignmentScope={canLoadDashboardActions ? assignmentScope : undefined}
+                                                settingsLink={actionThresholdsLink}
                                                 actionItems={activeActionItems}
                                                 resolvedItems={resolvedItems}
                                                 onActionTaken={setActionTaken}

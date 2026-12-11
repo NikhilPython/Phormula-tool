@@ -651,8 +651,7 @@ def get_user_data():
     except jwt.InvalidTokenError:
         return jsonify({'error': 'Invalid token'}), 401
 
-    is_member = payload.get("is_member") is True
-    member_id = payload.get("member_id")
+    is_member = payload.get("is_member") is True or member_id is not None
     marketplace_ids = payload.get("marketplace_ids") or []
     modules = payload.get("modules") or []
     countries = payload.get("countries") or []
@@ -666,17 +665,16 @@ def get_user_data():
     if not user:
         return jsonify({'error': 'User not found'}), 404
 
-    if is_member and member_id:
-        m = Member.query.filter_by(id=int(member_id), owner_user_id=int(user_id)).first()
-        if m:
-            member_name = getattr(m, "member_name", None)
-            member_role = getattr(m, "role", None)
-
-            # Always use latest DB access for members
-            marketplace_ids = m.marketplace_ids or []
-            countries = m.countries or []
-            modules = m.modules or []
-            country_access = m.country_access or {}
+    if is_member:
+        m = Member.query.filter_by(id=member_id, owner_user_id=user_id, is_verified=True).first()
+        if m is None:
+            return jsonify({"error": "Team member account is unavailable"}), 403
+        member_name = m.member_name
+        member_role = m.role
+        marketplace_ids = m.marketplace_ids or []
+        countries = m.countries or []
+        modules = m.modules or []
+        country_access = m.country_access or {}
 
     arow = amazon_user.query.filter_by(user_id=int(user_id)).first()
 

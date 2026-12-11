@@ -9,6 +9,8 @@ import Link from "next/link";
 import React, { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAppDispatch, useAppSelector } from "@/lib/store";
+import { getAssignmentSignInRedirect } from "@/lib/dashboard/teamAssignments";
+import { normalizeMemberCountryAccess } from "@/lib/memberCountryAccess";
 import {
   setAuthError,
   setAuthLoading,
@@ -56,6 +58,7 @@ const initialTouched: TouchedFields = {
 export default function SignInForm() {
   const router = useRouter();
   const search = useSearchParams();
+  const actionItemsRedirect = getAssignmentSignInRedirect(search.get("redirect"));
   const dispatch = useAppDispatch();
   const { status, error } = useAppSelector((s) => s.auth);
 
@@ -239,7 +242,7 @@ export default function SignInForm() {
       }
     }
 
-    router.replace("/signin");
+    routeToDashboard(normalizedCountry);
   };
 
   const validateForm = (values: SignInFormValues = form) => {
@@ -502,6 +505,7 @@ export default function SignInForm() {
         return;
       }
 
+      const memberAccess = normalizeMemberCountryAccess(result.country_access, result.countries, result.modules);
       dispatch(
         setUser({
           email: cleanEmail,
@@ -511,19 +515,18 @@ export default function SignInForm() {
           modules: result.modules || [],
           marketplaces: result.marketplaces || [],
           countries: result.countries || [],
+          country_access: memberAccess,
         })
       );
 
-      const memberCountry =
-        Array.isArray(result?.countries) && result.countries.length > 0
-          ? String(result.countries[0]).trim().toLowerCase()
-          : "global";
+      if (actionItemsRedirect) {
+        router.replace(actionItemsRedirect);
+        return;
+      }
 
-      const memberModules = Array.isArray(result?.modules)
-        ? result.modules
-        : [];
-
-      routeMemberByModule(memberCountry, memberModules);
+      const memberCountry = Object.keys(memberAccess)[0];
+      if (memberCountry) routeMemberByModule(memberCountry, memberAccess[memberCountry]);
+      else router.replace("/profile/global/NA/NA");
     } catch (err: any) {
       const msg =
         err?.status === 403

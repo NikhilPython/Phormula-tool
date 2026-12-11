@@ -38,7 +38,7 @@ def test_send_email():
     except Exception as e:
         print(f"Failed to send test email: {e}")
 
-def _welcome_shell(title: str, body_html: str) -> str:
+def _welcome_shell(title: str, body_html: str, *, heading: str = "Welcome to Phormula") -> str:
     """Shared Phormula transactional-email shell."""
     return f"""
 <!DOCTYPE html>
@@ -78,7 +78,7 @@ def _welcome_shell(title: str, body_html: str) -> str:
             <img src="https://res.cloudinary.com/du58s6gdz/image/upload/f_auto,q_auto/Logo_Phormula_pmbp8q"
                  alt="Phormula Logo" width="220"
                  style="display:block; width:220px; max-width:220px; height:auto; margin:0 auto 14px; border:0;" />
-            <div style="font-size:18px; color:#4a4a4a; line-height:1.4;">Welcome to Phormula</div>
+            <div style="font-size:18px; color:#4a4a4a; line-height:1.4;">{html.escape(heading)}</div>
           </td>
         </tr>
         <tr><td style="border-top:1px solid #dddddd; font-size:1px; line-height:1px;">&nbsp;</td></tr>
@@ -94,7 +94,7 @@ def _welcome_shell(title: str, body_html: str) -> str:
         </tr>
         <tr>
           <td align="center" style="background:#5ea68e; padding:12px 18px; color:#f8edce; font-size:12px;">
-            © 2026 Phormula. All rights reserved.
+            &copy; {datetime.utcnow().year} Phormula. All rights reserved.
           </td>
         </tr>
       </table>
@@ -103,6 +103,78 @@ def _welcome_shell(title: str, body_html: str) -> str:
 </body>
 </html>
 """
+
+
+def render_action_assignment_email(
+    *, member_name: str, title: str, marketplace_period: str, assigned_at: str,
+    status: str, action_url: str, description: str, follow_up: str, assigned_by: str = "Your account owner",
+) -> str:
+    display_name = html.escape(member_name)
+    task_title = html.escape(title)
+    safe_url = html.escape(action_url, quote=True)
+    description_html = ""
+    if description.strip():
+        text = "<br>".join(html.escape(line) for line in description.splitlines())
+        description_html = f'<p style="margin:10px 0 0; color:#444444; overflow-wrap:anywhere;">{text}</p>'
+
+    status_background, status_color = {
+        "Pending": ("#fff8e8", "#805400"),
+        "Action Taken": ("#e9f2fa", "#23476b"),
+    }.get(status, ("#e8f5ee", "#28634d"))
+    status_badge = (
+        f'<span style="display:inline-block; background:{status_background}; color:{status_color}; '
+        f'padding:3px 10px; border-radius:20px; font-size:12px; font-weight:bold;">{html.escape(status)}</span>'
+    )
+    summary_rows = "".join(
+        f"""<tr>
+          <td style="padding:10px 12px; border-top:1px solid #e4e7ec; color:#444444; font-size:13px;">{label}</td>
+          <td align="right" style="padding:10px 12px; border-top:1px solid #e4e7ec; color:#37455f; font-size:13px; font-weight:bold;">{value}</td>
+        </tr>"""
+        for label, value in (
+            ("Marketplace &amp; period", html.escape(marketplace_period)),
+            ("Assigned", html.escape(assigned_at)),
+            ("Status", status_badge),
+        )
+    )
+
+    body_html = f"""
+      <p style="margin:0 0 14px;"><strong>Hi {display_name},</strong></p>
+      <p style="margin:0 0 18px;">{html.escape(assigned_by)} assigned you the following action item.</p>
+
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+             style="margin:0 0 16px; background:#f8fbfa; border:1px solid #d9d9d9; border-radius:8px;">
+        <tr>
+          <td style="padding:18px 20px;">
+            <div style="margin:0 0 5px; font-size:11px; letter-spacing:0.08em; text-transform:uppercase; color:#53665f;">Action item</div>
+            <h1 style="margin:0; color:#37455f; font-size:20px; line-height:1.4; overflow-wrap:anywhere;">{task_title}</h1>
+            {description_html}
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:0 20px 18px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+                   style="border-collapse:collapse; background:#ffffff; border:1px solid #e4e7ec;">
+              {summary_rows}
+            </table>
+          </td>
+        </tr>
+      </table>
+
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:24px auto;">
+        <tr>
+          <td align="center" bgcolor="#37455f" style="border-radius:10px;">
+            <a href="{safe_url}" style="display:inline-block; padding:12px 30px; color:#f8edce; text-decoration:none;
+                      font-size:14px; font-weight:bold; line-height:20px;">Open action item</a>
+          </td>
+        </tr>
+      </table>
+
+      <p style="margin:0 0 18px;">Mark <strong>Action Taken</strong> after you have worked on the item. {html.escape(follow_up)}</p>
+      <p style="margin:18px 0 0;">Warm regards,<br><strong>The Phormula Team</strong><br>
+        <a href="mailto:care@phormula.io" style="color:#37455f; text-decoration:none;">care@phormula.io</a>
+      </p>
+    """
+    return _welcome_shell("Action Item Assignment", body_html, heading="An action item has been assigned to you")
 
 
 def send_verification_otp_email(email, name, otp, expires_minutes=10):

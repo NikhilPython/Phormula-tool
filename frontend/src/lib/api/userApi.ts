@@ -25,6 +25,7 @@ export type User = {
   modules?: string[];        // allowed sidebar modules
   marketplaces?: string[];   // member marketplace_ids
   countries?: string[];      // member countries array
+  country_access?: Record<string, string[]>;
 };
 
 

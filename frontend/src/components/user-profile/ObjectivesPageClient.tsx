@@ -14,7 +14,11 @@ import type { PlatformId } from "@/lib/utils/platforms";
 import SegmentedToggle from "../ui/SegmentedToggle";
 import WorkspaceSetupOnboarding from "@/components/user-profile/WorkspaceSetupOnboarding";
 import BusinessOverviewInfoCard from "./BusinessOverviewInfoCard";
-import ActionItemThresholdsCard from "./ActionItemThresholdsCard";
+import ActionItemThresholdFields, { parseThresholdDraft, toThresholdDraft, type ThresholdDraft } from "./ActionItemThresholdFields";
+import { useHeaderNotifications } from "@/components/context/NotificationContext";
+import { DEFAULT_ACTION_THRESHOLDS, normalizeActionThresholdMarket, requestActionThresholds } from "@/lib/dashboard/actionThresholds";
+import { API_BASE } from "@/config/env";
+import { normalizeMemberCountryAccess } from "@/lib/memberCountryAccess";
 import WarehouseStockControls from "@/components/user-profile/WarehouseStockControls";
 import TargetVsSalesChart from "../objectives/TargetVsSalesChart";
 import ObjectiveMoMChart from "../objectives/ObjectiveMoMChart";
@@ -93,6 +97,7 @@ type UserObjectiveForm = {
 
 type CountryObjectiveForm = UserObjectiveForm & {
   hasData?: boolean;
+  pptFileName?: string | null;
 };
 
 type BusinessJourneySection = {
@@ -627,25 +632,13 @@ const extractTextFromSupportedFile = async (file: File) => {
 
 
 
-// Paste this block ABOVE `export default function ObjectivesPageClient`
-// in the same file. It relies on things already in scope there:
-// React, useState, useEffect, Button, PageBreadcrumb, InfoItem,
-// FiEdit, FiCheck, FiX, FiChevronRight, prettifyObjectiveValue, money,
-// UserObjectiveForm, CountryObjectiveForm.
-
 type ObjectivesViewProps = {
   countries: string[];
   getObjective: (country: string) => CountryObjectiveForm;
   getTarget: (country: string) => number;
   getCurrency: (country: string) => string;
-  editingCountry: string | null;
-  draft: CountryObjectiveForm | null;
-  targetDraft: string;
-  onDraftChange: (next: CountryObjectiveForm) => void;
-  onTargetDraftChange: (value: string) => void;
-  onStartEdit: (country: string) => void;
-  onCancel: () => void;
-  onSave: () => void;
+  loading: boolean;
+  onSave: (country: string, draft: CountryObjectiveForm, target: number) => Promise<void>;
   canEdit: boolean;
   growthOptions: readonly UserObjectiveForm["growth_intent"][];
   profitOptions: Array<{
@@ -666,63 +659,37 @@ const OBJECTIVE_FIELDS: Array<{ key: ObjectiveFieldKey; label: string }> = [
 const objectiveControlCls =
   "w-full min-w-0 max-w-full truncate rounded-md border border-gray-300 bg-white px-2 py-1 text-sm text-gray-800 outline-none focus:border-gray-400 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200";
 
-function ObjectiveEditActions({
-  view,
-  country,
-}: {
-  view: ObjectivesViewProps;
-  country: string;
-}) {
-  if (!view.canEdit) return null;
-
-  if (view.editingCountry === country) {
-    return (
-      <div className="flex items-center gap-2">
-        <Button size="icon" onClick={view.onSave} title="Save">
-          <FiCheck />
-        </Button>
-        <Button size="icon" variant="outline" onClick={view.onCancel} title="Cancel">
-          <FiX />
-        </Button>
-      </div>
-    );
-  }
-
-  return (
-    <button
-      type="button"
-      onClick={() => view.onStartEdit(country)}
-      disabled={view.editingCountry !== null}
-      className="flex h-8 w-8 items-center justify-center text-gray-700 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-300"
-      aria-label={`Edit ${country.toUpperCase()} objectives`}
-      title={`Edit ${country.toUpperCase()} objectives`}
-    >
-      <FiEdit className="text-lg" />
-    </button>
-  );
-}
-
-/** One field, in view or edit mode. Shared by the accordion and the comparison table. */
 function ObjectiveFieldValue({
   view,
   country,
   field,
+  draft,
+  targetDraft,
+  onDraftChange,
+  onTargetDraftChange,
+  disabled,
 }: {
   view: ObjectivesViewProps;
   country: string;
   field: ObjectiveFieldKey;
+  draft: CountryObjectiveForm | null;
+  targetDraft: string;
+  onDraftChange: (next: CountryObjectiveForm) => void;
+  onTargetDraftChange: (value: string) => void;
+  disabled: boolean;
 }) {
   const objective = view.getObjective(country);
-  const draft = view.editingCountry === country ? view.draft : null;
 
   const patch = (partial: Partial<CountryObjectiveForm>) => {
-    if (draft) view.onDraftChange({ ...draft, ...partial });
+    if (draft) onDraftChange({ ...draft, ...partial });
   };
 
   switch (field) {
     case "growth":
       return draft ? (
         <select
+          aria-label="Growth"
+          disabled={disabled}
           value={draft.growth_intent}
           onChange={(e) =>
             patch({ growth_intent: e.target.value as UserObjectiveForm["growth_intent"] })
@@ -742,6 +709,8 @@ function ObjectiveFieldValue({
     case "profit":
       return draft ? (
         <select
+          aria-label="Profit"
+          disabled={disabled}
           value={draft.profit_priority}
           onChange={(e) =>
             patch({ profit_priority: e.target.value as UserObjectiveForm["profit_priority"] })
@@ -764,6 +733,8 @@ function ObjectiveFieldValue({
     case "inventory":
       return draft ? (
         <select
+          aria-label="Inventory Dilution"
+          disabled={disabled}
           value={draft.inventory_clearance_priority ? "yes" : "no"}
           onChange={(e) => patch({ inventory_clearance_priority: e.target.value === "yes" })}
           className={objectiveControlCls}
@@ -778,11 +749,13 @@ function ObjectiveFieldValue({
     case "target":
       return draft ? (
         <input
+          aria-label="Target"
+          disabled={disabled}
           type="number"
           min={0}
-          step={1}
-          value={view.targetDraft}
-          onChange={(e) => view.onTargetDraftChange(e.target.value)}
+          step="any"
+          value={targetDraft}
+          onChange={(e) => onTargetDraftChange(e.target.value)}
           placeholder="Enter target"
           className={objectiveControlCls}
         />
@@ -792,123 +765,6 @@ function ObjectiveFieldValue({
   }
 }
 
-/* -------------------------------------------------------------------------- */
-/* Option 7: accordion per country                                            */
-/* -------------------------------------------------------------------------- */
-
-function ObjectivesAccordion({ view }: { view: ObjectivesViewProps }) {
-  const { countries, editingCountry } = view;
-  const [openCountries, setOpenCountries] = useState<Set<string>>(
-    () => new Set(countries[0] ? [countries[0]] : [])
-  );
-
-  // Drop countries that no longer exist, and keep at least one open
-  // (covers the country list loading after the first render).
-  useEffect(() => {
-    setOpenCountries((prev) => {
-      const valid = new Set([...prev].filter((c) => countries.includes(c)));
-      if (valid.size === 0 && countries[0]) valid.add(countries[0]);
-      const unchanged = valid.size === prev.size && [...valid].every((c) => prev.has(c));
-      return unchanged ? prev : valid;
-    });
-  }, [countries]);
-
-  const toggleCountry = (c: string) => {
-    setOpenCountries((prev) => {
-      const next = new Set(prev);
-
-      if (next.has(c)) {
-        // Can't close the last open row, or the row being edited.
-        if (next.size === 1 || editingCountry === c) return prev;
-        next.delete(c);
-      } else {
-        next.add(c);
-      }
-
-      return next;
-    });
-  };
-
-  return (
-    <div className="overflow-hidden rounded-2xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
-      <div className="divide-y divide-gray-200 dark:divide-gray-800">
-        {countries.map((c) => {
-          const isOpen = openCountries.has(c);
-          const isEditing = editingCountry === c;
-          const canClose = isOpen && openCountries.size > 1 && !isEditing;
-          const objective = view.getObjective(c);
-          const currency = view.getCurrency(c);
-
-          return (
-            <div key={c}>
-              {/* Row header */}
-              <div className="flex min-h-[44px] items-center gap-3 px-4">
-                <div
-                  role="button"
-                  tabIndex={0}
-                  aria-expanded={isOpen}
-                  onClick={() => toggleCountry(c)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      toggleCountry(c);
-                    }
-                  }}
-                  className={`flex min-w-0 flex-1 items-center justify-between gap-3 py-2 text-left ${isOpen && !canClose ? "cursor-default" : "cursor-pointer"
-                    }`}
-                >
-                  <span className="flex items-center gap-3">
-                    <FiChevronRight
-                      size={18}
-                      className={`shrink-0 transition-transform duration-300 ease-in-out ${isOpen
-                        ? "rotate-90 text-[#5FA896]"
-                        : "rotate-0 text-gray-500 dark:text-gray-400"
-                        }`}
-                    />
-                    <PageBreadcrumb
-                      pageTitle={`${c.toUpperCase()} Objectives`}
-                      variant="table"
-                      align="left"
-                    />
-                  </span>
-
-                  {!isOpen && (
-                    <span className="hidden truncate text-xs text-gray-500 dark:text-gray-400 sm:inline">
-                      {prettifyObjectiveValue(objective.growth_intent)} ·{" "}
-                      {prettifyObjectiveValue(objective.profit_priority)} ·{" "}
-                      {money(view.getTarget(c), currency)}
-                    </span>
-                  )}
-                </div>
-
-                {isOpen && <ObjectiveEditActions view={view} country={c} />}
-              </div>
-
-              {/* Row body */}
-              <div
-                className={`grid transition-[grid-template-rows] duration-300 ease-in-out ${isOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
-                  }`}
-              >
-                <div className="overflow-hidden">
-                  <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 pb-4 pt-1 sm:grid-cols-2">
-                    {OBJECTIVE_FIELDS.map(({ key, label }) => (
-                      <InfoItem
-                        key={key}
-                        label={key === "target" ? `Target (${currency})` : label}
-                        value={<ObjectiveFieldValue view={view} country={c} field={key} />}
-                      />
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 const COUNTRY_META: Record<string, { name: string; flag?: string }> = {
   us: { name: "United States", flag: "US" },
   uk: { name: "United Kingdom", flag: "GB" },
@@ -916,166 +772,289 @@ const COUNTRY_META: Record<string, { name: string; flag?: string }> = {
   global: { name: "Global" },
 };
 
-function ObjectivesPager({ view }: { view: ObjectivesViewProps }) {
-  const { countries, editingCountry } = view;
-  const [index, setIndex] = useState(0);
+const PLANNING_SECTIONS = [
+  { value: "objectives", label: "Objectives" },
+  { value: "thresholds", label: "Action Item Thresholds" },
+] as const;
+type PlanningSection = (typeof PLANNING_SECTIONS)[number]["value"];
+type PlanningDraft = {
+  country: string;
+  objective: CountryObjectiveForm | null;
+  target: string;
+  thresholds: ThresholdDraft | null;
+};
+type ThresholdSettings = Awaited<ReturnType<typeof requestActionThresholds>>;
+
+function ObjectivesPager({ view, routeCountry, showThresholds }: {
+  view: ObjectivesViewProps;
+  routeCountry: string;
+  showThresholds: boolean;
+}) {
+  const preferredMarket = normalizeActionThresholdMarket(routeCountry);
+  const countries = Array.from(new Set([
+    ...view.countries,
+    ...(showThresholds && preferredMarket ? [preferredMarket] : []),
+  ]));
+  const [chosenCountry, setChosenCountry] = useState<string | null>(null);
+  const [section, setSection] = useState<PlanningSection>("objectives");
+  const [draft, setDraft] = useState<PlanningDraft | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ text: string; error?: boolean } | null>(null);
+  const [thresholdState, setThresholdState] = useState<{ market: string; values?: ThresholdSettings; error?: string } | null>(null);
+  const [retry, setRetry] = useState(0);
   const touchStartX = useRef<number | null>(null);
+  const anchor = useRef<HTMLDivElement>(null);
+  const saveRequest = useRef<AbortController | null>(null);
+  const { refreshNotifications } = useHeaderNotifications();
 
-  const total = countries.length;
-  const isLocked = editingCountry !== null;
-  const hasMultiple = total > 1;
+  const preferred = preferredMarket ?? routeCountry.toLowerCase();
+  const activeCountry = draft?.country ?? (
+    chosenCountry && countries.includes(chosenCountry) ? chosenCountry
+      : view.countries.includes(preferred) ? preferred : countries[0]
+  );
+  const hasObjectives = view.countries.includes(activeCountry);
+  const market = showThresholds && activeCountry ? normalizeActionThresholdMarket(activeCountry) : null;
+  const thresholdEntry = market && thresholdState?.market === market ? thresholdState : null;
+  const currentThresholds = thresholdEntry?.values;
+  const defaults = currentThresholds?.defaults ?? DEFAULT_ACTION_THRESHOLDS;
+  const thresholdDraft = draft && currentThresholds ? draft.thresholds ?? toThresholdDraft(currentThresholds.thresholds) : null;
+  const canStartEdit = view.canEdit && (!hasObjectives || !view.loading) &&
+    (section === "objectives" ? hasObjectives : Boolean(currentThresholds));
+  const index = countries.indexOf(activeCountry);
 
-  // Keep index valid if the country list changes
   useEffect(() => {
-    if (index > total - 1) {
-      setIndex(Math.max(total - 1, 0));
+    if (!showThresholds) return;
+    let frame: number | undefined;
+    const openThresholds = () => {
+      if (window.location.hash !== "#action-item-thresholds") return;
+      setSection("thresholds");
+      setChosenCountry(preferredMarket);
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => anchor.current?.scrollIntoView({ block: "start" }));
+    };
+    openThresholds();
+    window.addEventListener("hashchange", openThresholds);
+    return () => {
+      window.removeEventListener("hashchange", openThresholds);
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, [preferredMarket, showThresholds]);
+
+  useEffect(() => {
+    if (!market) return;
+    const controller = new AbortController();
+    void requestActionThresholds(market, controller.signal).then((values) => {
+      if (!controller.signal.aborted) setThresholdState({ market, values });
+    }).catch((error: Error) => {
+      if (!controller.signal.aborted) setThresholdState({ market, error: error.message });
+    });
+    return () => controller.abort();
+  }, [market, retry]);
+
+  useEffect(() => () => saveRequest.current?.abort(), []);
+
+  const goTo = (nextIndex: number) => {
+    if (draft || countries.length < 2) return;
+    const nextCountry = countries[(nextIndex + countries.length) % countries.length];
+    if (nextCountry === activeCountry) return;
+    setChosenCountry(nextCountry);
+    setThresholdState(null);
+    setFeedback(null);
+  };
+
+  const startEdit = () => {
+    setDraft({
+      country: activeCountry,
+      objective: hasObjectives ? view.getObjective(activeCountry) : null,
+      target: hasObjectives ? String(view.getTarget(activeCountry)) : "",
+      thresholds: currentThresholds ? toThresholdDraft(currentThresholds.thresholds) : null,
+    });
+    setFeedback(null);
+  };
+
+  const save = async () => {
+    if (!draft || !view.canEdit || saveRequest.current) return;
+    const target = Number(draft.target);
+    if (draft.objective && (!draft.target.trim() || !Number.isFinite(target) || target < 0)) {
+      setSection("objectives");
+      setFeedback({ text: "Please enter a valid target.", error: true });
+      return;
     }
-  }, [total, index]);
 
-  const goTo = (i: number) => {
-    if (isLocked || total === 0) return;
-    setIndex(((i % total) + total) % total); // wraps around
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (isLocked || !hasMultiple) return;
-    if (e.key === "ArrowLeft") {
-      e.preventDefault();
-      goTo(index - 1);
+    let thresholds: ReturnType<typeof parseThresholdDraft> | null = null;
+    if (thresholdDraft && currentThresholds) {
+      try {
+        const values = parseThresholdDraft(thresholdDraft);
+        if ((Object.keys(values) as (keyof typeof values)[]).some((key) => values[key] !== currentThresholds.thresholds[key])) {
+          thresholds = values;
+        }
+      } catch (error) {
+        setSection("thresholds");
+        setFeedback({ text: (error as Error).message, error: true });
+        return;
+      }
     }
-    if (e.key === "ArrowRight") {
-      e.preventDefault();
-      goTo(index + 1);
+
+    const controller = new AbortController();
+    saveRequest.current = controller;
+    setSaving(true);
+    setFeedback(null);
+    const requests: { section: PlanningSection; result: Promise<void> }[] = [];
+    if (draft.objective) {
+      requests.push({ section: "objectives", result: view.onSave(activeCountry, draft.objective, target) });
+    }
+    if (market && thresholds) {
+      requests.push({
+        section: "thresholds",
+        result: requestActionThresholds(market, controller.signal, thresholds).then((values) => {
+          if (controller.signal.aborted) return;
+          setThresholdState({ market, values });
+          void refreshNotifications();
+        }),
+      });
+    }
+
+    try {
+      const results = await Promise.allSettled(requests.map(({ result }) => result));
+      if (controller.signal.aborted) return;
+      const failed = results.flatMap((result, i) => result.status === "rejected" ? [{
+        section: requests[i].section,
+        message: result.reason instanceof Error ? result.reason.message : "Could not save settings.",
+      }] : []);
+      if (failed.length) {
+        setSection(failed[0].section);
+        setFeedback({ text: failed.map(({ message }) => message).join(" "), error: true });
+        return;
+      }
+      setDraft(null);
+      setFeedback({ text: "Settings saved." });
+    } finally {
+      saveRequest.current = null;
+      if (!controller.signal.aborted) setSaving(false);
     }
   };
 
-  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    touchStartX.current = e.touches[0].clientX;
-  };
-
-  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (touchStartX.current === null || isLocked || !hasMultiple) return;
-    const delta = e.changedTouches[0].clientX - touchStartX.current;
-    touchStartX.current = null;
-    if (Math.abs(delta) < 50) return;
-    goTo(delta < 0 ? index + 1 : index - 1);
-  };
-
-  const activeCountry = countries[index] ?? countries[0];
   if (!activeCountry) return null;
+  const meta = COUNTRY_META[activeCountry] ?? { name: activeCountry.toUpperCase() };
+  const currency = view.getCurrency(activeCountry);
 
   return (
-    <BusinessOverviewInfoCard
-      title="Objectives"
-      action={<ObjectiveEditActions view={view} country={activeCountry} />}
-      className="h-full"
-      contentClassName="flex flex-col"
-    >
-      {/* Viewport */}
-      <div
-        tabIndex={0}
-        role="group"
-        aria-roledescription="carousel"
-        aria-label="Country objectives"
-        onKeyDown={handleKeyDown}
-        onTouchStart={handleTouchStart}
-        onTouchEnd={handleTouchEnd}
-        className="w-full overflow-hidden outline-none"
+    <div id="action-item-thresholds" ref={anchor} className="h-full scroll-mt-5">
+      <BusinessOverviewInfoCard
+        title={showThresholds ? "Objectives & Thresholds" : "Objectives"}
+        headerClassName="flex-wrap gap-y-2 [&>div]:max-w-full"
+        action={(showThresholds || view.canEdit) && (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {showThresholds && <SegmentedToggle value={section} options={[...PLANNING_SECTIONS]} onChange={setSection} />}
+            {view.canEdit && (
+              <div className="flex h-9 items-center gap-2">
+                {draft ? (
+                  <>
+                    <Button size="icon" title="Save settings" disabled={saving} onClick={() => void save()}>
+                      <FiCheck aria-hidden="true" />
+                      <span className="sr-only">{saving ? "Saving settings" : "Save settings"}</span>
+                    </Button>
+                    <Button size="icon" variant="outline" title="Cancel" disabled={saving} onClick={() => { setDraft(null); setFeedback(null); }}>
+                      <FiX aria-hidden="true" />
+                      <span className="sr-only">Cancel edit</span>
+                    </Button>
+                  </>
+                ) : (
+                  <button type="button" aria-label="Edit settings" title="Edit settings" disabled={!canStartEdit}
+                    onClick={startEdit} className="flex h-8 w-8 items-center justify-center text-gray-700 disabled:opacity-40 dark:text-gray-300">
+                    <FiEdit aria-hidden="true" className="text-lg" />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+        contentClassName="flex flex-col"
       >
-        {/* Sliding track */}
-        <div
-          className="flex w-full transition-transform duration-300 ease-in-out"
-          style={{ transform: `translateX(-${index * 100}%)` }}
+        <div tabIndex={0} role="group" aria-roledescription="carousel" aria-label="Country settings"
+          onKeyDown={(event) => {
+            if (event.target !== event.currentTarget || draft || countries.length < 2) return;
+            if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+              event.preventDefault();
+              goTo(index + (event.key === "ArrowLeft" ? -1 : 1));
+            }
+          }}
+          onTouchStart={(event) => { touchStartX.current = event.touches[0].clientX; }}
+          onTouchEnd={(event) => {
+            const start = touchStartX.current;
+            touchStartX.current = null;
+            if (start === null || draft) return;
+            const delta = event.changedTouches[0].clientX - start;
+            if (Math.abs(delta) >= 50) goTo(index + (delta < 0 ? 1 : -1));
+          }}
+          className="min-w-0 rounded-sm px-0.5 outline-none focus-visible:ring-2 focus-visible:ring-[#5EA68E]"
         >
-          {countries.map((c, i) => {
-            const currency = view.getCurrency(c);
-            const meta = COUNTRY_META[c.toLowerCase()] ?? { name: c.toUpperCase() };
-
-            return (
-              <div
-                key={c}
-                role="group"
-                aria-roledescription="slide"
-                aria-label={`${i + 1} of ${total}`}
-                aria-hidden={i !== index}
-                className="w-full min-w-0 shrink-0 px-0.5"
-              >
-                <div className="mb-5 flex items-center justify-between gap-3">
-                  <span className="text-base font-bold text-green-500 2xl:text-xl">
-                    {meta.name}
-                  </span>
-
-                  {meta.flag && (
-                    <ReactCountryFlag
-                      svg
-                      countryCode={meta.flag}
-                      aria-label={meta.name}
-                      style={{ width: "2.1em", height: "1.5em", borderRadius: 3 }}
-                      className="shrink-0 shadow-sm"
-                    />
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 gap-x-6 gap-y-6 sm:grid-cols-2">
+          <div className="mb-4 flex min-h-7 items-center justify-between gap-3">
+            <h3 className="text-base font-bold text-green-500 2xl:text-xl">{meta.name}</h3>
+            <div className="flex items-center gap-3">
+              {section === "thresholds" && thresholdDraft && (
+                <button type="button" disabled={saving} className="text-xs font-semibold text-[#087D68] hover:underline disabled:opacity-50"
+                  onClick={() => setDraft((value) => value && { ...value, thresholds: toThresholdDraft(defaults) })}>Use defaults</button>
+              )}
+              {meta.flag && <ReactCountryFlag svg countryCode={meta.flag} aria-hidden="true"
+                style={{ width: "2.1em", height: "1.5em", borderRadius: 3 }} className="shrink-0 shadow-sm" />}
+            </div>
+          </div>
+          <div className="min-h-[144px]">
+            {section === "objectives" ? (
+              hasObjectives ? (
+                <div className="grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2">
                   {OBJECTIVE_FIELDS.map(({ key, label }) => (
-                    <InfoItem
-                      key={key}
-                      label={key === "target" ? `Target (${currency})` : label}
-                      value={
-                        <ObjectiveFieldValue view={view} country={c} field={key} />
-                      }
-                    />
+                    <InfoItem key={key} label={key === "target" ? `Target (${currency})` : label}
+                      value={<div className="flex min-h-8 items-center">
+                        <ObjectiveFieldValue view={view} country={activeCountry} field={key}
+                          draft={draft?.objective ?? null} targetDraft={draft?.target ?? ""}
+                          onDraftChange={(objective) => setDraft((value) => value && { ...value, objective })}
+                          onTargetDraftChange={(target) => setDraft((value) => value && { ...value, target })}
+                          disabled={saving} />
+                      </div>} />
                   ))}
                 </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Controls: prev / dots / next */}
-      {hasMultiple && (
-        <div className="mt-auto flex items-center justify-center gap-4 pt-6">
-          <button
-            type="button"
-            onClick={() => goTo(index - 1)}
-            disabled={isLocked}
-            aria-label="Previous country"
-            title={isLocked ? "Save or cancel to switch country" : "Previous"}
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-600 transition hover:border-[#5FA896] hover:text-[#5FA896] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-gray-200 disabled:hover:text-gray-600"
-          >
-            <FiChevronLeft size={16} />
-          </button>
-
-          <div className="flex items-center gap-2">
-            {countries.map((c, i) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => goTo(i)}
-                disabled={isLocked}
-                aria-label={`Show ${c.toUpperCase()} objectives`}
-                aria-current={i === index}
-                title={isLocked ? "Save or cancel to switch country" : c.toUpperCase()}
-                className={`h-2 rounded-full transition-all duration-300 disabled:cursor-not-allowed ${i === index ? "w-5 bg-[#5FA896]" : "w-2 bg-gray-300 hover:bg-gray-400"
-                  }`}
-              />
-            ))}
+              ) : <p className="text-sm text-slate-600">Select a country to view its objectives.</p>
+            ) : market ? (
+              <>
+                <ActionItemThresholdFields current={currentThresholds?.thresholds} defaults={defaults}
+                  draft={thresholdDraft} disabled={saving}
+                  onChange={(thresholds) => setDraft((value) => value && { ...value, thresholds })} />
+                {!thresholdEntry && <p role="status" className="mt-2 text-xs text-slate-500">Loading alert thresholds…</p>}
+                {thresholdEntry?.error && <p role="alert" className="mt-2 text-xs text-red-700">
+                  {thresholdEntry.error}{" "}
+                  <button type="button" className="underline" onClick={() => { setThresholdState(null); setRetry((value) => value + 1); }}>Try again</button>
+                </p>}
+              </>
+            ) : <p className="text-sm text-slate-600">Alert thresholds are unavailable for this country.</p>}
           </div>
-
-          <button
-            type="button"
-            onClick={() => goTo(index + 1)}
-            disabled={isLocked}
-            aria-label="Next country"
-            title={isLocked ? "Save or cancel to switch country" : "Next"}
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-600 transition hover:border-[#5FA896] hover:text-[#5FA896] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-gray-200 disabled:hover:text-gray-600"
-          >
-            <FiChevronRight size={16} />
-          </button>
         </div>
-      )}
-    </BusinessOverviewInfoCard>
+
+        {feedback && <p role={feedback.error ? "alert" : "status"}
+          className={`mt-2 text-xs ${feedback.error ? "text-red-700" : "text-[#087D68]"}`}>{feedback.text}</p>}
+        {countries.length > 1 && (
+          <div className="mt-auto flex items-center justify-center gap-4 pt-4" aria-label="Country selector">
+            <button type="button" onClick={() => goTo(index - 1)} disabled={Boolean(draft)}
+              aria-label="Previous country" className="flex h-8 w-8 items-center justify-center rounded-full border border-gray-200 text-gray-600 hover:text-[#5FA896] disabled:opacity-40">
+              <FiChevronLeft aria-hidden="true" size={16} />
+            </button>
+            <div className="flex items-center gap-2">
+              {countries.map((countryKey, i) => (
+                <button key={countryKey} type="button" onClick={() => goTo(i)} disabled={Boolean(draft)}
+                  aria-label={`Show ${COUNTRY_META[countryKey]?.name ?? countryKey.toUpperCase()} settings`}
+                  aria-current={i === index ? "true" : undefined}
+                  className={`h-2 rounded-full transition-all ${i === index ? "w-5 bg-[#5FA896]" : "w-2 bg-gray-300 hover:bg-gray-400"}`} />
+              ))}
+            </div>
+            <button type="button" onClick={() => goTo(index + 1)} disabled={Boolean(draft)}
+              aria-label="Next country" className="flex h-8 w-8 items-center justify-center rounded-full border border-gray-200 text-gray-600 hover:text-[#5FA896] disabled:opacity-40">
+              <FiChevronRight aria-hidden="true" size={16} />
+            </button>
+          </div>
+        )}
+      </BusinessOverviewInfoCard>
+    </div>
   );
 }
 
@@ -1125,12 +1104,6 @@ export default function ObjectivesPageClient({
     Record<string, CountryObjectiveForm>
   >({});
 
-  const [editingObjectiveCountry, setEditingObjectiveCountry] = useState<string | null>(null);
-  const [objectiveCountryDraft, setObjectiveCountryDraft] =
-    useState<CountryObjectiveForm | null>(null);
-
-  const [activeObjectiveCountry, setActiveObjectiveCountry] = useState<string>("");
-
   const [objective, setObjective] = useState<UserObjectiveForm>({
     growth_intent: "balanced",
     profit_priority: "protect_growth",
@@ -1168,6 +1141,7 @@ export default function ObjectivesPageClient({
   const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
   const [isFetchingBusinessSummary, setIsFetchingBusinessSummary] = useState(false);
   const [isFetchingObjective, setIsFetchingObjective] = useState(false);
+  const [isFetchingTargets, setIsFetchingTargets] = useState(false);
   const [hasObjectiveForCurrentCountry, setHasObjectiveForCurrentCountry] = useState(false);
 
   const toggleChartExpand = (chart: "targetSales" | "objectiveMoM") => {
@@ -1178,6 +1152,7 @@ export default function ObjectivesPageClient({
   const [updateProfile, { isLoading: isSaving }] = useUpdateProfileMutation();
 
   const isMember = Boolean((data as any)?.is_member);
+  const hasProfile = Boolean(data);
   const canEditBusinessOverview = !!data && !isMember;
 
   const connected = useConnectedPlatforms();
@@ -1261,6 +1236,17 @@ export default function ObjectivesPageClient({
     if (country) return country.toLowerCase();
     return "uk";
   }, [isPreviewMode, objectiveDraft.country, objective.country, country]);
+
+  const visibleObjectiveCountries = useMemo(() => {
+    const connectedCountries = integratedCountries.filter((value) => value !== "global");
+    if (isMember) {
+      const granted = Object.keys(normalizeMemberCountryAccess(data?.country_access, data?.countries, data?.modules))
+        .map((value) => value.toLowerCase());
+      const connectedGrants = connectedCountries.filter((value) => granted.includes(value));
+      return connectedGrants.length ? connectedGrants : granted;
+    }
+    return connectedCountries.length ? connectedCountries : [(resolvedTargetCountry || country || "uk").toLowerCase()];
+  }, [integratedCountries, isMember, data?.country_access, data?.countries, data?.modules, resolvedTargetCountry, country]);
 
   const fetchBusinessJourney = async ({
     countryName,
@@ -1616,13 +1602,12 @@ export default function ObjectivesPageClient({
     hasData: false,
   });
 
-  const fetchTargetSummaries = async () => {
-    if (!token || isPreviewMode) return;
+  const fetchTargetSummaries = async (signal: AbortSignal) => {
 
     const { month, year } = getCurrentMonthYear();
 
     const results = await Promise.all(
-      integratedCountries.map(async (c) => {
+      [...new Set([...integratedCountries, ...visibleObjectiveCountries])].map(async (c) => {
         const params = new URLSearchParams({
           month,
           year: String(year),
@@ -1632,6 +1617,7 @@ export default function ObjectivesPageClient({
         const res = await fetch(
           `${process.env.NEXT_PUBLIC_API_BASE_URL}/target-summary?${params.toString()}`,
           {
+            signal,
             headers: {
               Authorization: `Bearer ${token}`,
             },
@@ -1643,12 +1629,20 @@ export default function ObjectivesPageClient({
       })
     );
 
-    setTargetSummaries(Object.fromEntries(results));
+    if (!signal.aborted) setTargetSummaries(Object.fromEntries(results));
   };
 
   useEffect(() => {
-    fetchTargetSummaries();
-  }, [token, isPreviewMode, integratedCountries]);
+    if (!token || isPreviewMode || !hasProfile) return;
+    const controller = new AbortController();
+    setIsFetchingTargets(true);
+    void fetchTargetSummaries(controller.signal).catch((error) => {
+      if (!controller.signal.aborted) console.error("Failed to load monthly targets", error);
+    }).finally(() => {
+      if (!controller.signal.aborted) setIsFetchingTargets(false);
+    });
+    return () => controller.abort();
+  }, [token, isPreviewMode, integratedCountries, visibleObjectiveCountries, hasProfile]);
 
   const saveInlineTarget = async () => {
     const next = Number(draftTarget);
@@ -1808,6 +1802,10 @@ export default function ObjectivesPageClient({
 
       setObjective(finalObjective);
       setObjectiveDraft(finalObjective);
+      setObjectivesByCountry((prev) => ({
+        ...prev,
+        [resolvedTargetCountry]: { ...finalObjective, pptFileName: pptFile?.name ?? null, hasData: true },
+      }));
 
       setIsBusinessSummaryEditMode(false);
       setHasObjectiveForCurrentCountry(true);
@@ -1838,167 +1836,69 @@ export default function ObjectivesPageClient({
     }
   };
 
-  // const visibleObjectiveCountries = useMemo(() => {
-  //   const currentCountry = (resolvedTargetCountry || country || "uk").toLowerCase();
+  const handleStrategicObjectivesSave = async (countryToSave: string, draft: CountryObjectiveForm, nextTarget: number) => {
+    if (!canEditBusinessOverview || isPreviewMode || !token) throw new Error("You do not have access to edit objectives.");
 
-  //   // Countrywise page should show only that country
-  //   if (currentCountry !== "global") {
-  //     return [currentCountry];
-  //   }
+    const existing = objectivesByCountry[countryToSave] ?? buildDefaultObjectiveForCountry(countryToSave);
+    const changes = {
+      growth_intent: draft.growth_intent,
+      profit_priority: draft.profit_priority,
+      inventory_clearance_priority: draft.inventory_clearance_priority,
+    };
+    const objectivesChanged = changes.growth_intent !== existing.growth_intent ||
+      changes.profit_priority !== existing.profit_priority ||
+      changes.inventory_clearance_priority !== existing.inventory_clearance_priority;
 
-  //   // Global page can show all connected country objectives
-  //   const savedCountries = integratedCountries.filter(
-  //     (c) => c !== "global" && objectivesByCountry[c]?.hasData
-  //   );
+    const saveJson = async (endpoint: string, payload: object, errorMessage: string) => {
+      const response = await fetch(`${API_BASE}${endpoint}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify(payload),
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(result?.error || errorMessage);
+      return result;
+    };
 
-  //   if (savedCountries.length) return savedCountries;
-
-  //   return nonGlobalIntegratedCountries.length
-  //     ? nonGlobalIntegratedCountries
-  //     : ["uk"];
-  // }, [
-  //   resolvedTargetCountry,
-  //   country,
-  //   integratedCountries,
-  //   nonGlobalIntegratedCountries,
-  //   objectivesByCountry,
-  // ]);
-
-  const visibleObjectiveCountries = useMemo(() => {
-    const countries = integratedCountries.filter((c) => c !== "global");
-
-    if (countries.length) {
-      return countries;
-    }
-
-    return [(resolvedTargetCountry || country || "uk").toLowerCase()];
-  }, [integratedCountries, resolvedTargetCountry, country]);
-
-  useEffect(() => {
-    if (!visibleObjectiveCountries.length) return;
-    if (!visibleObjectiveCountries.includes(activeObjectiveCountry)) {
-      setActiveObjectiveCountry(visibleObjectiveCountries[0]);
-    }
-  }, [visibleObjectiveCountries, activeObjectiveCountry]);
-
-  const startObjectiveCardEdit = (countryValue: string) => {
-    if (isMember) return;
-
-    const c = countryValue.toLowerCase();
-
-    const existing =
-      objectivesByCountry[c] || buildDefaultObjectiveForCountry(c);
-
-    setObjectiveCountryDraft(existing);
-    setObjectiveTargetDraft(String(Number(targetSummaries[c]?.target_sales ?? 0)));
-    setEditingObjectiveCountry(c);
-  };
-
-  const cancelObjectiveCardEdit = () => {
-    setObjectiveCountryDraft(null);
-    setObjectiveTargetDraft("");
-    setEditingObjectiveCountry(null);
-  };
-
-  const handleStrategicObjectivesSave = async () => {
-    try {
-      if (!objectiveCountryDraft) return;
-
-      const nextTarget = Number(objectiveTargetDraft);
-
-      if (!Number.isFinite(nextTarget) || nextTarget < 0) {
-        alert("Please enter a valid target.");
-        return;
-      }
-
-      const countryToSave = (objectiveCountryDraft.country || resolvedTargetCountry)
-        .toLowerCase();
-
-      const objectivePayload = {
+    const saves: Promise<void>[] = [];
+    if (objectivesChanged) {
+      saves.push(saveJson("/objective", {
         country: countryToSave,
         month: getObjectiveMonth(),
-        growth_intent: objectiveCountryDraft.growth_intent,
-        profit_priority: objectiveCountryDraft.profit_priority,
-        inventory_clearance_priority: objectiveCountryDraft.inventory_clearance_priority,
-      };
+        ...changes,
+        business_context: existing.business_context || null,
+        website_url: existing.website || null,
+        ppt_file_name: existing.pptFileName ?? null,
+      }, "Failed to save objectives.").then(() => {
+        setObjectivesByCountry((prev) => ({
+          ...prev,
+          [countryToSave]: { ...existing, ...changes, hasData: true },
+        }));
 
-      const targetPayload = {
-        month: new Date().toLocaleString("en-US", { month: "long" }),
-        year: new Date().getFullYear(),
+        if (countryToSave === resolvedTargetCountry) {
+          setObjective((prev) => ({ ...prev, ...changes }));
+          setObjectiveDraft((prev) => ({ ...prev, ...changes }));
+          setHasObjectiveForCurrentCountry(true);
+        }
+      }));
+    }
+
+    if (nextTarget !== Number(targetSummaries[countryToSave]?.target_sales ?? 0)) {
+      saves.push(saveJson("/target-summary", {
+        ...getCurrentMonthYear(),
         country: countryToSave,
         target_sales: nextTarget,
-      };
-
-      const [objectiveRes, targetSummaryRes] = await Promise.all([
-        fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL}/objective`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify(objectivePayload),
-        }),
-        fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL}/target-summary`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify(targetPayload),
-        }),
-      ]);
-
-      const objectiveJson = await objectiveRes.json().catch(() => null);
-      const targetSummaryJson = await targetSummaryRes.json().catch(() => null);
-
-      if (!objectiveRes.ok) {
-        throw new Error(objectiveJson?.error || "Failed to save objective");
-      }
-
-      if (!targetSummaryRes.ok) {
-        throw new Error(
-          targetSummaryJson?.error || "Failed to save monthly target summary."
-        );
-      }
-
-      const savedObjective: CountryObjectiveForm = {
-        ...objectiveCountryDraft,
-        country: countryToSave,
-        hasData: true,
-      };
-
-      setObjectivesByCountry((prev) => ({
-        ...prev,
-        [countryToSave]: savedObjective,
-      }));
-
-      setTargetSummaries((prev) => ({
-        ...prev,
-        [countryToSave]: targetSummaryJson?.data ?? {
-          ...(prev[countryToSave] || {}),
-          target_sales: nextTarget,
-        },
-      }));
-
-      if (countryToSave === resolvedTargetCountry) {
-        setObjective((prev) => ({
+      }, "Failed to save monthly target.").then((result) => {
+        setTargetSummaries((prev) => ({
           ...prev,
-          ...savedObjective,
+          [countryToSave]: result?.data ?? { ...prev[countryToSave], target_sales: nextTarget },
         }));
-
-        setObjectiveDraft((prev) => ({
-          ...prev,
-          ...savedObjective,
-        }));
-
-        setHasObjectiveForCurrentCountry(true);
-      }
-
-      cancelObjectiveCardEdit();
-    } catch (err: any) {
-      console.error(err);
-      alert(err?.message || "Failed to save section");
+      }));
     }
+
+    const results = await Promise.allSettled(saves);
+    const failed = results.find((result) => result.status === "rejected");
+    if (failed?.status === "rejected") throw failed.reason;
   };
 
   useEffect(() => {
@@ -2294,14 +2194,13 @@ export default function ObjectivesPageClient({
   }, [token, isPreviewMode, resolvedTargetCountry]);
 
   useEffect(() => {
+    if (!token || isPreviewMode || !hasProfile) return;
+    const controller = new AbortController();
     const fetchAllCountryObjectives = async () => {
-      if (!token || isPreviewMode) return;
-      const currentCountry = (resolvedTargetCountry || country || "uk").toLowerCase();
-
-      const countriesToFetch =
-        currentCountry === "global"
-          ? integratedCountries.filter((c) => c !== "global")
-          : [currentCountry];
+      const countriesToFetch = [...new Set([
+        ...visibleObjectiveCountries,
+        ...(!isMember && resolvedTargetCountry !== "global" ? [resolvedTargetCountry] : []),
+      ])];
 
       try {
         setIsFetchingObjective(true);
@@ -2313,11 +2212,12 @@ export default function ObjectivesPageClient({
             const c = countryToFetch.toLowerCase();
 
             const res = await fetch(
-              `${process.env.NEXT_PUBLIC_API_BASE_URL}/objective?country=${encodeURIComponent(
+              `${API_BASE}/objective?country=${encodeURIComponent(
                 c
               )}&month=${encodeURIComponent(month)}`,
               {
                 method: "GET",
+                signal: controller.signal,
                 headers: {
                   Authorization: `Bearer ${token}`,
                 },
@@ -2347,6 +2247,8 @@ export default function ObjectivesPageClient({
               inventory_clearance_priority:
                 serverObjective.inventory_clearance_priority ?? false,
               business_context: serverObjective.business_context ?? "",
+              website: serverObjective.website_url ?? "",
+              pptFileName: serverObjective.ppt_file_name ?? null,
               country: c,
               hasData: true,
             };
@@ -2355,6 +2257,7 @@ export default function ObjectivesPageClient({
           })
         );
 
+        if (controller.signal.aborted) return;
         const nextMap: Record<string, CountryObjectiveForm> = {};
 
         results.forEach(([c, obj]) => {
@@ -2386,14 +2289,15 @@ export default function ObjectivesPageClient({
           setBusinessJourneyError(null);
         }
       } catch (error) {
-        console.error("Failed to fetch objectives:", error);
+        if (!controller.signal.aborted) console.error("Failed to fetch objectives:", error);
       } finally {
-        setIsFetchingObjective(false);
+        if (!controller.signal.aborted) setIsFetchingObjective(false);
       }
     };
 
-    fetchAllCountryObjectives();
-  }, [token, isPreviewMode, country, integratedCountries, resolvedTargetCountry]);
+    void fetchAllCountryObjectives();
+    return () => controller.abort();
+  }, [token, isPreviewMode, hasProfile, isMember, visibleObjectiveCountries, resolvedTargetCountry]);
 
   const handleConnectAmazonPreview = () => {
     router.push(`/profile/${resolvedTargetCountry}/NA/NA`);
@@ -2498,17 +2402,6 @@ export default function ObjectivesPageClient({
     }
   };
 
-  const activeCardCountry = activeObjectiveCountry || visibleObjectiveCountries[0] || "uk";
-  const activeCardObjective =
-    objectivesByCountry[activeCardCountry] || buildDefaultObjectiveForCountry(activeCardCountry);
-  const activeCardIsEditing = editingObjectiveCountry === activeCardCountry;
-  const activeCardPlatform = countryToPlatform(activeCardCountry);
-  const activeCardCurrency =
-    platformToCurrencyCode(activeCardPlatform) || homeCurrencyCode;
-  const activeCardRawTarget = Number(
-    targetSummaries[activeCardCountry]?.target_sales ?? 0
-  );
-
   const objectivesViewProps: ObjectivesViewProps = {
     countries: visibleObjectiveCountries,
     getObjective: (countryValue) =>
@@ -2517,13 +2410,7 @@ export default function ObjectivesPageClient({
       Number(targetSummaries[countryValue]?.target_sales ?? 0),
     getCurrency: (countryValue) =>
       platformToCurrencyCode(countryToPlatform(countryValue)) || homeCurrencyCode,
-    editingCountry: editingObjectiveCountry,
-    draft: objectiveCountryDraft,
-    targetDraft: objectiveTargetDraft,
-    onDraftChange: setObjectiveCountryDraft,
-    onTargetDraftChange: setObjectiveTargetDraft,
-    onStartEdit: startObjectiveCardEdit,
-    onCancel: cancelObjectiveCardEdit,
+    loading: isLoading || isFetchingObjective || isFetchingTargets,
     onSave: handleStrategicObjectivesSave,
     canEdit: canEditBusinessOverview && !isPreviewMode,
     growthOptions: GROWTH_OPTIONS,
@@ -2572,7 +2459,13 @@ export default function ObjectivesPageClient({
           <div className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 ">
             {/* Card 1 */}
             <section className="flex h-full flex-col">
-              <ObjectivesPager view={objectivesViewProps} />
+              <ObjectivesPager
+                key={country || resolvedTargetCountry}
+                view={objectivesViewProps}
+                routeCountry={isMember && !visibleObjectiveCountries.includes(country?.toLowerCase() ?? "")
+                  ? visibleObjectiveCountries[0] ?? "" : country || resolvedTargetCountry}
+                showThresholds={!isPreviewMode}
+              />
             </section>
 
             {/* Card 2 */}
@@ -2582,14 +2475,6 @@ export default function ObjectivesPageClient({
                 className="flex h-full flex-col [&_.product-panel]:flex-1"
               />
             </section>
-
-            {!isPreviewMode && (
-              <ActionItemThresholdsCard
-                currentCountry={country || resolvedTargetCountry}
-                countries={visibleObjectiveCountries}
-                canEdit={canEditBusinessOverview}
-              />
-            )}
 
             {/* Card 3 */}
             {/* <section className="flex h-full flex-col">

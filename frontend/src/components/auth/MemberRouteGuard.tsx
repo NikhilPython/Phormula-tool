@@ -3,6 +3,8 @@
 import React, { useEffect, useMemo } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useGetUserDataQuery } from "@/lib/api/profileApi";
+import { useAppSelector } from "@/lib/hooks";
+import { normalizeMemberCountryAccess, readMemberSessionId } from "@/lib/memberCountryAccess";
 
 const MODULE_HOME_ROUTES: Record<string, string> = {
   LIVE_DASHBOARD: "live-dashboard",
@@ -97,23 +99,6 @@ function normalizeCountry(value?: string | null) {
   const key = decodeURIComponent(value).trim().toLowerCase();
 
   return COUNTRY_NAME_TO_CODE[key] || key.toUpperCase();
-}
-
-function normalizeCountryAccess(rawCountryAccess: any): Record<string, string[]> {
-  if (
-    !rawCountryAccess ||
-    typeof rawCountryAccess !== "object" ||
-    Array.isArray(rawCountryAccess)
-  ) {
-    return {};
-  }
-
-  return Object.fromEntries(
-    Object.entries(rawCountryAccess).map(([country, modules]) => [
-      String(country).toUpperCase(),
-      Array.isArray(modules) ? modules.map(String) : [],
-    ])
-  );
 }
 
 function getPathParts(pathname: string) {
@@ -255,6 +240,8 @@ export default function MemberRouteGuard({
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const token = useAppSelector((state) => state.auth.token);
+  const sessionMemberId = useMemo(() => readMemberSessionId(token), [token]);
 
   const isPublicRoute =
     pathname.startsWith("/login") ||
@@ -264,43 +251,29 @@ export default function MemberRouteGuard({
     pathname.startsWith("/verify-email");
 
   const { data, isLoading } = useGetUserDataQuery(undefined, {
-    skip: isPublicRoute,
+    skip: isPublicRoute || !token,
     refetchOnMountOrArgChange: true,
     refetchOnFocus: true,
     refetchOnReconnect: true,
   });
 
-  const permissionState = useMemo(() => {
-    const userData = data as any;
-
-    return {
-      isMember: !!userData?.is_member,
-      countryAccess: normalizeCountryAccess(userData?.country_access),
-    };
-  }, [data]);
+  const isMember = sessionMemberId !== null;
+  const memberProfile = isMember && data?.member_id === sessionMemberId ? data : null;
+  const countryAccess = useMemo(() => normalizeMemberCountryAccess(memberProfile?.country_access, memberProfile?.countries, memberProfile?.modules), [memberProfile]);
+  const currentModule = getRouteModule(pathname);
+  const currentCountry = getCountryFromPath(pathname);
+  const isLiveDashboard = getPathParts(pathname)[0] === "live-dashboard";
+  const hasAccess = !!currentCountry && Object.hasOwn(countryAccess, currentCountry) &&
+    (isLiveDashboard || countryAccess[currentCountry].includes(currentModule));
 
   useEffect(() => {
     if (isPublicRoute) return;
     if (isLoading) return;
 
-    const { isMember, countryAccess } = permissionState;
-
-    if (!isMember) return;
-
-    const currentModule = getRouteModule(pathname);
+    if (!memberProfile) return;
 
     // Profile/settings/account pages are allowed.
     if (!currentModule) return;
-
-    const currentCountry = getCountryFromPath(pathname);
-
-    const allowedModulesForCurrentCountry = currentCountry
-      ? countryAccess[currentCountry] || []
-      : [];
-
-    const hasAccess =
-      !!currentCountry &&
-      allowedModulesForCurrentCountry.includes(currentModule);
 
     if (hasAccess) {
       syncPlatformStorage(currentCountry);
@@ -315,10 +288,7 @@ export default function MemberRouteGuard({
      * Result:
      * Redirect to /inputCost/uk/may/2026
      */
-    const allowedCountryForSameModule = getAllowedCountryForModule(
-      countryAccess,
-      currentModule
-    );
+    const allowedCountryForSameModule = isLiveDashboard ? Object.keys(countryAccess)[0] : getAllowedCountryForModule(countryAccess, currentModule);
 
     if (allowedCountryForSameModule) {
       syncPlatformStorage(allowedCountryForSameModule);
@@ -354,9 +324,9 @@ export default function MemberRouteGuard({
     if (redirectRoute !== pathname) {
       router.replace(redirectRoute);
     }
-  }, [isPublicRoute, isLoading, permissionState, pathname, router]);
+  }, [isPublicRoute, isLoading, memberProfile, countryAccess, currentModule, currentCountry, isLiveDashboard, hasAccess, pathname, router]);
 
-  if (!isPublicRoute && isLoading) {
+  if (!isPublicRoute && (isLoading || (isMember && currentModule && !hasAccess))) {
     return null;
   }
 

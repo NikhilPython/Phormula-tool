@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { API_BASE } from "@/config/env";
 import { useGetUserDataQuery } from "@/lib/api/profileApi";
 import { IoInformationCircleOutline } from "react-icons/io5";
 
@@ -29,12 +30,14 @@ type UserDataResponse = {
   integrated_countries?: string[];
 };
 
-type AddMemberErrorResponse = {
+type AddMemberResponse = {
   error?: string;
   message?: string;
+  member_id?: number;
   email_sent?: boolean;
-  email_message?: string;
 };
+
+export type AddedTeamMember = { id?: number; invitationSent: boolean };
 
 const COUNTRY_OPTIONS = [
   { label: "United States", value: "US" },
@@ -61,17 +64,18 @@ export default function AddMemberModal({
   onClose,
   token,
   onSuccess,
+  requiredCountry,
 }: {
   isOpen: boolean;
   onClose: () => void;
   token?: string;
-  onSuccess?: () => void;
+  onSuccess?: (member: AddedTeamMember) => void;
+  requiredCountry?: string;
 }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
-  const [countryAccess, setCountryAccess] = useState<Record<string, string[]>>(
-    {}
-  );
+  const requiredCountryCode = requiredCountry?.trim().toUpperCase();
+  const [countryAccess, setCountryAccess] = useState<Record<string, string[]>>({});
   const [role, setRole] = useState<RoleOption>("MARKETING");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>("");
@@ -106,7 +110,7 @@ export default function AddMemberModal({
       ...(Array.isArray(typedUserData?.integrated_countries)
         ? typedUserData.integrated_countries
         : []),
-    ].map(String);
+    ].map((country) => String(country).trim().toUpperCase());
 
     const countriesFromMarketplaces = COUNTRY_OPTIONS.filter((country) => {
       const countryMarketplaces = COUNTRY_TO_MARKETPLACES[country.value] || [];
@@ -140,6 +144,7 @@ export default function AddMemberModal({
   }, [isOpen]);
 
   useEffect(() => {
+    if (!isOpen) return;
     setCountryAccess((prev) => {
       const allowedCountryCodes = new Set(
         availableCountryOptions.map((country) => country.value)
@@ -151,9 +156,12 @@ export default function AddMemberModal({
         )
       );
 
+      if (requiredCountryCode && allowedCountryCodes.has(requiredCountryCode) && !(requiredCountryCode in next)) {
+        next[requiredCountryCode] = ["LIVE_DASHBOARD"];
+      }
       return next;
     });
-  }, [availableCountryOptions]);
+  }, [availableCountryOptions, isOpen, requiredCountryCode]);
 
   const selectedCountries = useMemo(
     () => Object.keys(countryAccess),
@@ -176,6 +184,8 @@ export default function AddMemberModal({
   const hasModuleAccess = Object.values(countryAccess).some(
     (modules) => modules.length > 0
   );
+  const hasRequiredCountryAccess = !requiredCountryCode || (countryAccess[requiredCountryCode]?.length ?? 0) > 0;
+  const requiredCountryUnavailable = requiredCountryCode && !availableCountryOptions.some(({ value }) => value === requiredCountryCode);
 
   const isSelfAdd = ownerEmail && email.trim().toLowerCase() === ownerEmail;
 
@@ -185,7 +195,9 @@ export default function AddMemberModal({
     availableCountryOptions.length > 0 &&
     hasCountryAccess &&
     hasModuleAccess &&
+    hasRequiredCountryAccess &&
     !loading &&
+    !success &&
     !isSelfAdd;
 
   const toggleCountry = (countryCode: string) => {
@@ -218,6 +230,7 @@ export default function AddMemberModal({
   };
 
   const handleSave = async () => {
+    if (loading || success) return;
     setSuccess("");
     setError("");
 
@@ -251,6 +264,11 @@ export default function AddMemberModal({
       return;
     }
 
+    if (!hasRequiredCountryAccess) {
+      setError(`Select at least one section for ${requiredCountryCode} to send this action item.`);
+      return;
+    }
+
     const cleanedCountryAccess = Object.fromEntries(
       Object.entries(countryAccess).filter(([, modules]) => modules.length > 0)
     );
@@ -272,10 +290,7 @@ export default function AddMemberModal({
     try {
       setLoading(true);
 
-      const baseUrl =
-        process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") || "";
-
-      const res = await fetch(`${baseUrl}/add_member`, {
+      const res = await fetch(`${API_BASE}/add_member`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -284,24 +299,18 @@ export default function AddMemberModal({
         body: JSON.stringify(payload),
       });
 
-      const data: AddMemberErrorResponse = await res
+      const data: AddMemberResponse = await res
         .json()
-        .catch(() => ({} as AddMemberErrorResponse));
+        .catch(() => ({} as AddMemberResponse));
 
       if (!res.ok) {
         setError(data.error || data.message || "Failed to add member");
         return;
       }
 
-      setSuccess(
-        "✅ Member added successfully. A temporary password has been generated and emailed."
-      );
-
-      onSuccess?.();
-
-      setTimeout(() => {
-        onClose();
-      }, 1200);
+      const invitationSent = data.email_sent === true;
+      if (onSuccess) onSuccess({ id: data.member_id, invitationSent });
+      else setSuccess(invitationSent ? "Member added and invitation emailed." : "Member added. The invitation email could not be sent.");
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Something went wrong");
     } finally {
@@ -314,13 +323,17 @@ export default function AddMemberModal({
   return (
     <div
       className="fixed inset-0 z-[999999] flex items-center justify-center bg-black/40 p-4"
-      onClick={onClose}
+      onClick={() => { if (!loading) onClose(); }}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Add team member"
         className="w-full max-w-[980px] rounded-2xl border border-gray-200 bg-white shadow-theme-lg dark:border-gray-800 dark:bg-gray-dark"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="max-h-[90vh] overflow-y-auto p-6">
+          {requiredCountryCode && <h2 className="mb-4 text-lg font-semibold text-slate-900 dark:text-white">Add team member</h2>}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div>
               <label className="text-sm text-gray-700 dark:text-gray-200">
@@ -415,7 +428,9 @@ export default function AddMemberModal({
                           <div className="flex items-center gap-2 border-r border-gray-200 px-3 py-3">
                             <input
                               type="checkbox"
+                              aria-label={`${countryOption.label} access`}
                               checked={enabled}
+                              disabled={countryCode === requiredCountryCode}
                               onChange={() => toggleCountry(countryCode)}
                               className="h-4 w-4"
                             />
@@ -444,6 +459,8 @@ export default function AddMemberModal({
                               >
                                 <button
                                   type="button"
+                                  aria-label={`${formatLabel(module)} for ${countryOption.label}`}
+                                  aria-pressed={checked}
                                   disabled={!enabled}
                                   onClick={() =>
                                     toggleCountryModule(countryCode, module)
@@ -469,9 +486,11 @@ export default function AddMemberModal({
               )}
 
               <p className="mt-2 text-xs text-gray-500">
-                Select one or more connected countries, then choose exactly
-                which sections each country can access.
+                {requiredCountryCode ? `${requiredCountryCode} access is required to receive this action item.` : "Select one or more connected countries, then choose exactly which sections each country can access."}
               </p>
+              {requiredCountryUnavailable && availableCountryOptions.length > 0 && (
+                <p className="mt-1 text-xs text-amber-800 dark:text-amber-200">No connected {requiredCountryCode} marketplace was found.</p>
+              )}
             </div>
           </div>
 
@@ -497,9 +516,10 @@ export default function AddMemberModal({
             <button
               type="button"
               onClick={onClose}
+              disabled={loading}
               className="rounded-lg border border-gray-200 px-4 py-2 text-sm hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-white/5"
             >
-              Cancel
+              {requiredCountryCode ? "Back to Send" : success ? "Close" : "Cancel"}
             </button>
 
             <button

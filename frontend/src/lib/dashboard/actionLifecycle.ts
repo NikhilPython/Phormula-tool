@@ -1,5 +1,5 @@
 import type { DashboardActionItem } from "@/components/dashboard/DashboardActionItemsTab";
-import { DEFAULT_ACTION_THRESHOLDS, type ThresholdObservations } from "./actionThresholds";
+import { CM2_MARGIN_ACTION_ID, DEFAULT_ACTION_THRESHOLDS, getCm2MarginThreshold, type ThresholdObservations } from "./actionThresholds";
 
 export type ActionStatus = "Action Taken" | "Action Resolved";
 export type ActionStatusEntry = { item: DashboardActionItem; status: ActionStatus; updatedAt: number };
@@ -19,6 +19,11 @@ const ORIGINAL_DEFAULTS: Record<string, number> = {
 };
 
 function canVerify(item: DashboardActionItem, checks: Set<string>, observations: ThresholdObservations) {
+  if (item.id === CM2_MARGIN_ACTION_ID) {
+    const margin = observations[item.id];
+    const threshold = getCm2MarginThreshold(item.triggerThresholds?.[item.id]);
+    return checks.has(item.id) && Number.isFinite(margin) && margin >= threshold;
+  }
   const cleared = (key: string, defaultThreshold?: number, exclusive = false) => {
     if (!checks.has(key)) return false;
     const savedThreshold = item.triggerThresholds?.[key];

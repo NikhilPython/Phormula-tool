@@ -104,6 +104,7 @@ class Member(db.Model):
     modules = Column(JSON, nullable=True)
     token_name = Column(String(80), unique=True, nullable=False, index=True)
     country_access = db.Column(db.JSON, nullable=True, default=dict)
+    action_item_assignments = Column(JSON().with_variant(JSONB, "postgresql"), nullable=False, default=dict, server_default="{}")
     created_at = Column(DateTime, default=datetime.utcnow)
     # ✅ NEW (for secure reset single-use)
     password_changed_at = Column(DateTime, nullable=True)

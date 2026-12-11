@@ -29,6 +29,7 @@ import { useShopifyStore } from "@/lib/utils/useShopifyStore";
 import { usePlatform } from "@/components/context/PlatformContext";
 import { useGetUserDataQuery } from "@/lib/api/profileApi";
 import { useAppSelector } from "@/lib/hooks";
+import { normalizeMemberCountryAccess } from "@/lib/memberCountryAccess";
 import { FiChevronRight } from "react-icons/fi";
 
 import {
@@ -145,26 +146,9 @@ const AppSidebar: React.FC = () => {
   });
 
   const countryAccess: Record<string, string[]> = React.useMemo(() => {
-    const freshAccess = (userData as any)?.country_access;
-    const authAccess = authUser?.country_access;
-    const tokenAccess = tokenPayload?.country_access;
-
-    const rawAccess =
-      freshAccess && typeof freshAccess === "object"
-        ? freshAccess
-        : authAccess && typeof authAccess === "object"
-          ? authAccess
-          : tokenAccess && typeof tokenAccess === "object"
-            ? tokenAccess
-            : {};
-
-    return Object.fromEntries(
-      Object.entries(rawAccess).map(([country, modules]) => [
-        String(country).toUpperCase(),
-        Array.isArray(modules) ? modules.map(String) : [],
-      ])
-    );
-  }, [userData, authUser?.country_access, tokenPayload?.country_access]);
+    const accessSource = userData?.is_member ? userData : authUser?.is_member ? authUser : tokenPayload;
+    return normalizeMemberCountryAccess(accessSource?.country_access, accessSource?.countries, accessSource?.modules);
+  }, [userData, authUser, tokenPayload]);
 
   const currentCountry = String(
     routeParams?.countryName || "global"
@@ -458,6 +442,12 @@ const AppSidebar: React.FC = () => {
     ),
     year: (routeParams?.year as string) || initialPeriod.year,
   };
+  const liveDashboardCountry = isMember && !allowedCountriesForMember.includes(currentParams.countryName.toLowerCase())
+    ? allowedCountriesForMember[0] ?? currentParams.countryName
+    : currentParams.countryName;
+  const liveDashboardMonth = isMember && isPreviewMode ? capitalizeMonth(initialPeriod.month) : currentParams.month;
+  const liveDashboardYear = isMember && isPreviewMode ? initialPeriod.year : currentParams.year;
+  const liveDashboardPath = `/live-dashboard/${liveDashboardCountry}/${liveDashboardMonth}/${liveDashboardYear}`;
 
   useEffect(() => {
     const routeMonth = routeParams?.month as string | undefined;
@@ -865,7 +855,7 @@ const AppSidebar: React.FC = () => {
         return `/inputCost/${countryName}/${month}/${year}`;
       }
 
-      return null;
+      return countryCode in countryAccess ? `/live-dashboard/${countryName}/${month}/${year}#live-sales` : null;
     },
     [
       countryAccess,
@@ -1038,27 +1028,27 @@ const AppSidebar: React.FC = () => {
       subItems: [
         {
           name: "Business Scenario",
-          path: `/live-dashboard/${currentParams.countryName}/${currentParams.month}/${currentParams.year}#business-scenario`,
+          path: `${liveDashboardPath}#business-scenario`,
         },
         {
           name: "AI Insights",
-          path: `/live-dashboard/${currentParams.countryName}/${currentParams.month}/${currentParams.year}#ai-insights`,
+          path: `${liveDashboardPath}#ai-insights`,
         },
         {
           name: "MTD Sales",
-          path: `/live-dashboard/${currentParams.countryName}/${currentParams.month}/${currentParams.year}#live-sales`,
+          path: `${liveDashboardPath}#live-sales`,
         },
         {
           name: "P&L Breakdown",
-          path: `/live-dashboard/${currentParams.countryName}/${currentParams.month}/${currentParams.year}#pnl-mtd`,
+          path: `${liveDashboardPath}#pnl-mtd`,
         },
         {
           name: "Inventory Insights",
-          path: `/live-dashboard/${currentParams.countryName}/${currentParams.month}/${currentParams.year}#inventory-insights`,
+          path: `${liveDashboardPath}#inventory-insights`,
         },
         {
           name: "Customer Reviews",
-          path: `/live-dashboard/${currentParams.countryName}/${currentParams.month}/${currentParams.year}#customer-reviews`,
+          path: `${liveDashboardPath}#customer-reviews`,
         },
       ],
     },
@@ -1247,13 +1237,14 @@ const AppSidebar: React.FC = () => {
     if (!isMember) return sections;
 
     return sections.filter((s) => {
+      if (s.key === "live-dashboard") return allowedCountriesForMember.length > 0;
       const moduleKey = SECTION_TO_MODULE[s.key];
 
       return moduleKey
         ? allowedModulesForCurrentCountry.includes(moduleKey)
         : false;
     });
-  }, [isMember, allowedModulesForCurrentCountry, sections]);
+  }, [isMember, allowedCountriesForMember, allowedModulesForCurrentCountry, sections]);
 
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
     "live-dashboard": true,
@@ -1307,7 +1298,7 @@ const AppSidebar: React.FC = () => {
       >
         {showText && (
           <Link
-            href={`/live-dashboard/${currentParams.countryName}/${currentParams.month}/${currentParams.year}`}
+            href={liveDashboardPath}
             className="flex items-center gap-2"
           >
             <Image

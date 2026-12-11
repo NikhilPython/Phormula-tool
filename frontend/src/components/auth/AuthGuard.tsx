@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { useAppSelector } from "@/lib/hooks"; // typed hooks that read from the store
+import { getAssignmentSignInRedirect } from "@/lib/dashboard/teamAssignments";
 
 
 export default function AuthGuard({ children }: { children: React.ReactNode }) {
@@ -17,7 +18,8 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
     if (!mounted) return;
     // If there's no token, send to signin (and keep redirect param so you can bounce back after login)
     if (!token) {
-      const redirect = encodeURIComponent(pathname || "/");
+      const destination = getAssignmentSignInRedirect(`${pathname}${window.location.search}`) ?? pathname;
+      const redirect = encodeURIComponent(destination || "/");
       router.replace(`/signin?redirect=${redirect}`);
     }
   }, [mounted, token, pathname, router]);

@@ -2382,6 +2382,8 @@ def fetch_current_ai_values_from_skuwisemonthly(
     user_id: int,
     country: str,
     curr_end: date,
+    *,
+    preserve_cm2_margin: bool = False,
 ):
     """
     Fetches current-month AI values from:
@@ -2564,6 +2566,22 @@ def fetch_current_ai_values_from_skuwisemonthly(
 
     sku_df = normalize_sales_mix(sku_df, "sales_mix", digits=2)
 
+    # Margin alerts must distinguish a genuine 0% from an unreported percentage.
+    if preserve_cm2_margin:
+        def reported_metric(columns):
+            values = pd.Series(np.nan, index=sku_df.index, dtype=float)
+            for column in columns:
+                if column in sku_df:
+                    cleaned = sku_df[column].astype("string").str.strip().str.replace(r"[,%]", "", regex=True)
+                    parsed = pd.to_numeric(cleaned, errors="coerce").replace([np.inf, -np.inf], np.nan)
+                    values = values.fillna(parsed)
+            return values
+
+        sku_df["cm2_profit"] = reported_metric(("cm2_profit", "total_cm2_profit"))
+        sku_df["cm2_profit_per"] = reported_metric((
+            "cm2_profit_per", "cm2_profit_percentage", "cm2_margins", "cm2_profit_percent",
+        ))
+
     # Optional columns used in AI/enrichment
     for c in [
         "selling_fees",
@@ -2582,6 +2600,8 @@ def fetch_current_ai_values_from_skuwisemonthly(
         "reimbursement_fee",
         "total_ads",
     ]:
+        if preserve_cm2_margin and c in {"cm2_profit", "cm2_profit_per"}:
+            continue
         if c not in sku_df.columns:
             sku_df[c] = 0.0
         else:

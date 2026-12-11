@@ -47,6 +47,7 @@ ACTION_THRESHOLDS = {
 }
 
 PRIORITY_ORDER = {"Critical": 0, "High": 1, "Medium": 2, "Opportunity": 3}
+AGED_INVENTORY_BUCKETS = ("inv-age-181-to-270-days", "inv-age-271-to-365-days", "inv-age-365-plus-days")
 
 MONTHLY_CHARGES = {
     "shipping-charges": ("Shipping charges", ("shipping_charges", "shipment_charges", "shipment_fees")),
@@ -80,16 +81,33 @@ def _first_number(row: dict[str, Any], *keys: str) -> float:
     return zero
 
 
+def _reported_number(row, *keys):
+    for key in keys:
+        try:
+            value = float(str(row.get(key)).replace(",", "").replace("%", ""))
+        except (TypeError, ValueError):
+            continue
+        if isfinite(value):
+            return value
+    return None
+
+
 def _has_reported_metric(rows, *keys):
-    for row in rows:
-        for key in keys:
-            value = row.get(key)
-            try:
-                if isfinite(float(str(value).replace(",", "").replace("%", ""))):
-                    return True
-            except (TypeError, ValueError):
-                continue
-    return False
+    return any(_reported_number(row, *keys) is not None for row in rows)
+
+
+def _cm2_margin(row):
+    margin = _reported_number(
+        row, "cm2_profit_per", "cm2_profit_percentage", "cm2_margins", "cm2_profit_percent", "cm2_margin_curr",
+    )
+    if margin is not None:
+        return margin
+    profit = _reported_number(row, "cm2_profit", "total_cm2_profit")
+    net_sales = _reported_number(row, "net_sales")
+    if profit is not None and net_sales:
+        rate = profit / net_sales * 100
+        return rate if isfinite(rate) else None
+    return None
 
 
 def _money(value: float, symbol: str) -> str:
@@ -226,7 +244,7 @@ def _inventory_storage_cost(rows: list[dict[str, Any]]) -> float:
 
 
 def _load_inventory_facts(
-    *, user_id: str, country: str, month: str, year: int
+    *, user_id: str, country: str, month: str, year: int, include_age_history: bool = True
 ) -> dict[str, Any]:
     countries = GLOBAL_COUNTRIES if country == "global" else [country]
     high_alert_items: list[dict[str, Any]] = []
@@ -258,6 +276,9 @@ def _load_inventory_facts(
     in_transit_sku_count = 0
     loaded_countries: list[str] = []
     age_loaded_countries: list[str] = []
+    reported_age_countries = set()
+    previous_age_by_country: dict[str, float] = {}
+    previous_period = date(year, _month_number(month), 1) - timedelta(days=1)
     current_countries: list[str] = []
     stock_checked_countries: list[str] = []
     errors: list[str] = []
@@ -553,6 +574,8 @@ def _load_inventory_facts(
                 ):
                     stock_checked_countries.append(child_country)
 
+            if not include_age_history:
+                continue
             # Reuse the same service function that powers
             # /inventory_current_age_summary, then retain only selected totals.
             try:
@@ -566,6 +589,24 @@ def _load_inventory_facts(
                     age_totals[key] = age_totals.get(key, 0.0) + _number(value)
 
                 age_loaded_countries.append(child_country)
+                month_rows = {entry["month_number"]: entry for entry in age_summary.get("month_summary", [])}
+                if month_rows.get(_month_number(month), {}).get("source"):
+                    reported_age_countries.add(child_country)
+                if previous_period.year != year:
+                    try:
+                        prior_age = get_age_summary_for_single_country(
+                            user_id=user_id, country_key=child_country,
+                            month_name=month_name[previous_period.month].lower(), year=str(previous_period.year),
+                        )
+                        month_rows = {entry["month_number"]: entry for entry in prior_age.get("month_summary", [])}
+                    except Exception:
+                        month_rows = {}
+                        logging.exception("Could not load prior-year aged inventory for Action Items")
+                prior_row = month_rows.get(previous_period.month) or {}
+                if prior_row.get("source"):
+                    previous_age_by_country[child_country] = sum(
+                        _number(prior_row["totals"].get(key)) for key in AGED_INVENTORY_BUCKETS
+                    )
             except Exception as exc:
                 errors.append(f"{child_country} age summary: {exc}")
         except Exception as exc:
@@ -588,6 +629,10 @@ def _load_inventory_facts(
         "high_alert_threshold": max(high_alert_thresholds, default=0.0),
         "liquidate_items": liquidate_items,
         "age_totals": age_totals,
+        "reported_aged_units": sum(_number(age_totals.get(key)) for key in AGED_INVENTORY_BUCKETS)
+        if len(reported_age_countries) == len(countries) else None,
+        "previous_aged_units": sum(previous_age_by_country.values())
+        if len(previous_age_by_country) == len(countries) else None,
         "age_inventory_total": age_inventory_total,
 
         "current_fba_units": current_fba_units,
@@ -668,6 +713,7 @@ def _load_live_rows(
         user_id=user_id,
         country=country,
         curr_end=period_end,
+        preserve_cm2_margin=True,
     )
 
     # Use the same aligned current-period facts that /live_mtd_bi uses for
@@ -1030,6 +1076,73 @@ def _get_action_item_source_metrics(live: dict[str, Any]) -> dict[str, float]:
     }
 
 
+def _load_previous_action_financials(user_id: int, country: str, period: date) -> dict[str, Any]:
+    try:
+        if country == "global":
+            from app.routes.live_data_bi_routes import get_previous_global_data_for_live_bi
+
+            report = get_previous_global_data_for_live_bi(user_id, as_of=(period + timedelta(days=1)).isoformat())
+            markets = report.get("available_countries") or []
+            rows_by_market = {
+                market: [row for row in report.get(f"skuwise_items_{market}", []) if not _is_total_row(row)]
+                for market in markets
+            }
+            # The Global report normalizes UK rows to USD. New SKU cards use market currency.
+            rate = _number((report.get("conversion") or {}).get("rate"))
+            if rate > 0 and "uk" in rows_by_market:
+                rows_by_market["uk"] = [
+                    {**row, "net_sales": _number(row["net_sales"]) / rate} if _has_reported_metric([row], "net_sales") else row
+                    for row in rows_by_market["uk"]
+                ]
+            if not set(GLOBAL_COUNTRIES).issubset(markets):
+                return {"rows_by_market": rows_by_market}
+            rows = [row for row in report.get("skuwise_items_global", []) if not _is_total_row(row)]
+            totals = report.get("derived_totals_global") or {}
+            fees = {"advertising": totals.get("advertising_fees")}
+        else:
+            rows, totals, fees = fetch_current_ai_values_from_skuwisemonthly(user_id, country, period, preserve_cm2_margin=True)
+            rows_by_market = {country: rows} if rows else {}
+        return {"rows": rows, "totals": totals, "fee_totals": fees, "rows_by_market": rows_by_market}
+    except Exception:
+        logging.exception("Could not load previous-month Action Item comparisons")
+        return {}
+
+
+def _promo_rate_and_amount(live: dict[str, Any], net_sales: float) -> tuple[float, float]:
+    rebates = (live.get("totals") or {}).get("promotional_rebates")
+    if rebates is None:
+        rebates = (live.get("aligned_totals") or {}).get("promotional_rebates")
+    amount = abs(_number(rebates) if rebates is not None else _sum(live.get("rows") or [], "promotional_rebates"))
+    return (amount / net_sales * 100 if net_sales > 0 else 0.0), amount
+
+
+def _rate_reason(label: str, previous: float | None, current: float, threshold: float, period_label: str) -> str:
+    position = "at" if current == threshold else "above"
+    cutoff = f"{position} the {threshold:.2f}% threshold"
+    if previous is None:
+        return f"{label} is {cutoff}. No comparable data for {period_label}."
+    history = f"{label} was {previous:.2f}% in {period_label}."
+    if previous < threshold:
+        change = "reached" if current == threshold else "crossed"
+        return f"{history} It has {change} the {threshold:.2f}% threshold this month."
+    if current == threshold and previous > threshold:
+        return f"{history} It has fallen to the {threshold:.2f}% threshold."
+    trend = "higher" if round(current, 2) > round(previous, 2) else "lower" if round(current, 2) < round(previous, 2) else "unchanged"
+    return f"{history} It is {trend} this month and remains {cutoff}."
+
+
+def _product_key(row: dict[str, Any]) -> str:
+    sku = str(row.get("sku") or row.get("SKU") or "").strip().lower()
+    name = str(row.get("product_name") or row.get("Product Name") or "").strip().lower()
+    return f"sku:{sku}" if sku else f"product:{name}" if name else ""
+
+
+def _return_quantity_and_rate(row: dict[str, Any]) -> tuple[float, float, float]:
+    quantity = abs(_first_number(row, "return_rate_base_quantity", "quantity", "total_quantity"))
+    returns = abs(_first_number(row, "return_quantity", "returned_quantity"))
+    return quantity, returns, returns / quantity * 100.0 if quantity else 0.0
+
+
 def build_action_items(
     *,
     inventory: dict[str, Any],
@@ -1037,14 +1150,18 @@ def build_action_items(
     dispatch: dict[str, Any] | None = None,
     thresholds: dict[str, float] | None = None,
     observations: dict[str, float] | None = None,
+    previous_live: dict[str, Any] | None = None,
+    previous_inventory: dict[str, Any] | None = None,
+    previous_period: date | None = None,
 ) -> list[dict[str, Any]]:
     """Build the stable, UI-ready ActionItem contract from compact facts."""
     items: list[dict[str, Any]] = []
     thresholds = thresholds if thresholds is not None else DEFAULT_ACTION_ITEM_THRESHOLDS
     rows = live.get("rows") or []
-    totals = live.get("totals") or {}
-    aligned_totals = live.get("aligned_totals") or {}
-    fee_totals = live.get("fee_totals") or {}
+    previous_live = previous_live or {}
+    previous_rows = previous_live.get("rows") or []
+    previous_metrics = _get_action_item_source_metrics(previous_live)
+    previous_label = f"{previous_period:%B %Y}" if previous_period else "the previous month"
     symbol = (live.get("currency") or {}).get("symbol") or "$"
 
     dispatch = dispatch or {}
@@ -1052,15 +1169,15 @@ def build_action_items(
     if dispatch.get("loaded") and dispatch_product_count > 0:
         air_dispatch = _number(dispatch.get("air_dispatch"))
         sea_dispatch = _number(dispatch.get("sea_dispatch"))
+        aged_now = inventory.get("reported_aged_units")
         items.append({
             "id": "dispatch-required",
             "category": "Inventory & Dispatch",
             "priority": "Critical",
             "title": "Dispatch plan requires action",
             "reason": (
-                f"{dispatch_product_count} "
-                f"product{'s' if dispatch_product_count != 1 else ''} require "
-                "air or sea dispatch."
+                f"The current inventory snapshot has {aged_now:,.0f} units aged 181 days or more."
+                if aged_now is not None else "Review which shipments need to go by air or sea."
             ),
             "metrics": [
                 {"value": f"{air_dispatch:,.0f}", "label": "Air dispatch"},
@@ -1078,19 +1195,19 @@ def build_action_items(
         affected_average = _number(inventory.get("average_coverage_ratio"))
         affected_count = int(_number(inventory.get("high_alert_sku_count"))) or len(high_alert_items)
         threshold = _number(inventory.get("high_alert_threshold"))
+        prior_coverage_count = previous_inventory.get("high_alert_sku_count") if previous_inventory else None
         items.append({
             "id": "inventory-coverage-risk",
             "category": "Inventory & Dispatch",
             "priority": "Critical" if affected_average < 1 else "High",
             "title": "Inventory coverage needs action",
             "reason": (
-                f"{affected_count} "
-                f"{'SKUs are' if affected_count != 1 else 'SKU is'} at or below "
-                f"the {threshold:.0f}-month replenishment threshold."
+                f"{previous_label}: {prior_coverage_count:,} SKU{'s were' if prior_coverage_count != 1 else ' was'} at or below the replenishment threshold."
+                if prior_coverage_count is not None else f"Stock coverage needs review. No comparable data for {previous_label}."
             ),
             "metrics": [
-                {"value": f"{affected_average:.0f} mo", "label": "Affected avg"},
                 {"value": str(affected_count), "label": "Affected SKUs"},
+                {"value": f"{affected_average:.0f} mo", "label": "Affected avg"},
                 {"value": f"{threshold:.0f} mo", "label": "Threshold"},
             ],
             "action": "Plan replenishment",
@@ -1130,20 +1247,20 @@ def build_action_items(
         aged_percent_of_total = 0.0
 
     if liquidate_items and total_aged_units > 0:
+        aged_before = inventory.get("previous_aged_units")
         items.append({
             "id": "aged-inventory",
             "category": "Inventory & Dispatch",
             "priority": "High" if units_365_plus > 0 else "Medium",
             "title": "Aged inventory requires a clearance plan",
             "reason": (
-                f"{len(liquidate_items)} "
-                f"product{'s' if len(liquidate_items) != 1 else ''} "
-                "contain inventory aged 181 days or more."
+                f"{previous_label}: {aged_before:,.0f} inventory units were aged 181 days or more."
+                if aged_before is not None else f"Review older stock for clearance. No comparable data for {previous_label}."
             ),
             "metrics": [
                 {
                     "value": f"{aged_percent_of_total:.2f}%",
-                    "label": " of Total",
+                    "label": "% of inventory",
                 },
                 {
                     "value": f"{total_aged_units:,.0f}",
@@ -1235,12 +1352,15 @@ def build_action_items(
     ads_affected_products = list(dict.fromkeys(ads_affected_products))
 
     if ads_spend and tacos > 0 and tacos >= ads_tacos_threshold:
+        previous_tacos = None
+        if previous_metrics["net_sales"] > 0:
+            previous_tacos = previous_metrics["tacos"] or abs(previous_metrics["ads_spend"]) / previous_metrics["net_sales"] * 100
         items.append({
             "id": "ads-efficiency",
             "category": "Ads",
             "priority": "Critical" if tacos >= 25 else "High",
             "title": "Advertising efficiency needs attention",
-            "reason": f"TACoS is {tacos:.2f}%, so advertising is taking a high share of net sales.",
+            "reason": _rate_reason("TACoS", previous_tacos, tacos, ads_tacos_threshold, previous_label),
             "metrics": [
                 {"value": f"{tacos:.2f}%", "label": "TACoS"},
                 {"value": _money(abs(ads_spend), symbol), "label": "Ad spend"},
@@ -1253,11 +1373,7 @@ def build_action_items(
         })
 
     rebate_threshold = thresholds["promotional_rebate_percent"]
-    rebates = totals.get("promotional_rebates")
-    if rebates is None:
-        rebates = aligned_totals.get("promotional_rebates")
-    rebate_amount = abs(_number(rebates) if rebates is not None else _sum(rows, "promotional_rebates"))
-    portfolio_rebate_rate = rebate_amount / net_sales * 100 if net_sales > 0 else 0
+    portfolio_rebate_rate, rebate_amount = _promo_rate_and_amount(live, net_sales)
     high_rebate_rows = sorted(
         (row for row in rows if 0 < abs(_number(row.get("promotional_rebates_percentage")))
          and abs(_number(row.get("promotional_rebates_percentage"))) >= rebate_threshold),
@@ -1267,21 +1383,31 @@ def build_action_items(
     portfolio_rebate_triggered = portfolio_rebate_rate > 0 and portfolio_rebate_rate >= rebate_threshold
     if portfolio_rebate_triggered or high_rebate_rows:
         if portfolio_rebate_triggered:
-            reason = f"Promotional rebates are {portfolio_rebate_rate:.2f}% of total net sales."
+            previous_net_sales = previous_metrics["net_sales"]
+            previous_rate = _promo_rate_and_amount(previous_live, previous_net_sales)[0] if previous_net_sales > 0 else None
+            reason = _rate_reason("Promo rate", previous_rate, portfolio_rebate_rate, rebate_threshold, previous_label)
             metrics = [
-                {"value": _money(net_sales, symbol), "label": "Net sales"},
-                {"value": _money(rebate_amount, symbol), "label": "Promotional rebates"},
                 {"value": f"{portfolio_rebate_rate:.2f}%", "label": "Promo %"},
+                {"value": _money(rebate_amount, symbol), "label": "Promotional rebates"},
+                {"value": _money(net_sales, symbol), "label": "Net sales"},
             ]
         else:
             top = high_rebate_rows[0]
             product_name = str(top.get("product_name") or top.get("Product Name") or top.get("sku") or "A product")
             rate = abs(_number(top["promotional_rebates_percentage"]))
-            reason = f"{product_name} has promotional rebates of {rate:.2f}% of net sales."
+            key = _product_key(top)
+            prior_product = next((row for row in previous_rows if key and _product_key(row) == key), None)
+            previous_rate = None
+            if prior_product:
+                if _has_reported_metric([prior_product], "promotional_rebates_percentage"):
+                    previous_rate = abs(_number(prior_product.get("promotional_rebates_percentage")))
+                elif _number(prior_product.get("net_sales")) > 0 and _has_reported_metric([prior_product], "promotional_rebates"):
+                    previous_rate = _promo_rate_and_amount({"totals": prior_product}, _number(prior_product["net_sales"]))[0]
+            reason = _rate_reason(f"{product_name}'s promo rate", previous_rate, rate, rebate_threshold, previous_label)
             metrics = [
-                {"value": _money(abs(_number(top.get("net_sales"))), symbol), "label": "Net sales"},
                 {"value": f"{rate:.2f}%", "label": "Promo %"},
                 {"value": product_name, "label": "Product"},
+                {"value": _money(abs(_number(top.get("net_sales"))), symbol), "label": "Net sales"},
             ]
         items.append({
             "id": "promotional-rebates",
@@ -1299,65 +1425,48 @@ def build_action_items(
             )),
         })
 
-    negative_profit = sorted(
-        [row for row in rows if _number(row.get("cm2_profit")) < 0],
-        key=lambda row: _number(row.get("cm2_profit")),
+    cm2_threshold = thresholds.get("cm2_margin_percent", DEFAULT_ACTION_ITEM_THRESHOLDS["cm2_margin_percent"])
+    cm2_rows = [(row, margin) for row in rows if (margin := _cm2_margin(row)) is not None]
+    if observations is not None and cm2_rows and len(cm2_rows) == len(rows):
+        observations["negative-profit-skus"] = min(margin for _, margin in cm2_rows)
+
+    below_cm2_threshold = sorted(
+        ((row, margin) for row, margin in cm2_rows if margin < cm2_threshold),
+        key=lambda item: item[1],
     )
-
-    if negative_profit:
-        total_loss = abs(
-            sum(
-                _number(row.get("cm2_profit"))
-                for row in negative_profit
-            )
-        )
-
-        # negative_profit is sorted from most negative CM2 to least negative.
-        # Therefore the first row is the worst CM2 product.
-        worst_product = negative_profit[0]
+    if below_cm2_threshold:
+        total_loss = -sum(min(0, _first_number(row, "cm2_profit", "total_cm2_profit")) for row, _ in below_cm2_threshold)
+        worst_product, lowest_margin = below_cm2_threshold[0]
+        previous_margins = [margin for row in previous_rows if (margin := _cm2_margin(row)) is not None]
+        previous_count = sum(margin < cm2_threshold for margin in previous_margins)
+        cutoff = f"{cm2_threshold:g}%"
 
         items.append({
             "id": "negative-profit-skus",
             "category": "Finance",
-            "priority": (
-                "High"
-                if len(negative_profit) >= 5 or total_loss >= 1000
-                else "Medium"
-            ),
-            "title": "Negative-CM2 SKUs",
+            "priority": "High" if len(below_cm2_threshold) >= 5 or total_loss >= 1000 else "Medium",
+            "title": f"SKUs below {cutoff} CM2 margin",
             "reason": (
-                f"{len(negative_profit)} "
-                f"SKU{'s are' if len(negative_profit) != 1 else ' is'} "
-                "currently below zero CM2 profit."
+                f"{previous_label}: {previous_count:,} SKU{'s' if previous_count != 1 else ''} below {cutoff} CM2 margin."
+                if previous_margins else f"No comparable CM2 margin data for {previous_label}."
             ),
             "metrics": [
+                {"value": str(len(below_cm2_threshold)), "label": "SKUs"},
+                {"value": f"{lowest_margin:.2f}%", "label": "Lowest CM2 margin"} if cm2_threshold else
+                {"value": _money(total_loss, symbol), "label": "Total loss"},
                 {
-                    "value": str(len(negative_profit)),
-                    "label": "SKUs",
-                },
-                {
-                    "value": _money(total_loss, symbol),
-                    "label": "Total loss",
-                },
-                {
-                    "value": str(
-                        worst_product.get("product_name")
-                        or worst_product.get("Product Name")
-                        or "—"
-                    ),
+                    "value": str(worst_product.get("product_name") or worst_product.get("Product Name") or "—"),
                     "label": "Lowest CM2 Product",
                 },
             ],
             "action": "Reprice / pause",
-            "affected_skus": [
-                str(row.get("sku"))
-                for row in negative_profit
-                if row.get("sku")
-            ],
+            "triggerThresholds": {"negative-profit-skus": cm2_threshold},
+            "affected_skus": list(dict.fromkeys(
+                sku for row, _ in below_cm2_threshold if (sku := str(row.get("sku") or row.get("SKU") or "").strip())
+            )),
             "affected_products": list(dict.fromkeys(
-                str(row.get("product_name") or row.get("Product Name") or "").strip()
-                for row in negative_profit
-                if str(row.get("product_name") or row.get("Product Name") or "").strip()
+                name for row, _ in below_cm2_threshold if not str(row.get("sku") or row.get("SKU") or "").strip()
+                and (name := str(row.get("product_name") or row.get("Product Name") or "").strip())
             )),
         })
     return_rows: list[tuple[dict[str, Any], float, float, float]] = []
@@ -1365,25 +1474,7 @@ def build_action_items(
     highest_return_rate = 0.0
 
     for row in rows:
-        quantity = abs(
-            _first_number(
-                row,
-                "return_rate_base_quantity",
-                "quantity",
-                "total_quantity",
-            )
-        )
-
-        returns = abs(
-            _first_number(
-                row,
-                "return_quantity",
-                "returned_quantity",
-            )
-        )
-
-        rate = returns / quantity * 100.0 if quantity else 0.0
-
+        quantity, returns, rate = _return_quantity_and_rate(row)
         highest_return_rate = max(highest_return_rate, rate)
         if rate > return_threshold:
             return_rows.append((row, returns, rate, quantity))
@@ -1402,25 +1493,34 @@ def build_action_items(
             if return_quantity_base
             else 0.0
         )
+        prior_returns = [
+            _return_quantity_and_rate(row) for row in previous_rows
+            if _has_reported_metric([row], "return_quantity", "returned_quantity")
+        ]
+        prior_breaches = [(units, returns) for units, returns, rate in prior_returns if rate > return_threshold]
+        if prior_breaches:
+            prior_rate = sum(returns for _, returns in prior_breaches) / sum(units for units, _ in prior_breaches) * 100
+            prior_count = len(prior_breaches)
+            reason = (
+                f"{previous_label}: {prior_count:,} product{'s' if prior_count != 1 else ''} exceeded the "
+                f"{return_threshold:.2f}% threshold, with a combined return rate of {prior_rate:.2f}%."
+            )
+        elif any(units > 0 for units, _, _ in prior_returns):
+            reason = f"No products exceeded the {return_threshold:.2f}% return-rate threshold in {previous_label}."
+        else:
+            reason = f"Product returns exceed the {return_threshold:.2f}% threshold. No comparable data for {previous_label}."
 
         items.append({
             "id": "high-return-rate",
             "category": "Returns",
             "priority": "High" if aggregate_return_rate >= 5 else "Medium",
             "title": "Product returns",
-            "reason": (
-                f"{product_count} "
-                f"product{'s are' if product_count != 1 else ' is'} "
-                f"above the {return_threshold:.2f}% return-rate threshold."
-            ),
+            "reason": reason,
             "metrics": [
+                {"value": f"{aggregate_return_rate:.2f}%", "label": "Return rate"},
                 {
                     "value": str(product_count),
                     "label": "Products",
-                },
-                {
-                    "value": f"{aggregate_return_rate:.2f}%",
-                    "label": "Return rate",
                 },
                 {
                     "value": f"{return_quantity_sum:,.0f}",
@@ -1497,18 +1597,18 @@ def _build_charge_actions(current, previous, symbol, previous_period):
             "category": "Finance",
             "priority": "Medium",
             "title": f"{label} increased",
-            "reason": f"{increase:.2f}% higher than in {previous_period:%B %Y}.",
+            "reason": f"{label} were {_money(before, symbol)} in {previous_period:%B %Y}. The increase exceeds the {threshold:.0f}% threshold.",
             "metrics": [
-                {"value": _money(before, symbol), "label": "Previous month"},
-                {"value": _money(now, symbol), "label": "Current month"},
                 {"value": f"+{increase:.2f}%", "label": "Increase"},
+                {"value": _money(now, symbol), "label": "Current month"},
+                {"value": _money(before * (1 + threshold / 100), symbol), "label": "Alert limit"},
             ],
             "action": "Review P&L",
         })
     return items
 
 
-def _load_new_sku_actions(user_id, country, month, year, live_rows):
+def _load_new_sku_actions(user_id, country, month, year, live_rows, previous_rows_by_market, previous_period):
     try:
         pending = detect_stocked_amazon_skus(db.engine, user_id, month, year, include_stock=True)
     except SQLAlchemyError:
@@ -1534,12 +1634,24 @@ def _load_new_sku_actions(user_id, country, month, year, live_rows):
             if str(row.get("sku") or "").strip().upper() in stock_by_sku
         )
         symbol = {"uk": "£", "ca": "CA$"}.get(market, "$")
+        prior_rows = previous_rows_by_market.get(market, [])
+        prior_sku_sales = [
+            _number(row.get("net_sales")) for row in prior_rows
+            if str(row.get("sku") or "").strip().upper() in stock_by_sku
+            and _has_reported_metric([row], "net_sales")
+        ]
+        prior_label = f"{previous_period:%B %Y}"
+        reason = "Add the product name and landing cost for these SKUs."
+        if prior_sku_sales:
+            reason = f"These SKUs had {_money(sum(prior_sku_sales), symbol)} in recorded net sales in {prior_label}. {reason}"
+        elif prior_rows:
+            reason = f"No net sales were recorded for these SKUs in {prior_label}. {reason}"
         items.append({
             "id": f"new-skus-{market}-{sha256(json.dumps(skus).encode()).hexdigest()[:16]}",
             "category": "Inventory & Dispatch",
             "priority": "High",
             "title": f"New SKUs need details in {market.upper()}",
-            "reason": "Add the product name and landing cost for newly stocked Amazon SKUs.",
+            "reason": reason,
             "metrics": [
                 {"value": f"{len(skus):,}", "label": "New SKUs"},
                 {"value": f"{sum(stock_by_sku.values()):,.0f}", "label": "In Stock"},
@@ -1567,6 +1679,8 @@ def get_dashboard_action_items(
         raise ValueError("country_key must be one of: uk, us, ca, global")
 
     normalized_month = month_name[_month_number(month)].lower()
+    period = date(int(year), _month_number(normalized_month), 1)
+    previous_period = period - timedelta(days=1)
     inventory = _load_inventory_facts(
         user_id=str(user_id),
         country=normalized_country,
@@ -1587,8 +1701,12 @@ def get_dashboard_action_items(
         month=normalized_month,
         year=int(year),
     )
+    previous_live = _load_previous_action_financials(int(user_id), normalized_country, previous_period) if (
+        not inventory_summary_only and live.get("loaded")
+    ) else {}
     new_sku_actions = [] if inventory_summary_only else _load_new_sku_actions(
-        int(user_id), normalized_country, normalized_month, int(year), live.get("rows") or []
+        int(user_id), normalized_country, normalized_month, int(year), live.get("rows") or [],
+        previous_live.get("rows_by_market") or {}, previous_period,
     )
     if (
         not inventory.get("loaded")
@@ -1601,6 +1719,16 @@ def get_dashboard_action_items(
     thresholds = DEFAULT_ACTION_ITEM_THRESHOLDS if inventory_summary_only else get_action_item_thresholds(
         int(user_id), normalized_country
     )
+    previous_inventory = None
+    country_count = len(GLOBAL_COUNTRIES) if normalized_country == "global" else 1
+    if not inventory_summary_only and inventory.get("high_alert_items"):
+        prior_snapshot = _load_inventory_facts(
+            user_id=str(user_id), country=normalized_country,
+            month=month_name[previous_period.month].lower(), year=previous_period.year,
+            include_age_history=False,
+        )
+        if len(prior_snapshot.get("current_countries") or []) == country_count:
+            previous_inventory = prior_snapshot
     observations: dict[str, float] = {}
     items = build_action_items(
         inventory=inventory,
@@ -1608,10 +1736,12 @@ def get_dashboard_action_items(
         dispatch=dispatch,
         thresholds=thresholds,
         observations=observations,
+        previous_live=previous_live,
+        previous_inventory=previous_inventory,
+        previous_period=previous_period,
     )
     items.extend(new_sku_actions or [])
     verified_action_ids = []
-    country_count = len(GLOBAL_COUNTRIES) if normalized_country == "global" else 1
     inventory_complete = len(inventory.get("current_countries") or []) == country_count
     if dispatch.get("complete"):
         verified_action_ids.append("dispatch-required")
@@ -1634,7 +1764,7 @@ def get_dashboard_action_items(
             rows, "promotional_rebates", "promotional_rebates_percentage"
         ):
             verified_action_ids.append("promotional-rebates")
-        if rows and all(_has_reported_metric([row], "cm2_profit") for row in rows):
+        if "negative-profit-skus" in observations:
             verified_action_ids.append("negative-profit-skus")
         if rows and all(
             _has_reported_metric([row], "return_quantity", "returned_quantity")
@@ -1643,8 +1773,6 @@ def get_dashboard_action_items(
         ):
             verified_action_ids.append("high-return-rate")
     if not inventory_summary_only:
-        period = date(int(year), _month_number(normalized_month), 1)
-        previous_period = period - timedelta(days=1)
         try:
             current_charges = _load_monthly_charge_totals(int(user_id), normalized_country, period)
             previous_charges = _load_monthly_charge_totals(int(user_id), normalized_country, previous_period)

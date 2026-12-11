@@ -16,6 +16,9 @@ export type UserData = {
   annual_sales_range?: string;
   onboarding_complete?: boolean;
   is_member?: boolean;
+  member_id?: number | null;
+  country_access?: Record<string, string[]>;
+  modules?: string[];
   homeCurrency?: string;
   target_sales?: number;
 

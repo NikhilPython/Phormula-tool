@@ -14,6 +14,7 @@ import GroupedCollapsibleTable from "@/components/ui/table/GroupedCollapsibleTab
 import ActionDiagnosisPanel from "@/components/dashboard/ActionDiagnosisPanel";
 
 import { fmtInt } from "@/lib/dashboard/format";
+import { CM2_MARGIN_ACTION_ID, getCm2MarginThreshold } from "@/lib/dashboard/actionThresholds";
 
 import {
 
@@ -59,7 +60,7 @@ const ACTION_FILTER_LABELS: Record<string, string> = {
 
     "high-return-rate": "Product Returns",
 
-    "negative-profit-skus": "Negative CM2",
+    [CM2_MARGIN_ACTION_ID]: "CM2 Margin",
 
     "promotional-rebates": "Promotional Rebates",
 
@@ -516,6 +517,7 @@ export default function DashboardProductwisePnlSection({
     };
 
     const actionItemId = String(searchParams.get("actionItem") || "").trim();
+    const cm2MarginThreshold = getCm2MarginThreshold(searchParams.get("cm2MarginThreshold"));
 
     const actionFilterSkus = React.useMemo(
 
@@ -965,39 +967,40 @@ export default function DashboardProductwisePnlSection({
                 })),
             };
         }
-        if (actionItemId === "negative-profit-skus") {
-            const enriched = rows.map((row) => ({
-                row,
-                cm2: firstActionNumber(row, ["cm2_profit", "total_cm2_profit"]),
-                netSales: Math.abs(firstActionNumber(row, ["net_sales", "sales"])),
-                adsSpend: adsSpendFor(row),
-            }));
-            const negativeRows = enriched.filter((item) => item.cm2 < 0);
-            const ranked = [...negativeRows].sort((a, b) => a.cm2 - b.cm2);
-            const totalLoss = Math.abs(negativeRows.reduce((sum, item) => sum + item.cm2, 0));
-            const affectedSales = negativeRows.reduce((sum, item) => sum + item.netSales, 0);
-            const affectedAds = negativeRows.reduce((sum, item) => sum + item.adsSpend, 0);
+        if (actionItemId === CM2_MARGIN_ACTION_ID) {
+            const affected = rows.map((row) => {
+                const cm2 = getOptionalSummaryNumber(row, ["cm2_profit", "total_cm2_profit"]);
+                const netSales = firstActionNumber(row, ["net_sales", "sales"]);
+                const margin = getOptionalSummaryNumber(row, ["cm2_profit_per"]) ?? (cm2 !== null && netSales ? (cm2 / netSales) * 100 : null);
+                return { row, cm2, margin, netSales: Math.abs(netSales), adsSpend: adsSpendFor(row) };
+            });
+            const ranked = affected.flatMap((item) => item.margin === null ? [] : [{ ...item, margin: item.margin }])
+                .sort((a, b) => a.margin - b.margin);
+            const totalLoss = -affected.reduce((sum, item) => sum + Math.min(item.cm2 ?? 0, 0), 0);
+            const affectedSales = affected.reduce((sum, item) => sum + item.netSales, 0);
+            const affectedAds = affected.reduce((sum, item) => sum + item.adsSpend, 0);
             const worst = ranked[0];
+            const cutoff = `${cm2MarginThreshold}%`;
             return {
-                title: "Negative CM2 requires margin review",
-                description: "Products currently below zero CM2 profit.",
+                title: "Review CM2 margins",
+                description: `Products flagged below the ${cutoff} minimum CM2 margin.`,
                 metrics: [
-                    { label: "Affected SKUs", value: negativeRows.length.toLocaleString() },
-                    { label: "Total CM2 loss", value: money(totalLoss) },
-                    ...(worst ? [{ label: "Lowest CM2", value: `-${money(Math.abs(worst.cm2))}`, helper: productName(worst.row) }] : []),
+                    { label: "Affected SKUs", value: affected.length.toLocaleString() },
+                    ...(worst ? [{ label: "Lowest CM2 margin", value: `${worst.margin.toFixed(2)}%`, helper: productName(worst.row) }] : []),
+                    ...(totalLoss > 0 ? [{ label: "Total CM2 loss", value: money(totalLoss) }] : []),
                     { label: "Affected net sales", value: money(affectedSales) },
                     { label: "Ad spend", value: money(affectedAds) },
                 ],
                 whyItMatters:
-                    "These products are below zero CM2 after the costs included in the product-level calculation, so continuing the same economics can deepen the loss.",
+                    "These products contribute a smaller share of net sales to CM2 than your margin target calls for.",
                 recommendedAction: worst
                     ? `Start with ${productName(worst.row)}. Review selling price, COGS, Amazon fees, promotions and advertising before deciding whether to reprice, reduce spend or pause.`
                     : "Review price, COGS, Amazon fees, promotions and advertising for the affected SKUs.",
-                triggerRule: "Product CM2 Profit < 0.",
-                riskTitle: "Largest CM2 losses",
+                triggerRule: `Product CM2 Profit % < ${cutoff}.`,
+                riskTitle: "Lowest CM2 margins",
                 riskItems: ranked.slice(0, 3).map((item) => ({
                     name: productName(item.row),
-                    detail: `-${money(Math.abs(item.cm2))}`,
+                    detail: `${item.margin.toFixed(2)}%`,
                     secondary: `Net sales ${money(item.netSales)} • Ads ${money(item.adsSpend)}`,
                 })),
             };
@@ -1091,6 +1094,7 @@ export default function DashboardProductwisePnlSection({
     }, [
         actionFilteredProductwiseRows,
         actionItemId,
+        cm2MarginThreshold,
         currencySymbol,
         isActionSkuFilterActive,
     ]);
@@ -1103,6 +1107,7 @@ export default function DashboardProductwisePnlSection({
 
         nextParams.delete("skus");
         nextParams.delete("products");
+        nextParams.delete("cm2MarginThreshold");
 
 
 

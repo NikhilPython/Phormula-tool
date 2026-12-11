@@ -6,10 +6,13 @@ import { useParams, useRouter } from "next/navigation";
 import Loader from "@/components/loader/Loader";
 import PageBreadcrumb from "../common/PageBreadCrumb";
 import type { ActionStatus } from "@/lib/dashboard/actionLifecycle";
+import { useTeamAssignments } from "@/components/context/TeamAssignmentsContext";
+import { addCm2ThresholdParam, assignmentStatusStyle, formatAssignmentDate, isAssignmentVisibleInDashboard, matchesAssignment, updateMemberAssignment, type AssignmentScope, type TeamAssignment } from "@/lib/dashboard/teamAssignments";
+import AssignActionItemDialog from "./AssignActionItemDialog";
 import { actionItemPriorityStyles } from "./actionItemPriorityStyles";
 
 export type ActionItemPriority = "Critical" | "High" | "Medium" | "Opportunity";
-export type ActionItemCategory = "Inventory & Dispatch" | "Ads" | "Finance" | "Returns";
+export type ActionItemCategory = "Inventory & Dispatch" | "Ads" | "Finance" | "Returns" | "Custom";
 
 export type DashboardActionItem = {
   id: string;
@@ -22,6 +25,7 @@ export type DashboardActionItem = {
   status?: ActionStatus;
   statusUpdatedAt?: number;
   triggerThresholds?: Record<string, number>;
+  reconciliationObservations?: Record<string, number>;
   actionHref?: string;
   affected_skus?: string[];
   affected_products?: string[];
@@ -29,7 +33,6 @@ export type DashboardActionItem = {
   sea_dispatch_sku_count?: number;
 };
 
-type Category = ActionItemCategory;
 type ActionItem = DashboardActionItem;
 
 type IconName =
@@ -1617,18 +1620,37 @@ function MetricFlipCard({
 }
 
 
+const actionMetricDisplayOrder = new Map([
+  ["Products", 0],
+  ["SKUs", 0],
+  ["Affected SKUs", 0],
+  ["New SKUs", 0],
+  ["Sea dispatch", 1],
+  ["Air dispatch", 2],
+]);
+
+const actionItemViews = ["Action Items", "Action Taken", "Action Resolved", "Action Assigned"] as const;
+
 function ActionItemsView({
   items,
   resolvedItems,
   onActionTaken,
+  assignmentScope,
+  settingsLink,
 }: {
   items: DashboardActionItem[];
   resolvedItems: DashboardActionItem[];
   onActionTaken?: (item: DashboardActionItem, taken: boolean) => void;
+  assignmentScope?: AssignmentScope;
+  settingsLink?: React.ReactNode;
 }) {
   const router = useRouter();
   const params = useParams();
-  const [category, setCategory] = useState<"All" | Category | ActionStatus>("All");
+  const [view, setView] = useState<(typeof actionItemViews)[number]>("Action Items");
+  const { role, assignments, openAssignment, refresh, saveAssignment, error: assignmentError } = useTeamAssignments();
+  const [assignmentDialog, setAssignmentDialog] = useState<{ item?: DashboardActionItem; existing?: TeamAssignment } | null>(null);
+  const [savingAssignmentId, setSavingAssignmentId] = useState<string | null>(null);
+  const [updateError, setUpdateError] = useState("");
   const getRouteParam = (value: string | string[] | undefined) =>
     Array.isArray(value) ? value[0] ?? "" : value ?? "";
 
@@ -1651,6 +1673,7 @@ function ActionItemsView({
 
     const actionSearch = new URLSearchParams();
     actionSearch.set("actionItem", item.id);
+    addCm2ThresholdParam(actionSearch, item);
 
     const affectedSkus = Array.from(
       new Set(
@@ -1752,72 +1775,132 @@ function ActionItemsView({
     event.preventDefault();
     handleActionClick(item);
   };
-  const actionItems = useMemo(
-    () => items.filter((item) => item.id !== "amazon-fee-pressure"),
-    [items]
+  const scopedAssignments = assignmentScope ? assignments.filter((assignment) => isAssignmentVisibleInDashboard(assignment, assignmentScope)) : [];
+  const activeAssignments = scopedAssignments.filter(({ status }) => status !== "Resolved");
+  const findAssignment = (item: DashboardActionItem) => assignmentScope && activeAssignments.find(
+    (assignment) => matchesAssignment(assignment, item, assignmentScope)
   );
-  const visible = useMemo(() => {
-    if (category === "Action Resolved") return resolvedItems;
-    if (category === "Action Taken") return actionItems.filter((item) => item.status === category);
-    return actionItems.filter((item) => category === "All" || item.category === category);
-  }, [actionItems, category, resolvedItems]);
+  const actionItems = items.filter((item) => item.id !== "amazon-fee-pressure").map((item) => {
+    const assignment = findAssignment(item);
+    return { item, assignment, status: assignment ? assignment.status : item.status };
+  });
+  for (const assignment of activeAssignments) {
+    if (!actionItems.some((row) => row.assignment?.id === assignment.id)) {
+      actionItems.push({ item: assignment.item, assignment, status: assignment.status });
+    }
+  }
+  const sharedResolved = scopedAssignments.filter(({ status }) => status === "Resolved").map(
+    (assignment) => ({ item: assignment.item, assignment, status: "Action Resolved" as const })
+  );
+  const resolved = [...sharedResolved, ...resolvedItems.filter((item) => !scopedAssignments.some(
+    (assignment) => assignmentScope && matchesAssignment(assignment, item, assignmentScope)
+  )).map((item) => ({ item, assignment: undefined, status: "Action Resolved" as const }))];
+  const taken = actionItems.filter(({ status }) => status === "Action Taken");
+  const sent = [...actionItems.filter(({ assignment }) => assignment), ...sharedResolved];
+  const assignmentOrder = ({ assignment }: { assignment?: TeamAssignment }) => {
+    if (role === "owner") return Number(Boolean(assignment));
+    if (role === "member") return Number(!assignment?.can_act);
+    return 0;
+  };
+  const itemsByView = {
+    "Action Items": actionItems,
+    "Action Taken": taken,
+    "Action Resolved": resolved,
+    "Action Assigned": sent,
+  };
+  const visible = [...itemsByView[view]].sort((a, b) => assignmentOrder(a) - assignmentOrder(b));
+  const showAssignmentPeople = role === "owner" && view === "Action Assigned";
+  const countLabel = {
+    "Action Items": `${actionItems.length} active · ${taken.length} taken`,
+    "Action Taken": `${taken.length} taken`,
+    "Action Resolved": `${resolved.length} resolved`,
+    "Action Assigned": `${sent.length} sent`,
+  }[view];
 
-  const filters: { label: "All" | Category | ActionStatus; icon: IconName }[] = [
-    { label: "All", icon: "clipboard" },
-    { label: "Inventory & Dispatch", icon: "box" },
-    { label: "Ads", icon: "megaphone" },
-    { label: "Finance", icon: "coin" },
-    { label: "Returns", icon: "box" },
-    { label: "Action Taken", icon: "check" },
-    { label: "Action Resolved", icon: "check" },
-  ];
+  async function takeAssignedItem(assignmentId: string) {
+    setSavingAssignmentId(assignmentId);
+    setUpdateError("");
+    try {
+      const { assignment } = await updateMemberAssignment(assignmentId, "take");
+      saveAssignment(assignment);
+    } catch (error) {
+      setUpdateError(error instanceof Error ? error.message : "Could not mark this action taken.");
+    } finally {
+      setSavingAssignmentId(null);
+    }
+  }
 
   return <div className="w-full space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex flex-wrap gap-2">
-        {filters.map((filter) => <button
-          key={filter.label}
-          onClick={() => setCategory(filter.label)}
-          className={`inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-[12px] font-medium transition ${category === filter.label ? "border-green-500 bg-[#EDF8F5] text-[#087D68]" : "border-[#DDE5E8] bg-white text-[#263750] hover:border-[#AFC9C3]"}`}
+      <div role="group" aria-label="Action item status filter" className="flex flex-wrap gap-2">
+        {actionItemViews.map((filter) => <button
+          key={filter}
+          type="button"
+          aria-pressed={view === filter}
+          onClick={() => setView(filter)}
+          className={`inline-flex h-9 items-center rounded-lg border px-3 text-[12px] font-medium transition ${view === filter ? "border-green-500 bg-[#EDF8F5] text-[#087D68]" : "border-[#DDE5E8] bg-white text-[#263750] hover:border-[#AFC9C3]"}`}
         >
-          <Icon name={filter.icon} className="h-4 w-4" />{filter.label}
+          {filter}
         </button>)}
       </div>
-      <div className="flex items-center gap-2 text-[11px] font-medium text-[#6B7A90]">
-        {category === "Action Resolved" ? (
-          <span>{resolvedItems.length} resolved</span>
-        ) : (
-          <span>{actionItems.length} active · {actionItems.filter((item) => item.status === "Action Taken").length} taken</span>
-        )}
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2 text-[11px] font-medium text-[#6B7A90]">
+        <span>{countLabel}</span>
+        {settingsLink}
+        {role === "owner" && assignmentScope && <button type="button" onClick={() => setAssignmentDialog({})}
+          className="inline-flex h-9 items-center rounded-lg border border-[#BBD7D0] bg-white px-3 text-xs font-semibold text-[#087D68] hover:bg-[#EDF8F5]">
+          New action item
+        </button>}
       </div>
     </div>
+
+    {assignmentError && assignmentScope && <p role="status" className="text-xs text-[#7B514B]">
+      Could not load team assignments. <button type="button" onClick={() => void refresh()} className="underline">Try again</button>
+    </p>}
+    {updateError && <p role="alert" className="text-xs text-[#7B514B]">{updateError}</p>}
 
     {visible.length === 0 ? <div className="rounded-xl border border-dashed border-[#CFE0DC] bg-[#F8FCFB] px-6 py-14 text-center">
       <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-[#E8F6F2] text-green-500"><Icon name="check" className="h-5 w-5" /></div>
       <p className="font-semibold text-[#17304F]">No action items in this view</p>
-      <p className="mt-1 text-sm text-[#728096]">Only data-backed signals are shown here.</p>
     </div> : <div className="overflow-hidden rounded-xl border border-[#DDE5E8] bg-white shadow-[0_1px_2px_rgba(16,35,58,0.03)]">
       <div className="divide-y divide-[#E7ECEF]">
-        {visible.map((item) => <div key={item.id} className="grid items-center gap-3 px-4 py-3 text-[12px] lg:grid-cols-[92px_minmax(240px,1fr)_minmax(260px,320px)_145px_28px]">
-          <span className={`inline-flex w-fit min-w-[78px] justify-center rounded border px-2 py-1 text-[10px] font-semibold ${actionItemPriorityStyles[item.priority].badge}`}>{item.priority}</span>
+        {visible.map(({ item, assignment, status }) => {
+          const ownAssignment = role === "member" && assignment?.can_act;
+          const canNavigate = role === "owner" || ownAssignment;
+          const canAssign = assignmentScope && (assignment?.country ?? assignmentScope.country).toLowerCase() !== "global" &&
+            (assignment ? assignment.can_reassign : role === "owner" || role === "member");
+          const custom = item.category === "Custom";
+          return <div key={assignment?.id ?? item.id} className="grid items-center gap-3 px-4 py-3 text-[12px] lg:grid-cols-[92px_minmax(200px,1fr)_minmax(240px,320px)_145px_56px]">
+          <span className={`inline-flex w-fit min-w-[78px] justify-center rounded border px-2 py-1 text-[10px] font-semibold ${custom ? "border-slate-200 bg-slate-50 text-slate-600" : actionItemPriorityStyles[item.priority].badge}`}>{custom ? "Custom" : item.priority}</span>
 
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="font-semibold text-[#1B2D49]">{item.title}</span>
-              {item.status && <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${item.status === "Action Resolved" ? "bg-emerald-50 text-emerald-700" : "bg-sky-50 text-sky-700"}`}>{item.status}</span>}
+              {assignment ? <button type="button" title="Open assignment details" onClick={() => openAssignment(assignment.id)} className={`rounded-full px-2 py-0.5 text-[10px] font-medium hover:underline ${assignmentStatusStyle[assignment.status]}`}>
+                {!showAssignmentPeople && `${assignment.member_name} · `}{assignment.status}
+              </button> : status && <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${status === "Action Resolved" ? "bg-emerald-50 text-emerald-700" : "bg-sky-50 text-sky-700"}`}>{status}</span>}
             </div>
-            <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-[#65758B]">{item.status === "Action Resolved" ? "Latest data confirms the issue is cleared." : item.reason}</p>
+            <p className="mt-1 line-clamp-2 whitespace-pre-line break-words text-[11px] leading-4 text-[#65758B]">{status === "Action Resolved" && !custom ? "Latest data confirms the issue is cleared." : item.reason}</p>
+            {assignment && showAssignmentPeople && <p className="mt-1 break-words text-[11px] text-[#354760]">
+              <span className="sr-only">Assigned by </span><strong>{assignment.assigned_by_name || "Account owner"}</strong>{" "}
+              <span aria-hidden="true">→</span><span className="sr-only">to</span>{" "}<strong>{assignment.member_name}</strong>
+            </p>}
+            {assignment && <p className="mt-1 text-[10px] text-[#65758B]">{custom && `${assignment.country.toUpperCase()} · `}Assigned <time dateTime={assignment.assigned_at}>{formatAssignmentDate(assignment.assigned_at)}</time></p>}
           </div>
 
-          {item.status !== "Action Resolved" && <>
-          <div className={`grid gap-2 rounded-lg bg-[#FAFBFC] px-2 py-2 ${item.metrics.length > 3 ? "grid-cols-4" : "grid-cols-3"}`}>
-            {item.metrics.map((metric) => <div key={metric.label} className="min-w-0 text-center">
+          {status !== "Action Resolved" && <>
+          {custom ? <span className="hidden lg:block" /> : <div className={`grid gap-2 rounded-lg bg-[#FAFBFC] px-2 py-2 ${item.metrics.length > 3 ? "grid-cols-4" : "grid-cols-3"}`}>
+            {[...item.metrics].sort((a, b) =>
+              (actionMetricDisplayOrder.get(a.label) ?? 3) - (actionMetricDisplayOrder.get(b.label) ?? 3)
+            ).map((metric) => <div key={metric.label} className="min-w-0 text-center">
               <div className="truncate font-semibold text-[#1B2D49]" title={metric.value}>{metric.value}</div>
               <div className="mt-0.5 truncate text-[9px] text-[#74839A]" title={metric.label}>{metric.label}</div>
             </div>)}
-          </div>
+          </div>}
 
-          {(() => {
+          {canNavigate && custom && assignment ? <button type="button" onClick={() => openAssignment(assignment.id)}
+            className="inline-flex min-h-8 items-center justify-center rounded-md border border-[#9FD1C6] bg-[#F8FCFB] px-2 text-[10px] font-semibold text-[#07836C] hover:bg-[#EDF8F5]">
+            {role === "owner" && status === "Action Taken" ? "Review and resolve" : "View details"}
+          </button> : canNavigate ? (() => {
             const href = getActionHref(item);
 
             return href ? (
@@ -1834,19 +1917,39 @@ function ActionItemsView({
                 {item.action}
               </span>
             );
-          })()}
+          })() : <span className="hidden lg:block" />}
 
-          <input
-            aria-label={`Mark action taken for ${item.title}`}
-            type="checkbox"
-            checked={item.status === "Action Taken"}
-            onChange={(event) => onActionTaken?.(item, event.target.checked)}
-            className="h-4 w-4 rounded border-[#BFCBD5] accent-green-500"
-          />
+          {(canNavigate || canAssign) && <div className="flex items-center justify-end gap-2">
+            {((role === "owner" && !assignment) || ownAssignment) && <input
+              aria-label={`Mark action taken for ${item.title}`}
+              type="checkbox"
+              checked={status === "Action Taken"}
+              disabled={!!ownAssignment && (status !== "Pending" || savingAssignmentId !== null)}
+              onChange={(event) => {
+                if (ownAssignment && assignment) void takeAssignedItem(assignment.id);
+                else onActionTaken?.(item, event.target.checked);
+              }}
+              className="h-4 w-4 rounded border-[#BFCBD5] accent-green-500"
+            />}
+            {canAssign && <button type="button"
+              aria-label={assignment ? `Reassign ${item.title}` : `Send for ${item.title}`}
+              title={assignment ? "Reassign action item" : "Send action item"}
+              onClick={() => setAssignmentDialog({ item, existing: assignment })}
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[#BBD7D0] text-[#087D68] hover:bg-[#EDF8F5]">
+              <Icon name="chevron" className="h-4 w-4 -rotate-90" />
+            </button>}
+          </div>}
           </>}
-        </div>)}
+        </div>; })}
       </div>
     </div>}
+    {assignmentDialog && assignmentScope && <AssignActionItemDialog
+      item={assignmentDialog.item}
+      scope={{ ...assignmentScope, country: assignmentDialog.existing?.country ?? assignmentScope.country }}
+      existing={assignmentDialog.existing}
+      onClose={() => setAssignmentDialog(null)}
+      onCreated={() => setView("Action Items")}
+    />}
   </div>;
 }
 
@@ -1924,6 +2027,8 @@ export default function DashboardActionItemsTab({
   loading = false,
   error,
   onRetry,
+  assignmentScope,
+  settingsLink,
 }: {
   actionItems?: DashboardActionItem[];
   resolvedItems?: DashboardActionItem[];
@@ -1931,9 +2036,15 @@ export default function DashboardActionItemsTab({
   loading?: boolean;
   error?: string | null;
   onRetry?: () => void;
+  assignmentScope?: AssignmentScope;
+  settingsLink?: React.ReactNode;
 }) {
-  const hasItems = actionItems.length > 0 || resolvedItems.length > 0;
-  if (loading && !hasItems) {
+  const { assignments, role } = useTeamAssignments();
+  const canCreate = role === "owner" && Boolean(assignmentScope);
+  const hasItems = actionItems.length > 0 || resolvedItems.length > 0 || Boolean(assignmentScope && assignments.some(
+    (assignment) => isAssignmentVisibleInDashboard(assignment, assignmentScope)
+  ));
+  if (loading && !hasItems && !canCreate && !settingsLink) {
     return (
       <Loader
         fullscreen
@@ -1943,7 +2054,7 @@ export default function DashboardActionItemsTab({
     );
   }
 
-  if (error && !hasItems) {
+  if (error && !hasItems && !canCreate && !settingsLink) {
     return <div className="my-4 rounded-xl border border-[#FFD0C7] bg-[#FFF7F5] px-6 py-10 text-center">
       <p className="font-semibold text-[#9F2D20]">Action items could not be loaded</p>
       <p className="mt-1 text-sm text-[#7B514B]">{error}</p>
@@ -1952,9 +2063,10 @@ export default function DashboardActionItemsTab({
   }
 
   return <div className="w-full px-0 py-4">
+    {loading && !hasItems && <p role="status" className="mb-3 text-xs text-[#65758B]">Loading dashboard action items…</p>}
     {error && <p role="status" className="mb-3 text-xs text-[#7B514B]">
       Could not refresh action items. {onRetry && <button type="button" onClick={onRetry} className="underline">Try again</button>}
     </p>}
-    <ActionItemsView items={actionItems} resolvedItems={resolvedItems} onActionTaken={onActionTaken} />
+    <ActionItemsView items={actionItems} resolvedItems={resolvedItems} onActionTaken={onActionTaken} assignmentScope={assignmentScope} settingsLink={settingsLink} />
   </div>;
 }
