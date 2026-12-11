@@ -163,18 +163,17 @@ export default function AppSidebar({
         onRequestClose={closeSidebar}
         statusBarTranslucent
       >
-        <View style={styles.overlay}>
+        <View
+          style={styles.overlay}
+          onStartShouldSetResponderCapture={(event) =>
+            event.nativeEvent.pageX < windowWidth - panelWidth
+          }
+          onResponderRelease={closeSidebar}
+        >
           <Animated.View
-            pointerEvents="box-none"
+            pointerEvents="none"
             style={[StyleSheet.absoluteFillObject, styles.backdrop, { opacity: backdropOpacity }]}
-          >
-            <Pressable
-              style={StyleSheet.absoluteFillObject}
-              onPress={closeSidebar}
-              accessibilityRole="button"
-              accessibilityLabel="Close country sidebar"
-            />
-          </Animated.View>
+          />
           <Animated.View style={[styles.panel, { transform: [{ translateX: panelTranslateX }] }]}>
             <View style={styles.header}>
               <View style={{ flex: 1, alignItems: "center" }}>
@@ -316,11 +315,16 @@ const styles = StyleSheet.create({
     borderColor: COLORS.lightGray,
     backgroundColor: COLORS.bgCard,
   },
-  overlay: { flex: 1, flexDirection: "row" },
+  overlay: { flex: 1, position: "relative" },
   backdrop: { flex: 1, backgroundColor: "rgba(24, 33, 29, 0.34)" },
   panel: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
     width: 280,
     maxWidth: "82%",
+    zIndex: 2,
     backgroundColor: COLORS.bgCard,
     paddingTop: 58,
     paddingHorizontal: 18,
