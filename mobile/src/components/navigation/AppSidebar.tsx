@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Animated,
   Easing,
+  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -50,6 +51,8 @@ const SECTION_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
   "CURRENT INVENTORY": "archive-outline",
 };
 
+const phormulaLogo = require("../../../assets/images/phormula-logo.png");
+
 function toTitleCase(value: string) {
   return value.split(" ").map((part) => part === "P&L"
     ? part
@@ -67,7 +70,7 @@ export default function AppSidebar({
   const { token } = useAuth();
   const { isOpen, open, close } = useSidebarDrawer();
   const { width: windowWidth } = useWindowDimensions();
-  const panelWidth = Math.min(310, windowWidth * 0.86);
+  const panelWidth = Math.min(280, windowWidth * 0.82);
   const panelTranslateX = useRef(new Animated.Value(panelWidth)).current;
   const backdropOpacity = useRef(new Animated.Value(0)).current;
   const isClosingRef = useRef(false);
@@ -161,79 +164,81 @@ export default function AppSidebar({
         statusBarTranslucent
       >
         <View style={styles.overlay}>
-          <Animated.View style={[styles.backdrop, { opacity: backdropOpacity }]}>
+          <Animated.View
+            pointerEvents="box-none"
+            style={[StyleSheet.absoluteFillObject, styles.backdrop, { opacity: backdropOpacity }]}
+          >
             <Pressable
               style={StyleSheet.absoluteFillObject}
               onPress={closeSidebar}
+              accessibilityRole="button"
               accessibilityLabel="Close country sidebar"
             />
           </Animated.View>
           <Animated.View style={[styles.panel, { transform: [{ translateX: panelTranslateX }] }]}>
             <View style={styles.header}>
-              <View>
-                <Text style={styles.brand}>PHORMULA</Text>
+              <View style={{ flex: 1, alignItems: "center" }}>
+                <Image
+                  source={phormulaLogo}
+                  resizeMode="contain"
+                  accessibilityLabel="Phormula"
+                  style={styles.brandLogo}
+                />
               </View>
-              <TouchableOpacity
-                accessibilityRole="button"
-                accessibilityLabel="Close sidebar"
-                style={styles.closeButton}
-                onPress={closeSidebar}
-              >
-                <Ionicons name="close" size={23} color={COLORS.darkText} />
-              </TouchableOpacity>
             </View>
 
             <View style={styles.platformHeading}>
-              <Ionicons name="globe-outline" size={17} color={COLORS.green} />
+              <Ionicons name="location-outline" size={17} color={COLORS.green} />
               <Text style={styles.platformLabel}>PLATFORM</Text>
             </View>
-            <TouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel="Select platform"
-              accessibilityState={{ expanded: isCountryDropdownOpen }}
-              style={styles.countryDropdownButton}
-              onPress={() => setIsCountryDropdownOpen((open) => !open)}
-            >
-              <View style={styles.countryDropdownLabelGroup}>
-                <Ionicons name="location-outline" size={18} color={COLORS.green} />
-                <Text style={styles.countryDropdownLabel}>{COUNTRY_LABEL[selectedCountry]}</Text>
-              </View>
-              <Ionicons
-                name={isCountryDropdownOpen ? "chevron-up" : "chevron-down"}
-                size={17}
-                color={COLORS.green}
-              />
-            </TouchableOpacity>
-            {isCountryDropdownOpen ? (
-              <View style={styles.countryDropdownMenu}>
-                {countriesLoading ? (
-                  <View style={styles.loadingRow}>
-                    <ActivityIndicator color={COLORS.green} />
-                    <Text style={styles.loadingText}>Loading countries…</Text>
-                  </View>
-                ) : availableCountries.map((country) => {
-                  const selected = country === selectedCountry;
-                  return (
-                    <TouchableOpacity
-                      key={country}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected }}
-                      style={[styles.countryOption, selected && styles.countryOptionSelected]}
-                      onPress={() => {
-                        setIsCountryDropdownOpen(false);
-                        closeSidebar();
-                        if (country !== selectedCountry) onCountryChange(country);
-                      }}
-                    >
-                      <Text style={[styles.countryOptionText, selected && styles.countryOptionTextSelected]}>
-                        {COUNTRY_LABEL[country]}
-                      </Text>
-                      {selected ? <Ionicons name="checkmark" size={17} color={COLORS.green} /> : null}
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            ) : null}
+            <View style={styles.countryDropdownWrap}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Select platform"
+                accessibilityState={{ expanded: isCountryDropdownOpen }}
+                style={styles.countryDropdownButton}
+                onPress={() => setIsCountryDropdownOpen((open) => !open)}
+              >
+                <View style={styles.countryDropdownLabelGroup}>
+                  <Text style={styles.countryDropdownLabel}>{COUNTRY_LABEL[selectedCountry]}</Text>
+                </View>
+                <Ionicons
+                  name={isCountryDropdownOpen ? "chevron-up" : "chevron-down"}
+                  size={17}
+                  color={COLORS.green}
+                />
+              </TouchableOpacity>
+              {isCountryDropdownOpen ? (
+                <View style={styles.countryDropdownMenu}>
+                  {countriesLoading ? (
+                    <View style={styles.loadingRow}>
+                      <ActivityIndicator color={COLORS.green} />
+                      <Text style={styles.loadingText}>Loading countries…</Text>
+                    </View>
+                  ) : availableCountries.map((country) => {
+                    const selected = country === selectedCountry;
+                    return (
+                      <TouchableOpacity
+                        key={country}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        style={[styles.countryOption, selected && styles.countryOptionSelected]}
+                        onPress={() => {
+                          setIsCountryDropdownOpen(false);
+                          closeSidebar();
+                          if (country !== selectedCountry) onCountryChange(country);
+                        }}
+                      >
+                        <Text style={[styles.countryOptionText, selected && styles.countryOptionTextSelected]}>
+                          {COUNTRY_LABEL[country]}
+                        </Text>
+                        {selected ? <Ionicons name="checkmark" size={17} color={COLORS.green} /> : null}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              ) : null}
+            </View>
 
             <ScrollView style={styles.menuScroll} showsVerticalScrollIndicator={false}>
               {SIDEBAR_SECTIONS.map((section) => (
@@ -314,8 +319,8 @@ const styles = StyleSheet.create({
   overlay: { flex: 1, flexDirection: "row" },
   backdrop: { flex: 1, backgroundColor: "rgba(24, 33, 29, 0.34)" },
   panel: {
-    width: 310,
-    maxWidth: "86%",
+    width: 280,
+    maxWidth: "82%",
     backgroundColor: COLORS.bgCard,
     paddingTop: 58,
     paddingHorizontal: 18,
@@ -330,20 +335,20 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
+    justifyContent: "flex-start",
     paddingBottom: 22,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.borderLine,
   },
-  brand: { color: COLORS.green, fontSize: 13, fontWeight: "800", letterSpacing: 2 },
+  brandLogo: { width: 150, height: 33 },
   title: { color: COLORS.darkText, fontSize: 20, fontWeight: "700", marginTop: 9 },
-  closeButton: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: COLORS.bgApp },
   platformHeading: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 23, marginBottom: 12, marginLeft: 3 },
   platformLabel: { color: COLORS.green, fontSize: 11, fontWeight: "800", letterSpacing: 1.1 },
+  countryDropdownWrap: { position: "relative", zIndex: 30 },
   countryDropdownButton: { minHeight: 43, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 11, borderRadius: 7, borderWidth: 1, borderColor: "rgba(65, 64, 66, 0.2)", backgroundColor: COLORS.white },
   countryDropdownLabelGroup: { flexDirection: "row", alignItems: "center", gap: 9 },
   countryDropdownLabel: { color: COLORS.charcoal, fontSize: 13, fontWeight: "600" },
-  countryDropdownMenu: { marginTop: 4, borderRadius: 7, borderWidth: 1, borderColor: COLORS.lightGray, backgroundColor: COLORS.white, overflow: "hidden" },
+  countryDropdownMenu: { position: "absolute", top: 47, left: 0, right: 0, zIndex: 31, elevation: 12, borderRadius: 7, borderWidth: 1, borderColor: COLORS.lightGray, backgroundColor: COLORS.white, overflow: "hidden" },
   loadingRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 14, paddingHorizontal: 10 },
   loadingText: { color: COLORS.mutedText, fontSize: 13 },
   countryOption: { minHeight: 40, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12 },
