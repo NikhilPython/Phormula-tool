@@ -20,7 +20,6 @@ export default function AccountScreen() {
   return (
     <View style={styles.container}>
       <Heading variant="title" style={styles.title}>Account</Heading>
-      <Text style={styles.subtitle}>{profile?.name || user?.member_name || "User"}</Text>
 
       <TouchableOpacity
         accessibilityRole="button"

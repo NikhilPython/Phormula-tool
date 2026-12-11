@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Image,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -93,6 +94,7 @@ export default function AccountSettingsScreen() {
   const router = useRouter();
   const { token, user } = useAuth();
   const [profile, setProfile] = useState<Profile>({});
+  const [amazonMarketplaceIds, setAmazonMarketplaceIds] = useState<string[]>([]);
   const [form, setForm] = useState<FormState>(emptyForm);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -115,6 +117,27 @@ export default function AccountSettingsScreen() {
   }, [token]);
 
   useEffect(() => { void loadProfile(); }, [loadProfile]);
+
+  useEffect(() => {
+    if (!token) { setAmazonMarketplaceIds([]); return; }
+    const controller = new AbortController();
+    void fetch(`${API_BASE_URL}/amazon_api/connections`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    }).then(async (response) => {
+      const result = await response.json().catch(() => ({}));
+      if (!controller.signal.aborted && response.ok && result?.success) {
+        const ids = (Array.isArray(result.connections) ? result.connections : [])
+          .map((connection: Profile) => String(connection?.marketplace_id || ""));
+        setAmazonMarketplaceIds(ids);
+      } else if (!controller.signal.aborted) {
+        setAmazonMarketplaceIds([]);
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) setAmazonMarketplaceIds([]);
+    });
+    return () => controller.abort();
+  }, [token]);
 
   const setField = (key: keyof FormState, value: string) => setForm((current) => ({ ...current, [key]: value }));
 
@@ -171,11 +194,10 @@ export default function AccountSettingsScreen() {
   const members: Profile[] = Array.isArray(profile.members) ? profile.members : [];
   const isMember = Boolean(profile.is_member);
   const connectedPlatforms = useMemo(() => [
-    { name: "Amazon US", connected: Boolean(profile.amazon_us_connected || profile.amazonUs || profile.amazon_us) },
-    { name: "Amazon UK", connected: Boolean(profile.amazon_uk_connected || profile.amazonUk || profile.amazon_uk) },
-    { name: "Amazon Ads", connected: Boolean(profile.amazon_ads_connected || profile.amazonAds || profile.amazon_ads) },
-  ], [profile]);
-  const planActive = Boolean(profile.plan_active || profile.plan_activated || profile.subscription_status === "active" || connectedPlatforms.some((item) => item.connected));
+    { name: "Amazon US", connected: amazonMarketplaceIds.includes("ATVPDKIKX0DER"), flag: require("../../assets/integrations/usFlag.png"), amazonAds: false },
+    { name: "Amazon UK", connected: amazonMarketplaceIds.includes("A1F83G8C2ARO7P"), flag: require("../../assets/integrations/ukFlag.png"), amazonAds: false },
+    { name: "Amazon Ads", connected: Boolean(profile.amazon_ads_exists), flag: null, amazonAds: true },
+  ], [amazonMarketplaceIds, profile.amazon_ads_exists]);
 
   return (
     <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
@@ -234,17 +256,25 @@ export default function AccountSettingsScreen() {
               {editingCompany ? <View style={styles.actions}><ActionButton label="Cancel" secondary onPress={() => { setForm(toForm(profile)); setEditingCompany(false); }} /><ActionButton label="Save company" busy={saving} onPress={saveCompany} /></View> : <ActionButton label="Edit company details" secondary onPress={() => setEditingCompany(true)} />}
             </SectionCard>
 
-            <SectionCard title="3. Plans And Subscription" status={planActive ? "Active" : "Plan details"} subtitle="View and manage your plans and subscription details.">
-              <View style={styles.planStatus}><Ionicons name="checkmark-circle-outline" size={20} color={planActive ? COLORS.green : COLORS.mutedText} /><Text style={[styles.planText, !planActive && styles.helper]}>{planActive ? "Plan activated" : String(profile.plan_name || profile.subscription_plan || "Subscription details are available from your account.")}</Text></View>
+            <SectionCard title="3. Plans And Subscription" status="Active" subtitle="View and manage your plans and subscription details.">
+              <View style={styles.planStatus}><Ionicons name="checkmark-circle-outline" size={20} color={COLORS.green} /><Text style={styles.planText}>Plan activated</Text></View>
             </SectionCard>
 
-            <SectionCard title="4. Integrations" status={connectedPlatforms.some((item) => item.connected) ? "Connected" : "Desktop only"} subtitle="Integration of a platform is allowed only via desktop.">
-              {connectedPlatforms.map((item) => <View key={item.name} style={styles.integrationRow}>
-                <View style={styles.platformIcon}><Ionicons name="logo-amazon" size={22} color={COLORS.darkText} /></View>
-                <Text style={styles.platformName}>{item.name}</Text>
-                <View style={[styles.connectionPill, item.connected && styles.connectedPill]}><Text style={[styles.connectionText, item.connected && styles.connectedText]}>{item.connected ? "Connected" : "Desktop only"}</Text></View>
-              </View>)}
-              <View style={styles.desktopNote}><Ionicons name="information-circle-outline" size={18} color={COLORS.green} /><Text style={styles.desktopNoteText}>Integration of a platform is allowed only via desktop.</Text></View>
+            <SectionCard title="4. Integrations" status={connectedPlatforms.some((item) => item.connected) ? "Connected" : "Not connected"} subtitle="Manage your marketplace integrations below.">
+              <View style={styles.integrationGrid}>{connectedPlatforms.map((item) => <TouchableOpacity key={item.name} accessibilityRole="button" activeOpacity={item.connected ? 1 : 0.75} onPress={() => {
+                if (!item.connected) Alert.alert("Connect on desktop", "To connect another marketplace, please use the desktop app.");
+              }} style={styles.integrationCard}>
+                <View style={styles.integrationNameRow}>
+                  <View style={styles.platformIcon}>{item.amazonAds
+                    ? <Image source={require("../../assets/integrations/AmazonAds.jpg")} resizeMode="contain" style={styles.amazonAdsLogo} />
+                    : <Ionicons name="logo-amazon" size={24} color={COLORS.darkText} />}</View>
+                  <Text style={styles.integrationPlatformName}>{item.name}</Text>
+                </View>
+                <View style={styles.integrationStatusColumn}>
+                  {item.flag ? <Image source={item.flag} resizeMode="contain" style={styles.countryFlag} /> : <View style={styles.flagSpacer} />}
+                  <View style={[styles.connectionPill, item.connected && styles.connectedPill]}><Text style={[styles.connectionText, item.connected && styles.connectedText]}>{item.connected ? "Connected" : "Not connected"}</Text></View>
+                </View>
+              </TouchableOpacity>)}</View>
             </SectionCard>
           </View>
         )}
@@ -266,6 +296,6 @@ const styles = StyleSheet.create({
   fieldsGrid: { gap: 15 }, field: { gap: 5 }, fieldLabel: { color: COLORS.mutedText, fontSize: 10, fontWeight: "700", letterSpacing: 0.3 }, fieldValue: { color: COLORS.darkText, fontSize: 14, minHeight: 22 }, input: { minHeight: 42, paddingHorizontal: 11, paddingVertical: 8, color: COLORS.darkText, fontSize: 14, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 10, backgroundColor: "#FCFDFC" },
   passwordRow: { flexDirection: "row", alignItems: "center", gap: 12, padding: 12, borderRadius: 13, borderWidth: 1, borderColor: "#DCECE4", backgroundColor: "#F8FCF9" }, passwordCopy: { flex: 1 }, passwordHint: { color: COLORS.mutedText, fontSize: 10, lineHeight: 14, marginTop: 4 }, resetText: { color: COLORS.green, fontSize: 11, fontWeight: "700" }, memberName: { color: COLORS.darkText, fontSize: 14, fontWeight: "700" }, memberEmail: { color: COLORS.mutedText, fontSize: 12, marginTop: 3 },
   actions: { flexDirection: "row", justifyContent: "flex-end", gap: 9 }, actionButton: { minHeight: 42, minWidth: 108, paddingHorizontal: 14, borderRadius: 11, backgroundColor: COLORS.green, alignItems: "center", justifyContent: "center" }, secondaryButton: { backgroundColor: COLORS.bgCard, borderWidth: 1, borderColor: COLORS.lightGray }, disabledButton: { opacity: 0.55 }, actionText: { color: COLORS.white, fontSize: 13, fontWeight: "700" }, secondaryActionText: { color: COLORS.green },
-  planStatus: { flexDirection: "row", alignItems: "center", gap: 9 }, planText: { color: COLORS.green, fontSize: 14, fontWeight: "700" }, helper: { color: COLORS.mutedText, fontSize: 13, lineHeight: 19 }, integrationRow: { flexDirection: "row", alignItems: "center", gap: 11, paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine }, platformIcon: { width: 40, height: 40, alignItems: "center", justifyContent: "center", borderRadius: 13, backgroundColor: "#F7F9F8" }, platformName: { flex: 1, color: COLORS.darkText, fontSize: 14, fontWeight: "600" }, connectionPill: { backgroundColor: "#F1F3F2", paddingHorizontal: 9, paddingVertical: 6, borderRadius: 20 }, connectedPill: { backgroundColor: "#EAF7F1" }, connectionText: { fontSize: 10, color: COLORS.mutedText, fontWeight: "700" }, connectedText: { color: COLORS.green }, desktopNote: { flexDirection: "row", alignItems: "flex-start", gap: 8, padding: 11, borderRadius: 11, backgroundColor: "#F1F8F4" }, desktopNoteText: { flex: 1, color: COLORS.darkText, fontSize: 12, lineHeight: 17 },
+  planStatus: { flexDirection: "row", alignItems: "center", gap: 9 }, planText: { color: COLORS.green, fontSize: 14, fontWeight: "700" }, helper: { color: COLORS.mutedText, fontSize: 13, lineHeight: 19 }, integrationGrid: { gap: 10 }, integrationCard: { width: "100%", flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 12, borderWidth: 1, borderColor: "#E1E7E3", borderRadius: 16, backgroundColor: "#FCFDFC" }, integrationNameRow: { flex: 1, flexDirection: "row", alignItems: "center", gap: 11 }, integrationStatusColumn: { alignItems: "flex-end", justifyContent: "center", gap: 6 }, platformIcon: { width: 42, height: 42, alignItems: "center", justifyContent: "center", borderRadius: 13, backgroundColor: COLORS.white, shadowColor: COLORS.shadow, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.08, shadowRadius: 4, elevation: 2 }, amazonAdsLogo: { width: 35, height: 35, borderRadius: 8 }, countryFlag: { width: 24, height: 15 }, flagSpacer: { height: 15 }, integrationPlatformName: { color: COLORS.darkText, fontSize: 14, fontWeight: "600" }, connectionPill: { alignSelf: "flex-end", backgroundColor: "#F1F3F2", paddingHorizontal: 9, paddingVertical: 6, borderRadius: 20 }, connectedPill: { backgroundColor: "#EAF7F1" }, connectionText: { fontSize: 10, color: COLORS.mutedText, fontWeight: "700" }, connectedText: { color: COLORS.green },
   memberRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine }, avatar: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center", backgroundColor: "#EAF7F1" }, avatarText: { color: COLORS.green, fontWeight: "700" }, memberInfo: { flex: 1 }, role: { color: COLORS.mutedText, fontSize: 11 }, center: { padding: 40, alignItems: "center", gap: 12 }, errorBox: { padding: 16, gap: 12, borderWidth: 1, borderColor: "#E7C8C8", borderRadius: 14, backgroundColor: COLORS.bgCard }, errorText: { color: COLORS.red, fontSize: 13 },
 });
