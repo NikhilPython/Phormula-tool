@@ -16,6 +16,7 @@ import Loader from "../../components/ui/Loader";
 import AmazonStatCard from "../../components/dashboard/AmazonStatCard";
 import PnlBreakdown from "../../components/dashboard/PnlBreakdown";
 import InventoryInsights from "../../components/dashboard/InventoryInsights";
+import BusinessAnalysis from "../../components/dashboard/BusinessAnalysis";
 import SegmentedToggle from "../../components/ui/SegmentedToggle";
 import { Ionicons } from "@expo/vector-icons";
 import DashboardHeader from "../../components/navigation/DashboardHeader";
@@ -55,7 +56,7 @@ import {
 } from "../../services/dashboard/dashboardMapping";
 import { mapPnlDashboard } from "../../services/dashboard/pnlMapping";
 
-const DASHBOARD_PAGES = ["MTD Sales", "P&L Breakdown", "Inventory Insights"] as const;
+const DASHBOARD_PAGES = ["Business Analysis", "MTD Sales", "P&L Breakdown", "Inventory Insights"] as const;
 
 /* =========================================================
    FORMATTERS
@@ -793,7 +794,7 @@ export default function DashboardScreen() {
     const [selectedStartDay, setSelectedStartDay] = useState<number | null>(null);
     const [selectedEndDay, setSelectedEndDay] = useState<number | null>(null);
     const [globalMtdView, setGlobalMtdView] = useState<"global" | "uk" | "us">("global");
-    const [activeDashboardTab, setActiveDashboardTab] = useState<"MTD Sales" | "P&L Breakdown" | "Inventory Insights">("MTD Sales");
+    const [activeDashboardTab, setActiveDashboardTab] = useState<"Business Analysis" | "MTD Sales" | "P&L Breakdown" | "Inventory Insights">("MTD Sales");
     const activeDashboardTabRef = useRef(activeDashboardTab);
     activeDashboardTabRef.current = activeDashboardTab;
     const dashboardPageTranslateX = useRef(new Animated.Value(0)).current;
@@ -856,6 +857,7 @@ export default function DashboardScreen() {
     }), [dashboardPageTranslateX, dashboardPageWidth]);
     const [pnlComparisonPeriod, setPnlComparisonPeriod] = useState<"mtd" | "last30">("mtd");
     const [salesComparisonPeriod, setSalesComparisonPeriod] = useState<"mtd" | "last30">("mtd");
+    const [businessAnalysisPeriod, setBusinessAnalysisPeriod] = useState<"mtd" | "last30">("mtd");
 
     const loadDashboard = useCallback(async (signal?: AbortSignal) => {
         if (!token) {
@@ -943,6 +945,7 @@ export default function DashboardScreen() {
         setSelectedEndDay(null);
         setPnlComparisonPeriod("mtd");
         setSalesComparisonPeriod("mtd");
+        setBusinessAnalysisPeriod("mtd");
     }, [view]);
 
     useEffect(() => {
@@ -1035,7 +1038,7 @@ export default function DashboardScreen() {
                     selectedCountry={view}
                     onCountryChange={setView}
                     userName={userName}
-                    activeItem={activeDashboardTab}
+                    activeItem={activeDashboardTab === "Business Analysis" ? "Business Scenario" : activeDashboardTab}
                     activeSection="LIVE DASHBOARD"
                     onDashboardTabChange={setActiveDashboardTab}
                 />
@@ -1076,6 +1079,7 @@ export default function DashboardScreen() {
                     <SegmentedToggle
                         value={activeDashboardTab}
                         options={[
+                            { value: "Business Analysis", label: "Business" },
                             { value: "MTD Sales", label: "MTD Sales" },
                             { value: "P&L Breakdown", label: "P&L Breakdown" },
                             { value: "Inventory Insights", label: "Inventory" },
@@ -1094,6 +1098,19 @@ export default function DashboardScreen() {
                         onGlobalCountryChange={(country) => setGlobalMtdView(country)}
                         month={savedResponse?.monthName ?? new Intl.DateTimeFormat("en-US", { month: "long" }).format(new Date())}
                         year={savedResponse?.year ?? new Date().getFullYear()}
+                    />
+                ) : activeDashboardTab === "Business Analysis" ? (
+                    <BusinessAnalysis
+                        token={token}
+                        view={view}
+                        globalCountry={globalMtdView}
+                        onGlobalCountryChange={setGlobalMtdView}
+                        response={dataView === view ? savedResponse : null}
+                        loading={loading || dataView !== view}
+                        comparisonPeriod={businessAnalysisPeriod}
+                        onComparisonPeriodChange={(period) => {
+                            if (period === "mtd" || savedResponse?.last30Bi) setBusinessAnalysisPeriod(period);
+                        }}
                     />
                 ) : activeDashboardTab === "MTD Sales" ? (
                     <>

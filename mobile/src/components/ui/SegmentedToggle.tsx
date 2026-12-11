@@ -6,6 +6,7 @@ import { COLORS } from "../../constants/colors";
 export type SegmentedOption<T extends string | number = string> = {
   value: T;
   label: string;
+  disabled?: boolean;
 };
 
 type SegmentedToggleProps<T extends string | number> = {
@@ -32,10 +33,10 @@ export default function SegmentedToggle<T extends string | number>({
           <TouchableOpacity
             key={String(option.value)}
             accessibilityRole="button"
-            accessibilityState={{ selected, disabled }}
-            disabled={disabled}
+            accessibilityState={{ selected, disabled: disabled || option.disabled }}
+            disabled={disabled || option.disabled}
             onPress={() => onChange(option.value)}
-            style={[styles.option, compact && styles.optionCompact, selected && styles.optionSelected, disabled && styles.disabled]}
+            style={[styles.option, compact && styles.optionCompact, selected && styles.optionSelected, (disabled || option.disabled) && styles.disabled]}
           >
             <Text style={[styles.label, compact && styles.labelCompact, selected && styles.labelSelected]} numberOfLines={1}>
               {option.label}

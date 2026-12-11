@@ -27,7 +27,7 @@ type AppSidebarProps = {
   onCountryChange: (country: MtdView) => void;
   activeItem?: string;
   activeSection?: string;
-  onDashboardTabChange?: (tab: "MTD Sales" | "P&L Breakdown" | "Inventory Insights") => void;
+  onDashboardTabChange?: (tab: "Business Analysis" | "MTD Sales" | "P&L Breakdown" | "Inventory Insights") => void;
 };
 
 const COUNTRY_LABEL: Record<MtdView, string> = {
@@ -269,7 +269,10 @@ export default function AppSidebar({
                         accessibilityRole="button"
                         accessibilityState={{ selected: isCurrent }}
                         onPress={() => {
-                          if (section.title === "LIVE DASHBOARD" && (item === "MTD Sales" || item === "P&L Breakdown" || item === "Inventory Insights")) {
+                          if (section.title === "LIVE DASHBOARD" && item === "Business Scenario") {
+                            closeSidebar();
+                            onDashboardTabChange?.("Business Analysis");
+                          } else if (section.title === "LIVE DASHBOARD" && (item === "MTD Sales" || item === "P&L Breakdown" || item === "Inventory Insights")) {
                             closeSidebar();
                             onDashboardTabChange?.(item);
                           }
@@ -363,7 +366,7 @@ const styles = StyleSheet.create({
   section: { paddingTop: 9, paddingBottom: 3 },
   sectionHeading: { minHeight: 39, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 8, borderRadius: 7 },
   sectionHeadingPressed: { backgroundColor: "rgba(94, 166, 142, 0.13)" },
-  sectionTitle: { flex: 1, color: COLORS.green, fontSize: 12, fontWeight: "700", letterSpacing: 0.25 },
+  sectionTitle: { flex: 1, color: COLORS.green, fontSize: 12, fontWeight: "700", letterSpacing: 0.25, textTransform: "uppercase" },
   subItem: { minHeight: 34, justifyContent: "center", paddingLeft: 39, paddingRight: 8, borderRadius: 6 },
   subItemSelected: { backgroundColor: "#EAF4EF" },
   subItemPressed: { backgroundColor: "rgba(94, 166, 142, 0.13)" },
