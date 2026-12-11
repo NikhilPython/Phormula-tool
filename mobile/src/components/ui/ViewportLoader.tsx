@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { StyleSheet, View, useWindowDimensions } from "react-native";
+import { StyleSheet, View, useWindowDimensions, type ViewInstance } from "react-native";
 import Loader from "./Loader";
 
 type Props = { label: string; size?: number };
@@ -7,7 +7,7 @@ type Props = { label: string; size?: number };
 /** Keeps a normal-flow loader centered vertically within the phone viewport. */
 export default function ViewportLoader({ label, size = 120 }: Props) {
   const { height: viewportHeight } = useWindowDimensions();
-  const containerRef = useRef<View>(null);
+  const containerRef = useRef<ViewInstance | null>(null);
   const [containerTop, setContainerTop] = useState(0);
 
   useEffect(() => {

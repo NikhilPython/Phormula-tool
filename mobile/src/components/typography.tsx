@@ -2,11 +2,13 @@ import React from "react";
 import {
   Text as NativeText,
   TextInput as NativeTextInput,
+  type TextInstance,
+  type TextInputInstance,
   type TextInputProps,
   type TextProps,
 } from "react-native";
 
-export const Text = React.forwardRef<NativeText, TextProps>(function AppText(
+export const Text = React.forwardRef<TextInstance, TextProps>(function AppText(
   { style, ...props },
   ref,
 ) {
@@ -19,7 +21,7 @@ export const Text = React.forwardRef<NativeText, TextProps>(function AppText(
   );
 });
 
-export const TextInput = React.forwardRef<NativeTextInput, TextInputProps>(
+export const TextInput = React.forwardRef<TextInputInstance, TextInputProps>(
   function AppTextInput({ style, ...props }, ref) {
     return (
       <NativeTextInput

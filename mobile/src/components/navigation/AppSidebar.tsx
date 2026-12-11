@@ -172,7 +172,7 @@ export default function AppSidebar({
         >
           <Animated.View
             pointerEvents="none"
-            style={[StyleSheet.absoluteFillObject, styles.backdrop, { opacity: backdropOpacity }]}
+            style={[StyleSheet.absoluteFill, styles.backdrop, { opacity: backdropOpacity }]}
           />
           <Animated.View style={[styles.panel, { transform: [{ translateX: panelTranslateX }] }]}>
             <View style={styles.header}>

@@ -39,7 +39,7 @@ export default function Loader({
         <ActivityIndicator
           color="#5AA88F"
           size={Math.max(24, Math.round(size * 0.45))}
-          style={StyleSheet.absoluteFillObject}
+          style={StyleSheet.absoluteFill}
           accessible={false}
         />
       ) : null}
@@ -60,6 +60,6 @@ export default function Loader({
 
 const styles = StyleSheet.create({
   inline: { alignItems: "center", justifyContent: "center" },
-  fullscreen: { ...StyleSheet.absoluteFillObject, zIndex: 9999, alignItems: "center", justifyContent: "center" },
+  fullscreen: { ...StyleSheet.absoluteFill, zIndex: 9999, alignItems: "center", justifyContent: "center" },
   opaque: { backgroundColor: "#F7F9F8" },
 });

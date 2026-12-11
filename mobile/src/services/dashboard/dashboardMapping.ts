@@ -5,6 +5,8 @@ export type CurrencyCode = "GBP" | "USD" | "CAD";
 export type DailyPoint = {
   date: string;
   period_date?: string;
+  source_country?: string;
+  country?: string;
   net_sales?: number | null;
   quantity?: number | null;
   gross_sales?: number | null;
