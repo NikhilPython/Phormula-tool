@@ -10,6 +10,7 @@ import { API_BASE_URL } from "../../constants/config";
 import type { MtdDashboardApiResponse, MtdView } from "../../services/dashboard/dashboardApi";
 import { mapLast30SalesDashboard, mapMtdDashboard } from "../../services/dashboard/dashboardMapping";
 import { mapPnlDashboard } from "../../services/dashboard/pnlMapping";
+import ActionItems from "./ActionItems";
 
 type Period = "mtd" | "last30";
 type MetricCard = { key: string; title: string; category: string; value: number; previous?: number; format: "number" | "currency" | "currencyWhole" | "percent"; inverse?: boolean };
@@ -373,6 +374,7 @@ export default function BusinessAnalysis({ token, view, response, loading, compa
       <View style={styles.grid}>
         {cardItems.map((item) => <AnalysisCard key={item.key} item={item} currency={currency} />)}
       </View>
+      <ActionItems token={token} country={view} month={month} year={Number(year)} />
     </View>
   );
 }

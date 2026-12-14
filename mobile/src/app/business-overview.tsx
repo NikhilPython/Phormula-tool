@@ -4,6 +4,7 @@ import { Ionicons } from "@expo/vector-icons";
 import * as DocumentPicker from "expo-document-picker";
 import Svg, { Circle, ClipPath, Defs, G, Line, Path, Rect, Text as SvgText } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useLocalSearchParams } from "expo-router";
 import { Text, TextInput } from "../components/typography";
 import Heading from "../components/ui/Heading";
 import Loader from "../components/ui/Loader";
@@ -228,11 +229,12 @@ function ObjectiveLineChart({ data, width }: { data: ObjectivePoint[]; width: nu
 }
 
 export default function BusinessOverviewScreen() {
+  const routeParams=useLocalSearchParams<{tab?:string;section?:string;edit?:string;country?:string}>();
   const insets = useSafeAreaInsets();
   const { width: viewportWidth } = useWindowDimensions();
   const { token } = useAuth();
   const [profile, setProfile] = useState<Profile>({});
-  const [activeOverviewTab, setActiveOverviewTab] = useState<"business_summary" | "planning_setup">("business_summary");
+  const [activeOverviewTab, setActiveOverviewTab] = useState<"business_summary" | "planning_setup">(routeParams.tab === "planning_setup" ? "planning_setup" : "business_summary");
   const [summary, setSummary] = useState("");
   const [summaryDraft, setSummaryDraft] = useState("");
   const [website, setWebsite] = useState("");
@@ -454,7 +456,7 @@ export default function BusinessOverviewScreen() {
       {loading ? <View style={styles.center}><Loader size={128} label="Loading Business Overview…" /></View> : error ? (
         <View style={styles.card}><Text style={styles.errorText}>{error}</Text><TouchableOpacity style={styles.retryButton} onPress={() => void loadOverview()}><Text style={styles.retryText}>Try again</Text></TouchableOpacity></View>
       ) : activeOverviewTab === "planning_setup" ? (
-        <PlanningSetupTab profile={profile} token={token} />
+        <PlanningSetupTab profile={profile} token={token} initialSection={routeParams.section === "thresholds" ? "thresholds" : "objectives"} startInEditMode={routeParams.edit === "1"} initialCountry={routeParams.country} />
       ) : (
         <View style={styles.stack}>
           <View style={[styles.card, styles.summaryCard]}>
@@ -537,7 +539,7 @@ const styles = StyleSheet.create({
   summaryCard: { position: "relative", overflow: "hidden" }, journeyCard: { position: "relative", overflow: "hidden" }, summaryLoaderOverlay: { ...StyleSheet.absoluteFill, zIndex: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.82)" }, journeyLoaderOverlay: { ...StyleSheet.absoluteFill, zIndex: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.82)" },
   cardHeader: { minHeight: 36, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, paddingBottom: 13, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine },
   headingCopy: { flex: 1, gap: 4 }, sectionTitle: { color: COLORS.darkText, fontSize: 16, fontWeight: "700" }, sectionSubtitle: { color: COLORS.mutedText, fontSize: 12, lineHeight: 17 },
-  editButton: { width: 38, height: 36, alignItems: "center", justifyContent: "center" }, editText: { color: COLORS.green, fontSize: 12, fontWeight: "700" },
+  editButton: { width: 34, height: 34, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 8 }, editText: { color: COLORS.green, fontSize: 12, fontWeight: "700" },
   bodyText: { color: COLORS.darkText, fontSize: 14, lineHeight: 21 }, emptyText: { color: COLORS.mutedText, fontSize: 13, lineHeight: 19, fontStyle: "italic" },
   chartHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingBottom: 13, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine }, chartTitle: { flex: 1, color: "#37455F", fontSize: 15, fontWeight: "700" },
   chartLegend: { flexDirection: "row", alignItems: "center", gap: 7 }, legendDot: { width: 9, height: 9, borderRadius: 0 }, legendText: { color: COLORS.mutedText, fontSize: 11, marginRight: 8 },

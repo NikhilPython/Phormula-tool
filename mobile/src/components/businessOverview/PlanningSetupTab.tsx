@@ -90,10 +90,10 @@ function IconButton({ icon, label, onPress, primary, disabled }: { icon: keyof t
   </TouchableOpacity>;
 }
 
-export default function PlanningSetupTab({ profile, token }: { profile: Profile; token: string | null }) {
+export default function PlanningSetupTab({ profile, token, initialSection = "objectives", startInEditMode = false, initialCountry }: { profile: Profile; token: string | null; initialSection?: "objectives" | "thresholds"; startInEditMode?: boolean; initialCountry?: string }) {
   const [countries, setCountries] = useState<string[]>([]);
-  const [country, setCountry] = useState(normalizeMarket(profile.country || profile.country_name || "uk"));
-  const [planningSection, setPlanningSection] = useState<"objectives" | "thresholds">("objectives");
+  const [country, setCountry] = useState(normalizeMarket(initialCountry || profile.country || profile.country_name || "uk"));
+  const [planningSection, setPlanningSection] = useState<"objectives" | "thresholds">(initialSection);
   const [countrySlideDirection, setCountrySlideDirection] = useState<"left" | "right">("right");
   const [objective, setObjective] = useState<CountryObjective>({ growth_intent: "balanced", profit_priority: "protect_growth", inventory_clearance_priority: false });
   const [target, setTarget] = useState(0);
@@ -104,6 +104,7 @@ export default function PlanningSetupTab({ profile, token }: { profile: Profile;
   const [thresholdDraft, setThresholdDraft] = useState<ThresholdDraft | null>(null);
   const [loading, setLoading] = useState(true);
   const hasLoadedPlanning = useRef(false);
+  const autoEditStarted = useRef(false);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -190,6 +191,12 @@ export default function PlanningSetupTab({ profile, token }: { profile: Profile;
   }, [token, country]);
 
   useEffect(() => { void loadPlanning(); }, [loadPlanning]);
+
+  useEffect(() => {
+    if (!startInEditMode || initialSection !== "thresholds" || loading || loadError || autoEditStarted.current || planningSection !== "thresholds") return;
+    autoEditStarted.current = true;
+    setThresholdDraft(toThresholdDraft(thresholds));
+  }, [startInEditMode, initialSection, loading, loadError, planningSection, thresholds]);
 
   const cancelEdit = () => {
     setObjectiveDraft(null);

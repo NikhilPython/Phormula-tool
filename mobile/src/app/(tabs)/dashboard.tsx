@@ -176,7 +176,9 @@ function SalesMetricsCard({
             <View style={styles.metricsHeader}>
                 <Heading variant="section">Sales Metrics</Heading>
                 {showEditIcon && (
-                    <Ionicons name="create-outline" size={19} color={COLORS.charcoal} style={styles.metricsEditIcon} />
+                    <View style={styles.metricsEditButton}>
+                        <Ionicons name="create-outline" size={19} color={COLORS.charcoal} />
+                    </View>
                 )}
             </View>
             <View style={styles.salesMetricsGrid}>
@@ -1345,7 +1347,7 @@ const styles = StyleSheet.create({
         alignItems: "center",
         marginBottom: 6,
     },
-    metricsEditIcon: { position: "absolute", right: 2, top: 4 },
+    metricsEditButton: { position: "absolute", right: 2, top: -3, width: 34, height: 34, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 8 },
     metricsTitle: { fontSize: 21, fontWeight: "700", color: COLORS.darkText },
     salesMetricsGrid: {
         flexDirection: "row",
