@@ -1,5 +1,6 @@
 // src/app/(tabs)/dashboard.tsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "expo-router";
 import {
     Animated,
     View,
@@ -160,12 +161,14 @@ function SalesMetricsCard({
     currency,
     previousMonthLabel,
     showEditIcon,
+    onEdit,
     comparisonPeriod,
 }: {
     data: TargetData;
     currency: CurrencyCode;
     previousMonthLabel: string;
     showEditIcon: boolean;
+    onEdit: () => void;
     comparisonPeriod: "mtd" | "last30";
 }) {
     const salesTrend = data.salesTrendPct ?? 0;
@@ -176,9 +179,9 @@ function SalesMetricsCard({
             <View style={styles.metricsHeader}>
                 <Heading variant="section">Sales Metrics</Heading>
                 {showEditIcon && (
-                    <View style={styles.metricsEditButton}>
+                    <TouchableOpacity accessibilityRole="button" accessibilityLabel="Edit sales objectives" onPress={onEdit} style={styles.metricsEditButton}>
                         <Ionicons name="create-outline" size={19} color={COLORS.charcoal} />
-                    </View>
+                    </TouchableOpacity>
                 )}
             </View>
             <View style={styles.salesMetricsGrid}>
@@ -781,6 +784,7 @@ function PeriodToggle({ label, color, selected, onPress }: { label: string; colo
    MAIN SCREEN
    ========================================================= */
 export default function DashboardScreen() {
+    const router = useRouter();
     const { token } = useAuth();
     const profile = useUserProfile();
     const [view, setView] = useState<MtdView>("uk");
@@ -1198,6 +1202,7 @@ export default function DashboardScreen() {
                     currency={dashboardData.currency}
                     previousMonthLabel={dashboardData.previousMonthLabel}
                     showEditIcon={view !== "global"}
+                    onEdit={() => router.push({ pathname: "/business-overview", params: { tab: "planning_setup", section: "objectives", edit: "1", country: view } } as any)}
                     comparisonPeriod={salesComparisonPeriod}
                 />
                 <TargetAchievementCard

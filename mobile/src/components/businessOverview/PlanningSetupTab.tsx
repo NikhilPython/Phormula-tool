@@ -193,10 +193,14 @@ export default function PlanningSetupTab({ profile, token, initialSection = "obj
   useEffect(() => { void loadPlanning(); }, [loadPlanning]);
 
   useEffect(() => {
-    if (!startInEditMode || initialSection !== "thresholds" || loading || loadError || autoEditStarted.current || planningSection !== "thresholds") return;
+    if (!startInEditMode || loading || loadError || autoEditStarted.current || planningSection !== initialSection) return;
     autoEditStarted.current = true;
-    setThresholdDraft(toThresholdDraft(thresholds));
-  }, [startInEditMode, initialSection, loading, loadError, planningSection, thresholds]);
+    if (initialSection === "thresholds") setThresholdDraft(toThresholdDraft(thresholds));
+    else {
+      setObjectiveDraft({ ...objective });
+      setTargetDraft(String(target));
+    }
+  }, [startInEditMode, initialSection, loading, loadError, planningSection, thresholds, objective, target]);
 
   const cancelEdit = () => {
     setObjectiveDraft(null);
