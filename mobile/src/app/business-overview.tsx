@@ -1,10 +1,12 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, PanResponder, ScrollView, StyleSheet, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import * as DocumentPicker from "expo-document-picker";
 import Svg, { Circle, ClipPath, Defs, G, Line, Path, Rect, Text as SvgText } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Text, TextInput } from "../components/typography";
 import Heading from "../components/ui/Heading";
+import Loader from "../components/ui/Loader";
 import { COLORS } from "../constants/colors";
 import { API_BASE_URL } from "../constants/config";
 import { useAuth } from "../services/auth/AuthContext";
@@ -47,6 +49,10 @@ function levelFor(value: string, growth: boolean) {
 function monthLabel(value: string) {
   const date = new Date(`${value}-01`);
   return `${date.toLocaleString("en-US", { month: "short" })}'${String(date.getFullYear()).slice(-2)}`;
+}
+
+function monthKeyFor(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 }
 
 function ChartTick({ x1, x2, y, label }: { x1: number; x2: number; y: number; label: string }) {
@@ -226,13 +232,40 @@ export default function BusinessOverviewScreen() {
   const [profile, setProfile] = useState<Profile>({});
   const [summary, setSummary] = useState("");
   const [summaryDraft, setSummaryDraft] = useState("");
+  const [website, setWebsite] = useState("");
+  const [websiteDraft, setWebsiteDraft] = useState("");
+  const [pptFileName, setPptFileName] = useState("");
+  const [selectedPpt, setSelectedPpt] = useState<DocumentPicker.DocumentPickerAsset | null>(null);
+  const [pptWasRemoved, setPptWasRemoved] = useState(false);
   const [journey, setJourney] = useState("");
+  const [journeyLoading, setJourneyLoading] = useState(false);
+  const [journeyError, setJourneyError] = useState("");
   const [salesHistory, setSalesHistory] = useState<SalesPoint[]>([]);
   const [objectiveHistory, setObjectiveHistory] = useState<ObjectivePoint[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [extractingSummary, setExtractingSummary] = useState(false);
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState("");
+
+  const loadBusinessJourney = useCallback(async (country: string, date: Date) => {
+    if (!token) return;
+    setJourneyLoading(true);
+    setJourneyError("");
+    try {
+      const month = date.toLocaleString("en-US", { month: "long" }).toLowerCase();
+      const params = new URLSearchParams({ countryName: country, month, year: String(date.getFullYear()) });
+      const response = await fetch(`${API_BASE_URL}/generate?${params}`, { headers: { Authorization: `Bearer ${token}` } });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result?.error || result?.details || "Failed to generate business journey.");
+      setJourney(String(result?.business_journey || ""));
+    } catch (journeyLoadError) {
+      setJourneyError(journeyLoadError instanceof Error ? journeyLoadError.message : "Unable to load business journey.");
+      setJourney("");
+    } finally {
+      setJourneyLoading(false);
+    }
+  }, [token]);
 
   const loadOverview = useCallback(async (signal?: AbortSignal) => {
     if (!token) { setLoading(false); setError("Authentication token is missing."); return; }
@@ -249,7 +282,7 @@ export default function BusinessOverviewScreen() {
 
       const country = String(profileData.country || profileData.country_name || "uk").toLowerCase();
       const now = new Date();
-      const month = now.toLocaleString("en-US", { month: "long" }).toLowerCase();
+      const month = monthKeyFor(now);
       const lastTwelveMonths = Array.from({ length: 12 }, (_, index) => {
         const date = new Date(now.getFullYear(), now.getMonth() - 11 + index, 1);
         return { month: date.toLocaleString("en-US", { month: "long" }), year: date.getFullYear(), label: `${date.toLocaleString("en-US", { month: "short" })}'${String(date.getFullYear()).slice(-2)}` };
@@ -283,23 +316,27 @@ export default function BusinessOverviewScreen() {
       const overview = summaryResponse.ok ? String(summaryData?.overview || "") : "";
       setSummary(overview);
       setSummaryDraft(overview);
+      const savedWebsite = String(summaryData?.website || "");
+      setWebsite(savedWebsite);
+      setWebsiteDraft(savedWebsite);
+      setPptFileName(String(summaryData?.ppt_file_name || ""));
+      setSelectedPpt(null);
+      setPptWasRemoved(false);
 
       if (overview) {
-        const journeyParams = new URLSearchParams({ countryName: country, month, year: String(now.getFullYear()) });
-        const journeyResponse = await fetch(`${API_BASE_URL}/generate?${journeyParams}`, {
-          headers: { Authorization: `Bearer ${token}` }, signal,
-        });
-        const journeyData = await journeyResponse.json().catch(() => ({}));
-        if (!signal?.aborted) setJourney(journeyResponse.ok ? String(journeyData?.business_journey || "") : "");
+        setLoading(false);
+        void loadBusinessJourney(country, now);
       } else {
         setJourney("");
+        setJourneyError("");
+        setJourneyLoading(false);
       }
     } catch (loadError) {
       if (!signal?.aborted) setError(loadError instanceof Error ? loadError.message : "Unable to load business overview.");
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [token]);
+  }, [token, loadBusinessJourney]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -307,25 +344,92 @@ export default function BusinessOverviewScreen() {
     return () => controller.abort();
   }, [loadOverview]);
 
+  const cancelSummaryEdit = () => {
+    setSummaryDraft(summary);
+    setWebsiteDraft(website);
+    setSelectedPpt(null);
+    setPptWasRemoved(false);
+    setEditing(false);
+  };
+
+  const pickPpt = async () => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (result.canceled) return;
+      const asset = result.assets[0];
+      if (!asset?.name.toLowerCase().endsWith(".pptx")) {
+        Alert.alert("Unsupported file", "Choose a PowerPoint presentation (.pptx) file.");
+        return;
+      }
+      setSelectedPpt(asset);
+      setPptWasRemoved(false);
+    } catch (pickerError) {
+      Alert.alert("Could not select file", pickerError instanceof Error ? pickerError.message : "Please try again.");
+    }
+  };
+
   const saveSummary = async () => {
     if (!token) return;
     const country = String(profile.country || profile.country_name || "uk").toLowerCase();
-    const month = new Date().toLocaleString("en-US", { month: "long" });
+    const month = monthKeyFor(new Date());
+    const businessContext = summaryDraft.trim();
+    const websiteUrl = websiteDraft.trim();
+    const pptNameToSave = selectedPpt?.name || (!pptWasRemoved ? pptFileName : "") || null;
+    if (!businessContext && !websiteUrl && !selectedPpt) {
+      Alert.alert("Business summary required", "Enter a business summary, website, or PPT file.");
+      return;
+    }
     try {
       setSaving(true);
+      let nextBusinessContext = businessContext;
+      if (!nextBusinessContext && (websiteUrl || selectedPpt)) {
+        setExtractingSummary(true);
+        const formData = new FormData();
+        formData.append("country", country);
+        formData.append("month", month);
+        if (websiteUrl) formData.append("website", websiteUrl);
+        if (selectedPpt) {
+          formData.append("ppt", {
+            uri: selectedPpt.uri,
+            name: selectedPpt.name,
+            type: selectedPpt.mimeType || "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+          } as any);
+        }
+        const analyzeResponse = await fetch(`${API_BASE_URL}/analyze-website`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+          body: formData,
+        });
+        const analyzeResult = await analyzeResponse.json().catch(() => ({}));
+        if (!analyzeResponse.ok) throw new Error(analyzeResult?.details || analyzeResult?.error || "Unable to extract your business summary.");
+        nextBusinessContext = String(analyzeResult?.data?.overview || "").trim();
+        if (!nextBusinessContext) throw new Error("No business context could be extracted. Try another website or PPT file.");
+      }
       const response = await fetch(`${API_BASE_URL}/objective`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ country, month, business_context: summaryDraft.trim(), website_url: profile.website || null }),
+        body: JSON.stringify({ country, month, business_context: nextBusinessContext, website_url: websiteUrl || null, ppt_file_name: pptNameToSave }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result?.error || "Failed to save business summary.");
-      setSummary(summaryDraft.trim());
+      setSummary(nextBusinessContext);
+      setSummaryDraft(nextBusinessContext);
+      setWebsite(websiteUrl);
+      setWebsiteDraft(websiteUrl);
+      setPptFileName(pptNameToSave || "");
+      setSelectedPpt(null);
+      setPptWasRemoved(false);
       setEditing(false);
       setJourney("");
+      setJourneyError("");
+      void loadBusinessJourney(country, new Date());
     } catch (saveError) {
       Alert.alert("Could not save", saveError instanceof Error ? saveError.message : "Please try again.");
-    } finally { setSaving(false); }
+    } finally { setSaving(false); setExtractingSummary(false); }
   };
 
   return (
@@ -337,21 +441,51 @@ export default function BusinessOverviewScreen() {
         <View style={styles.card}><Text style={styles.errorText}>{error}</Text><TouchableOpacity style={styles.retryButton} onPress={() => void loadOverview()}><Text style={styles.retryText}>Try again</Text></TouchableOpacity></View>
       ) : (
         <View style={styles.stack}>
-          <View style={styles.card}>
+          <View style={[styles.card, styles.summaryCard]}>
             <View style={styles.cardHeader}>
               <View style={styles.headingCopy}><Text style={styles.sectionTitle}>Business Summary</Text><Text style={styles.sectionSubtitle}>A snapshot of your business and priorities.</Text></View>
-              {!editing ? <TouchableOpacity accessibilityRole="button" onPress={() => { setSummaryDraft(summary); setEditing(true); }} style={styles.editButton}><Ionicons name="create-outline" size={18} color={COLORS.green} /><Text style={styles.editText}>Edit</Text></TouchableOpacity> : null}
+              {editing ? <View style={styles.summaryHeaderActions}>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Save business summary" disabled={saving} onPress={() => void saveSummary()} style={[styles.summaryIconButton, styles.saveIconButton, saving && styles.disabledButton]}>
+                  {saving ? <ActivityIndicator size="small" color={COLORS.white} /> : <Ionicons name="checkmark" size={19} color={COLORS.white} />}
+                </TouchableOpacity>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Cancel business summary edit" disabled={saving} onPress={cancelSummaryEdit} style={[styles.summaryIconButton, styles.cancelIconButton]}>
+                  <Ionicons name="close" size={18} color="#414042" />
+                </TouchableOpacity>
+              </View> : <TouchableOpacity accessibilityRole="button" onPress={() => { setSummaryDraft(summary); setWebsiteDraft(website); setSelectedPpt(null); setPptWasRemoved(false); setEditing(true); }} style={styles.editButton}><Ionicons name="create-outline" size={18} color={COLORS.green} /><Text style={styles.editText}>Edit</Text></TouchableOpacity>}
             </View>
-            {editing ? <TextInput multiline textAlignVertical="top" value={summaryDraft} onChangeText={setSummaryDraft} placeholder="Describe your business context…" style={styles.summaryInput} /> : summary ? <Text style={styles.bodyText}>{summary}</Text> : <Text style={styles.emptyText}>No business summary yet. Add one to personalize your business insights.</Text>}
-            {editing ? <View style={styles.actions}>
-              <TouchableOpacity disabled={saving} onPress={() => { setSummaryDraft(summary); setEditing(false); }} style={styles.secondaryButton}><Text style={styles.secondaryText}>Cancel</Text></TouchableOpacity>
-              <TouchableOpacity disabled={saving} onPress={() => void saveSummary()} style={[styles.primaryButton, saving && styles.disabledButton]}>{saving ? <ActivityIndicator color={COLORS.white} /> : <Text style={styles.primaryText}>Save summary</Text>}</TouchableOpacity>
-            </View> : null}
+            {editing ? <View style={styles.summaryEditContent}>
+              <Text style={styles.characterLimit}>Max 250 characters</Text>
+              <TextInput multiline maxLength={250} textAlignVertical="top" value={summaryDraft} onChangeText={setSummaryDraft} placeholder="Describe your business context…" style={styles.summaryInput} />
+              <View style={styles.extractDivider}><View style={styles.dividerLine} /><Text style={styles.dividerText}>OR AUTO-EXTRACT YOUR BUSINESS SUMMARY</Text><View style={styles.dividerLine} /></View>
+              <View style={[styles.extractFields, viewportWidth >= 680 && styles.extractFieldsWide]}>
+                <View style={styles.extractField}>
+                  <Text style={styles.inputLabel}>Website</Text>
+                  <View style={styles.websiteInputWrap}>
+                    <Ionicons name="globe-outline" size={17} color={COLORS.mutedText} />
+                    <TextInput value={websiteDraft} onChangeText={setWebsiteDraft} placeholder="https://yourwebsite.com" keyboardType="url" autoCapitalize="none" autoCorrect={false} style={styles.websiteInput} />
+                  </View>
+                </View>
+                <View style={styles.extractField}>
+                  <Text style={styles.inputLabel}>Files</Text>
+                  <View style={styles.filePickerRow}>
+                    <TouchableOpacity accessibilityRole="button" onPress={() => void pickPpt()} style={styles.uploadButton}>
+                      <Text style={styles.uploadButtonText}>Upload PPT</Text>
+                    </TouchableOpacity>
+                    <View style={styles.fileNameWrap}>
+                      <Text numberOfLines={1} ellipsizeMode="middle" style={styles.fileNameText}>{selectedPpt?.name || (!pptWasRemoved ? pptFileName : "") || "No file selected"}</Text>
+                      {(selectedPpt || (pptFileName && !pptWasRemoved)) ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="Remove selected PPT" onPress={() => { setSelectedPpt(null); setPptWasRemoved(true); }}><Ionicons name="close-circle" size={17} color={COLORS.mutedText} /></TouchableOpacity> : null}
+                    </View>
+                  </View>
+                </View>
+              </View>
+            </View> : summary ? <Text style={styles.bodyText}>{summary}</Text> : <Text style={styles.emptyText}>No business summary yet. Add one to personalize your business insights.</Text>}
+            {extractingSummary ? <View style={styles.summaryLoaderOverlay}><Loader size={128} label="Generating Business Summary…" /></View> : null}
           </View>
 
-          <View style={styles.card}>
+          <View style={[styles.card, styles.journeyCard]}>
             <View style={styles.cardHeader}><View style={styles.headingCopy}><Text style={styles.sectionTitle}>Business Journey</Text><Text style={styles.sectionSubtitle}>AI generated insights for your business.</Text></View></View>
-            {journey ? <Text style={styles.bodyText}>{journey}</Text> : <Text style={styles.emptyText}>Business Journey will generate after Business Summary is available.</Text>}
+            {journeyError ? <Text style={styles.errorText}>{journeyError}</Text> : journey ? <Text style={styles.bodyText}>{journey}</Text> : <Text style={styles.emptyText}>Business Journey will generate after Business Summary is available.</Text>}
+            {journeyLoading ? <View style={styles.journeyLoaderOverlay}><Loader size={128} label="Generating Business Journey…" /></View> : null}
           </View>
 
           <View style={styles.card}>
@@ -379,13 +513,20 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: COLORS.bgApp }, content: { padding: 16, paddingBottom: 32 },
   pageSubtitle: { color: COLORS.mutedText, fontSize: 14, lineHeight: 20, marginTop: 5, marginBottom: 18 }, stack: { gap: 14 },
   card: { gap: 15, padding: 16, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 17, backgroundColor: COLORS.bgCard },
+  summaryCard: { position: "relative", overflow: "hidden" }, journeyCard: { position: "relative", overflow: "hidden" }, summaryLoaderOverlay: { ...StyleSheet.absoluteFill, zIndex: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.82)" }, journeyLoaderOverlay: { ...StyleSheet.absoluteFill, zIndex: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.82)" },
   cardHeader: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 12, paddingBottom: 13, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine },
   headingCopy: { flex: 1, gap: 4 }, sectionTitle: { color: COLORS.darkText, fontSize: 16, fontWeight: "700" }, sectionSubtitle: { color: COLORS.mutedText, fontSize: 12, lineHeight: 17 },
   editButton: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 9, paddingVertical: 6, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 9 }, editText: { color: COLORS.green, fontSize: 12, fontWeight: "700" },
   bodyText: { color: COLORS.darkText, fontSize: 14, lineHeight: 21 }, emptyText: { color: COLORS.mutedText, fontSize: 13, lineHeight: 19, fontStyle: "italic" },
   chartHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingBottom: 13, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine }, chartTitle: { flex: 1, color: "#37455F", fontSize: 15, fontWeight: "700" },
   chartLegend: { flexDirection: "row", alignItems: "center", gap: 7 }, legendDot: { width: 9, height: 9, borderRadius: 0 }, legendText: { color: COLORS.mutedText, fontSize: 11, marginRight: 8 },
+  summaryHeaderActions: { flexDirection: "row", alignItems: "center", gap: 8 }, summaryIconButton: { width: 38, height: 36, borderRadius: 10, alignItems: "center", justifyContent: "center" }, saveIconButton: { backgroundColor: "#37455F" }, cancelIconButton: { backgroundColor: COLORS.white, borderWidth: 1, borderColor: "#D7DDE6" },
+  summaryEditContent: { gap: 10 }, characterLimit: { color: COLORS.mutedText, fontSize: 10, textAlign: "right" },
   summaryInput: { minHeight: 128, padding: 12, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 10, color: COLORS.darkText, fontSize: 14, lineHeight: 20, backgroundColor: "#FCFDFC" },
+  extractDivider: { flexDirection: "row", alignItems: "center", gap: 8, marginVertical: 10 }, dividerLine: { height: 1, flex: 1, backgroundColor: COLORS.borderLine }, dividerText: { color: COLORS.mutedText, fontSize: 9, letterSpacing: 0.6 },
+  extractFields: { gap: 14 }, extractFieldsWide: { flexDirection: "row" }, extractField: { flex: 1, minWidth: 0, gap: 7 }, inputLabel: { color: COLORS.darkText, fontSize: 11 },
+  websiteInputWrap: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 11, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 10, backgroundColor: COLORS.bgCard }, websiteInput: { flex: 1, minWidth: 0, paddingVertical: 8, color: COLORS.darkText, fontSize: 12 },
+  filePickerRow: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 8, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 10, backgroundColor: COLORS.bgCard }, uploadButton: { paddingHorizontal: 11, paddingVertical: 8, borderRadius: 8, backgroundColor: "#F1F3F2" }, uploadButtonText: { color: COLORS.darkText, fontSize: 11, fontWeight: "600" }, fileNameWrap: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }, fileNameText: { flex: 1, minWidth: 0, color: COLORS.mutedText, fontSize: 11 },
   actions: { flexDirection: "row", justifyContent: "flex-end", gap: 9 }, primaryButton: { minHeight: 42, minWidth: 120, paddingHorizontal: 14, borderRadius: 11, backgroundColor: COLORS.green, alignItems: "center", justifyContent: "center" }, secondaryButton: { minHeight: 42, minWidth: 90, paddingHorizontal: 14, borderRadius: 11, borderWidth: 1, borderColor: COLORS.lightGray, alignItems: "center", justifyContent: "center" }, disabledButton: { opacity: 0.6 }, primaryText: { color: COLORS.white, fontSize: 13, fontWeight: "700" }, secondaryText: { color: COLORS.green, fontSize: 13, fontWeight: "700" },
   center: { padding: 40, alignItems: "center", gap: 12 }, helper: { color: COLORS.mutedText, fontSize: 13, lineHeight: 19 }, errorText: { color: COLORS.red, fontSize: 13 }, retryButton: { alignSelf: "flex-start", paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10, backgroundColor: COLORS.green }, retryText: { color: COLORS.white, fontSize: 13, fontWeight: "700" },
 });
