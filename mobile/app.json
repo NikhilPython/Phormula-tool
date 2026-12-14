@@ -49,7 +49,7 @@
           "supportsOpeningDocumentsInPlace": true,
           "enableFileSharing": true
         }
-      ]
+      ],
     ],
     "experiments": {
       "typedRoutes": true,

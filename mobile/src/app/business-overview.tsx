@@ -7,6 +7,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Text, TextInput } from "../components/typography";
 import Heading from "../components/ui/Heading";
 import Loader from "../components/ui/Loader";
+import SegmentedToggle from "../components/ui/SegmentedToggle";
+import PlanningSetupTab from "../components/businessOverview/PlanningSetupTab";
 import { COLORS } from "../constants/colors";
 import { API_BASE_URL } from "../constants/config";
 import { useAuth } from "../services/auth/AuthContext";
@@ -230,6 +232,7 @@ export default function BusinessOverviewScreen() {
   const { width: viewportWidth } = useWindowDimensions();
   const { token } = useAuth();
   const [profile, setProfile] = useState<Profile>({});
+  const [activeOverviewTab, setActiveOverviewTab] = useState<"business_summary" | "planning_setup">("business_summary");
   const [summary, setSummary] = useState("");
   const [summaryDraft, setSummaryDraft] = useState("");
   const [website, setWebsite] = useState("");
@@ -432,13 +435,26 @@ export default function BusinessOverviewScreen() {
     } finally { setSaving(false); setExtractingSummary(false); }
   };
 
+
   return (
     <ScrollView style={styles.screen} contentContainerStyle={[styles.content, { paddingTop: Math.max(insets.top + 12, 24) }]} keyboardShouldPersistTaps="handled">
       <Heading variant="screen">Business Overview</Heading>
       <Text style={styles.pageSubtitle}>Your business summary, journey and performance insights.</Text>
+      <View style={styles.overviewTabWrap}>
+        <SegmentedToggle
+          value={activeOverviewTab}
+          options={[
+            { value: "business_summary" as const, label: "Business Summary" },
+            { value: "planning_setup" as const, label: "Planning and Setup" },
+          ]}
+          onChange={setActiveOverviewTab}
+        />
+      </View>
 
       {loading ? <View style={styles.center}><Loader size={128} label="Loading Business Overview…" /></View> : error ? (
         <View style={styles.card}><Text style={styles.errorText}>{error}</Text><TouchableOpacity style={styles.retryButton} onPress={() => void loadOverview()}><Text style={styles.retryText}>Try again</Text></TouchableOpacity></View>
+      ) : activeOverviewTab === "planning_setup" ? (
+        <PlanningSetupTab profile={profile} token={token} />
       ) : (
         <View style={styles.stack}>
           <View style={[styles.card, styles.summaryCard]}>
@@ -516,6 +532,7 @@ export default function BusinessOverviewScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: COLORS.bgApp }, content: { padding: 16, paddingBottom: 32 },
   pageSubtitle: { color: COLORS.mutedText, fontSize: 14, lineHeight: 20, marginTop: 5, marginBottom: 18 }, stack: { gap: 14 },
+  overviewTabWrap: { marginBottom: 16 },
   card: { gap: 15, padding: 16, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 17, backgroundColor: COLORS.bgCard },
   summaryCard: { position: "relative", overflow: "hidden" }, journeyCard: { position: "relative", overflow: "hidden" }, summaryLoaderOverlay: { ...StyleSheet.absoluteFill, zIndex: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.82)" }, journeyLoaderOverlay: { ...StyleSheet.absoluteFill, zIndex: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.82)" },
   cardHeader: { minHeight: 36, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, paddingBottom: 13, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine },
