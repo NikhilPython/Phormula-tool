@@ -11,6 +11,7 @@ export default function AccountScreen() {
   const { user, signOut } = useAuth();
   const profile = useUserProfile();
   const router = useRouter();
+  const isMember = Boolean((profile as any)?.is_member);
 
   const handleLogout = async () => {
     await signOut();
@@ -34,6 +35,20 @@ export default function AccountScreen() {
         </View>
         <Ionicons name="chevron-forward" size={20} color={COLORS.mutedText} />
       </TouchableOpacity>
+
+      {!isMember ? <TouchableOpacity
+        accessibilityRole="button"
+        style={[styles.settingsCard, styles.cardSpacing]}
+        onPress={() => router.push("/team-members" as any)}
+        activeOpacity={0.8}
+      >
+        <View style={styles.settingsIcon}><Ionicons name="people-outline" size={22} color={COLORS.green} /></View>
+        <View style={styles.settingsCopy}>
+          <Text style={styles.settingsTitle}>Team Members</Text>
+          <Text style={styles.settingsSubtitle}>View the people who have access to your workspace</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={20} color={COLORS.mutedText} />
+      </TouchableOpacity> : null}
 
       <TouchableOpacity
         accessibilityRole="button"

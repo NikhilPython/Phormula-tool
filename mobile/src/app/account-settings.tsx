@@ -15,7 +15,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Text, TextInput } from "../components/typography";
 import Heading from "../components/ui/Heading";
-import SegmentedToggle from "../components/ui/SegmentedToggle";
 import { COLORS } from "../constants/colors";
 import { API_BASE_URL } from "../constants/config";
 import { useAuth } from "../services/auth/AuthContext";
@@ -101,8 +100,6 @@ export default function AccountSettingsScreen() {
   const [saving, setSaving] = useState(false);
   const [editingPersonal, setEditingPersonal] = useState(false);
   const [editingCompany, setEditingCompany] = useState(false);
-  const [selectedTab, setSelectedTab] = useState<"details" | "team">("details");
-  const [expandedMemberId, setExpandedMemberId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState("");
 
   const loadProfile = useCallback(async () => {
@@ -193,8 +190,6 @@ export default function AccountSettingsScreen() {
   const isPersonalComplete = Boolean(profile.name?.trim() && profile.phone_number?.trim());
   const address = profile.address || {};
   const isCompanyComplete = Boolean(profile.company_name?.trim() && profile.brand_name?.trim() && profile.homeCurrency?.trim() && address.building?.trim() && address.city?.trim() && address.state?.trim() && address.country?.trim() && address.zipcode?.trim());
-  const members: Profile[] = Array.isArray(profile.members) ? profile.members : [];
-  const isMember = Boolean(profile.is_member);
   const connectedPlatforms = useMemo(() => [
     { name: "Amazon US", connected: amazonMarketplaceIds.includes("ATVPDKIKX0DER"), flag: require("../../assets/integrations/usFlag.png"), amazonAds: false },
     { name: "Amazon UK", connected: amazonMarketplaceIds.includes("A1F83G8C2ARO7P"), flag: require("../../assets/integrations/ukFlag.png"), amazonAds: false },
@@ -205,52 +200,10 @@ export default function AccountSettingsScreen() {
     <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <ScrollView contentContainerStyle={[styles.content, { paddingTop: Math.max(insets.top + 12, 24) }]} keyboardShouldPersistTaps="handled">
         <Heading variant="screen">Account Settings</Heading>
-        <Text style={styles.pageSubtitle}>Manage your profile, country, integrations and performance targets</Text>
-
-        <View style={{ marginBottom: 16 }}>
-          <SegmentedToggle
-            value={selectedTab}
-            options={[
-              { value: "details" as const, label: "User Details" },
-              ...(!isMember ? [{ value: "team" as const, label: "Team Members" }] : []),
-            ]}
-            onChange={setSelectedTab}
-          />
-        </View>
+        <Text style={styles.pageSubtitle}>Manage your Profile, Country and Integrations.</Text>
 
         {loading ? <View style={styles.center}><ActivityIndicator color={COLORS.green} /><Text style={styles.helper}>Loading account settings…</Text></View> : loadError ? (
           <View style={styles.errorBox}><Text style={styles.errorText}>{loadError}</Text><ActionButton label="Try again" onPress={() => void loadProfile()} secondary /></View>
-        ) : selectedTab === "team" && !isMember ? (
-          <View style={styles.sectionStack}>
-            <SectionCard title="Team Members" subtitle="People who have access to your workspace.">
-              {members.length === 0 ? <Text style={styles.helper}>No team members have been added yet.</Text> : members.map((member, index) => {
-                const memberId = String(member.id || member.member_id || index);
-                const expanded = expandedMemberId === memberId;
-                const countryAccess: Record<string, string[]> = member.country_access && typeof member.country_access === "object" ? member.country_access : {};
-                const memberCountries = Object.keys(countryAccess).length ? Object.keys(countryAccess) : (Array.isArray(member.countries) ? member.countries.map(String) : []);
-                const memberModules = Array.isArray(member.modules) ? member.modules.map(String) : [];
-                const addedOn = member.created_at ? new Date(member.created_at).toLocaleDateString() : "—";
-                return (
-                  <View key={memberId} style={styles.memberCard}>
-                    <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpandedMemberId(expanded ? null : memberId)} style={styles.memberRow}>
-                      <View style={styles.avatar}><Text style={styles.avatarText}>{String(member.member_name || member.name || "T").slice(0, 1).toUpperCase()}</Text></View>
-                      <View style={styles.memberInfo}><Text style={styles.memberName}>{member.member_name || member.name || "Team member"}</Text><Text style={styles.memberEmail}>{member.email || ""}</Text></View>
-                      <Text style={styles.role}>{member.role || member.member_role || "Member"}</Text>
-                      <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={18} color={COLORS.mutedText} />
-                    </TouchableOpacity>
-                    {expanded && <View style={styles.memberDetails}>
-                      <View style={styles.memberDetailRow}><Text style={styles.memberDetailLabel}>Role</Text><Text style={styles.memberDetailValue}>{member.role || member.member_role || "Member"}</Text></View>
-                      <View style={styles.memberDetailRow}><Text style={styles.memberDetailLabel}>Countries</Text><Text style={styles.memberDetailValue}>{memberCountries.length ? memberCountries.join(", ") : "—"}</Text></View>
-                      {Object.keys(countryAccess).length ? Object.entries(countryAccess).map(([country, modules]) => (
-                        <View key={country} style={styles.memberDetailRow}><Text style={styles.memberDetailLabel}>{country} access</Text><Text style={styles.memberDetailValue}>{modules.map((module) => module.toLowerCase().replace(/_/g, " ")).join(", ") || "No sections selected"}</Text></View>
-                      )) : <View style={styles.memberDetailRow}><Text style={styles.memberDetailLabel}>Sections</Text><Text style={styles.memberDetailValue}>{memberModules.length ? memberModules.map((module) => module.toLowerCase().replace(/_/g, " ")).join(", ") : "—"}</Text></View>}
-                      <View style={styles.memberDetailRow}><Text style={styles.memberDetailLabel}>Added on</Text><Text style={styles.memberDetailValue}>{addedOn}</Text></View>
-                    </View>}
-                  </View>
-                );
-              })}
-            </SectionCard>
-          </View>
         ) : (
           <View style={styles.sectionStack}>
             <SectionCard title="1. Personal Details" status={isPersonalComplete ? "Completed" : "Incomplete"} subtitle="Manage your name, phone number and account password.">
@@ -318,5 +271,5 @@ const styles = StyleSheet.create({
   passwordRow: { flexDirection: "row", alignItems: "center", gap: 12, padding: 12, borderRadius: 13, borderWidth: 1, borderColor: "#DCECE4", backgroundColor: "#F8FCF9" }, passwordCopy: { flex: 1 }, passwordHint: { color: COLORS.mutedText, fontSize: 10, lineHeight: 14, marginTop: 4 }, resetText: { color: COLORS.green, fontSize: 11, fontWeight: "700" }, memberName: { color: COLORS.darkText, fontSize: 14, fontWeight: "700" }, memberEmail: { color: COLORS.mutedText, fontSize: 12, marginTop: 3 },
   actions: { flexDirection: "row", justifyContent: "flex-end", gap: 9 }, actionButton: { minHeight: 42, minWidth: 108, paddingHorizontal: 14, borderRadius: 11, backgroundColor: COLORS.green, alignItems: "center", justifyContent: "center" }, secondaryButton: { backgroundColor: COLORS.bgCard, borderWidth: 1, borderColor: COLORS.lightGray }, disabledButton: { opacity: 0.55 }, actionText: { color: COLORS.white, fontSize: 13, fontWeight: "700" }, secondaryActionText: { color: COLORS.green },
   planStatus: { flexDirection: "row", alignItems: "center", gap: 9 }, planText: { color: COLORS.green, fontSize: 14, fontWeight: "700" }, helper: { color: COLORS.mutedText, fontSize: 13, lineHeight: 19 }, integrationGrid: { gap: 10 }, integrationCard: { width: "100%", flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 12, borderWidth: 1, borderColor: "#E1E7E3", borderRadius: 16, backgroundColor: "#FCFDFC" }, integrationNameRow: { flex: 1, flexDirection: "row", alignItems: "center", gap: 11 }, integrationStatusColumn: { alignItems: "flex-end", justifyContent: "center", gap: 6 }, platformIcon: { width: 42, height: 42, alignItems: "center", justifyContent: "center", borderRadius: 13, backgroundColor: COLORS.white, shadowColor: COLORS.shadow, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.08, shadowRadius: 4, elevation: 2 }, amazonAdsLogo: { width: 35, height: 35, borderRadius: 8 }, countryFlag: { width: 24, height: 15 }, flagSpacer: { height: 15 }, integrationPlatformName: { color: COLORS.darkText, fontSize: 14, fontWeight: "600" }, connectionPill: { alignSelf: "flex-end", backgroundColor: "#F1F3F2", paddingHorizontal: 9, paddingVertical: 6, borderRadius: 20 }, connectedPill: { backgroundColor: "#EAF7F1" }, connectionText: { fontSize: 10, color: COLORS.mutedText, fontWeight: "700" }, connectedText: { color: COLORS.green },
-  memberCard: { overflow: "hidden", borderRadius: 12, borderWidth: 1, borderColor: COLORS.borderLine, backgroundColor: COLORS.white }, memberRow: { flexDirection: "row", alignItems: "center", gap: 10, padding: 10 }, memberDetails: { gap: 10, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 14, borderTopWidth: 1, borderTopColor: COLORS.borderLine, backgroundColor: "#FBFDFC" }, memberDetailRow: { flexDirection: "row", alignItems: "flex-start", gap: 10 }, memberDetailLabel: { width: 94, color: COLORS.mutedText, fontSize: 11, fontWeight: "700" }, memberDetailValue: { flex: 1, color: COLORS.darkText, fontSize: 12, lineHeight: 17, textTransform: "capitalize" }, avatar: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center", backgroundColor: "#EAF7F1" }, avatarText: { color: COLORS.green, fontWeight: "700" }, memberInfo: { flex: 1 }, role: { color: COLORS.mutedText, fontSize: 11 }, center: { padding: 40, alignItems: "center", gap: 12 }, errorBox: { padding: 16, gap: 12, borderWidth: 1, borderColor: "#E7C8C8", borderRadius: 14, backgroundColor: COLORS.bgCard }, errorText: { color: COLORS.red, fontSize: 13 },
+  center: { padding: 40, alignItems: "center", gap: 12 }, errorBox: { padding: 16, gap: 12, borderWidth: 1, borderColor: "#E7C8C8", borderRadius: 14, backgroundColor: COLORS.bgCard }, errorText: { color: COLORS.red, fontSize: 13 },
 });
