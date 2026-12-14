@@ -5,6 +5,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { Text } from "../typography";
 import Heading from "../ui/Heading";
+import SegmentedToggle from "../ui/SegmentedToggle";
 import { API_BASE_URL } from "../../constants/config";
 import { COLORS } from "../../constants/colors";
 
@@ -12,6 +13,34 @@ type Item = { id: string; title: string; reason: string; priority: string; actio
 type Assignment = { id: string; item: Item; status: "Pending" | "Action Taken" | "Resolved"; member_name: string; member_id: number; can_act: boolean; can_reassign: boolean; can_comment: boolean; can_retry_email: boolean; email_sent_at: string | null; assigned_at: string; taken_at: string | null; resolved_at: string | null; activity_updated_at: string | null; unread_comment?: { id: string } | null; country: string; month: string; year: number };
 type Activity = { id?: string; type: string; at: string; actor_name: string; assignee_name?: string; comment?: string };
 const views = ["Action Items", "Action Taken", "Action Resolved", "Action Assigned"] as const;
+const metricDisplayOrder = new Map([["Products",0],["SKUs",0],["Affected SKUs",0],["New SKUs",0],["Sea dispatch",1],["Air dispatch",2]]);
+const priorityStyles = StyleSheet.create({
+  badge: { minWidth: 68, minHeight: 28, alignItems: "center", justifyContent: "center", borderWidth: 1, borderRadius: 6, paddingHorizontal: 9 },
+  critical: { borderColor: "#FFB8B8", backgroundColor: "#FFF2F2" },
+  high: { borderColor: "#FFD0B5", backgroundColor: "#FFF6EF" },
+  medium: { borderColor: "#F3D99B", backgroundColor: "#FFF9EA" },
+  opportunity: { borderColor: "#A9DDCF", backgroundColor: "#EFFAF6" },
+  custom: { borderColor: "#E2E8F0", backgroundColor: "#F8FAFC" },
+  criticalText: { color: "#E83D3D", fontSize: 10, fontWeight: "700" as const },
+  highText: { color: "#E56A25", fontSize: 10, fontWeight: "700" as const },
+  mediumText: { color: "#D59000", fontSize: 10, fontWeight: "700" as const },
+  opportunityText: { color: "#168A70", fontSize: 10, fontWeight: "700" as const },
+  customText: { color: "#64748B", fontSize: 10, fontWeight: "700" as const },
+});
+const lifecycleStyles = StyleSheet.create({
+  titleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  title: { flex: 1, minWidth: 0 },
+  badge: { minHeight: 28, justifyContent: "center", borderWidth: 1, borderRadius: 999, paddingHorizontal: 8 },
+  assignee: { color: "#536781", fontSize: 10, fontWeight: "600" as const },
+  taken: { borderColor: "#BAE6FD", backgroundColor: "#F0F9FF" },
+  resolved: { borderColor: "#A7F3D0", backgroundColor: "#ECFDF5" },
+  takenText: { color: "#0369A1", fontSize: 9, fontWeight: "700" as const },
+  resolvedText: { color: "#047857", fontSize: 9, fontWeight: "700" as const },
+});
+const actionButtonStyles = StyleSheet.create({
+  markTaken: { minHeight: 28, justifyContent: "center", borderWidth: 1, borderColor: COLORS.green, borderRadius: 8, backgroundColor: COLORS.green, paddingHorizontal: 10, paddingVertical: 7 },
+  markTakenText: { color: COLORS.lightYellow, fontSize: 10, fontWeight: "700" as const },
+});
 const makeId = () => `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}-4${Math.random().toString(16).slice(2, 5)}-a${Math.random().toString(16).slice(2, 5)}-${Math.random().toString(16).slice(2, 14)}`;
 const textOf = (e: unknown) => e instanceof Error ? e.message : "Something went wrong. Please try again.";
 
@@ -44,14 +73,14 @@ export default function ActionItems({ token, country, month, year }: { token: st
 
   return <View style={s.wrap}>
     <View style={s.head}><View style={{ flex: 1, minWidth: 0 }}><Heading variant="section">Action Items</Heading></View>{loading ? <ActivityIndicator color={COLORS.green} /> : null}{role === "owner" && <><TouchableOpacity accessibilityRole="button" accessibilityLabel="Edit alert thresholds" style={s.editButton} onPress={openThresholds}><Ionicons name="create-outline" size={18} color={COLORS.darkText} /></TouchableOpacity><TouchableOpacity accessibilityRole="button" accessibilityLabel="Add a new action item" style={s.addButton} onPress={() => startAssign()}><Ionicons name="add" size={23} color={COLORS.lightYellow} /></TouchableOpacity></>}</View>
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.tabs}>{views.map(v => <TouchableOpacity key={v} onPress={() => setTab(v)} style={[s.tab, tab === v && s.selected]}><Text style={[s.tabText, tab === v && s.selectedText]}>{v}</Text></TouchableOpacity>)}</ScrollView>
-    <View style={s.toolbar}><Text style={s.count}>{visible.length} {tab.toLowerCase()}</Text>{country !== "global" || tab === "Action Assigned" ? null : <Text style={s.hint}>Choose a country dashboard to assign work.</Text>}</View>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.tabs}><SegmentedToggle value={tab} options={views.map(value => ({ value, label: value }))} onChange={setTab} compact /></ScrollView>
+    {country === "global" && tab !== "Action Assigned" && <Text style={s.hint}>Choose a country dashboard to assign work.</Text>}
     {!!error && <View style={s.errorBox}><Text style={s.error}>{error}</Text><TouchableOpacity onPress={refresh}><Text style={s.link}>Retry</Text></TouchableOpacity></View>}
     {visible.length === 0 && !loading ? <Text style={s.empty}>No action items in this view.</Text> : visible.map(({ item, status, assignment }) => <View key={assignment?.id || item.id} style={s.card}>
-      <View style={s.row}><Text style={[s.priority, { color: item.priority === "Critical" ? "#C33" : item.priority === "High" ? "#D66A35" : "#B27600" }]}>{item.priority || "Custom"}</Text><TouchableOpacity disabled={!assignment} onPress={() => assignment && void openDetails(item, assignment)}><Text style={s.status}>{assignment ? `${assignment.member_name} · ${status}` : status}</Text></TouchableOpacity></View>
-      <Text style={s.title}>{item.title}</Text><Text style={s.reason}>{item.reason}</Text>
-      {item.metrics?.length > 0 && status !== "Resolved" ? <View style={s.metrics}>{item.metrics.slice(0, 3).map(m => <View key={m.label} style={s.metric}><Text style={s.metricValue}>{m.value}</Text><Text style={s.metricLabel}>{m.label}</Text></View>)}</View> : null}
-      <View style={s.row}><TouchableOpacity onPress={() => assignment ? void openDetails(item, assignment) : null}><Text style={s.action}>{assignment ? "View activity and comments" : item.action}</Text></TouchableOpacity><View style={s.actions}>{!assignment && role === "owner" && country !== "global" && status !== "Resolved" && <TouchableOpacity style={s.outline} onPress={() => startAssign(item)}><Text style={s.buttonText}>Assign</Text></TouchableOpacity>}{status !== "Resolved" && (assignment?.can_act || !assignment) && <TouchableOpacity style={s.outline} onPress={() => void toggleTaken(item, assignment)}><Text style={s.buttonText}>{status === "Action Taken" ? "Undo taken" : "Mark as taken"}</Text></TouchableOpacity>}</View></View>
+      {assignment ? <View style={[s.row, { justifyContent: "flex-end" }]}><TouchableOpacity onPress={() => void openDetails(item, assignment)}><Text style={lifecycleStyles.assignee}>{assignment.member_name}</Text></TouchableOpacity></View> : null}
+      <View style={lifecycleStyles.titleRow}><Text style={[s.title,lifecycleStyles.title]}>{item.title}</Text>{status === "Action Taken" ? <View style={[lifecycleStyles.badge,lifecycleStyles.taken]}><Text style={lifecycleStyles.takenText}>Action Taken</Text></View> : status === "Resolved" ? <View style={[lifecycleStyles.badge,lifecycleStyles.resolved]}><Text style={lifecycleStyles.resolvedText}>Resolved</Text></View> : null}</View><Text style={s.reason}>{item.reason}</Text>
+      {item.metrics?.length > 0 && status !== "Resolved" ? <View style={s.metrics}>{[...item.metrics].map((metric,index)=>({metric,index})).sort((a,b)=>(metricDisplayOrder.get(a.metric.label)??3)-(metricDisplayOrder.get(b.metric.label)??3)||a.index-b.index).slice(0, 3).map(({metric}) => <View key={metric.label} style={s.metric}><Text style={s.metricValue}>{metric.value}</Text><Text style={s.metricLabel}>{metric.label}</Text></View>)}</View> : null}
+      <View style={s.row}><View style={[priorityStyles.badge, item.priority === "Critical" ? priorityStyles.critical : item.priority === "High" ? priorityStyles.high : item.priority === "Medium" ? priorityStyles.medium : item.priority === "Opportunity" ? priorityStyles.opportunity : priorityStyles.custom]}><Text style={item.priority === "Critical" ? priorityStyles.criticalText : item.priority === "High" ? priorityStyles.highText : item.priority === "Medium" ? priorityStyles.mediumText : item.priority === "Opportunity" ? priorityStyles.opportunityText : priorityStyles.customText}>{item.priority || "Custom"}</Text></View><View style={s.actions}>{!assignment && role === "owner" && country !== "global" && status !== "Resolved" && <TouchableOpacity style={s.outline} onPress={() => startAssign(item)}><Text style={s.buttonText}>Assign</Text></TouchableOpacity>}{status !== "Resolved" && (assignment?.can_act || !assignment) && <TouchableOpacity style={status === "Action Taken" ? s.outline : actionButtonStyles.markTaken} onPress={() => void toggleTaken(item, assignment)}><Text style={status === "Action Taken" ? s.buttonText : actionButtonStyles.markTakenText}>{status === "Action Taken" ? "Undo taken" : "Mark as taken"}</Text></TouchableOpacity>}</View></View>
     </View>)}
 
     <Modal visible={Boolean(dialog)} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => { if (!saving) setDialog(null); }}>
