@@ -9,6 +9,17 @@ import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { COLORS } from "../../constants/colors";
 
+function AccountMenuRow({ icon, label, onPress, last = false }: { icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void; last?: boolean }) {
+  return <View>
+    <TouchableOpacity accessibilityRole="button" style={styles.menuRow} onPress={onPress} activeOpacity={0.65}>
+      <Ionicons name={icon} size={18} color={COLORS.mutedText} />
+      <Text style={styles.menuLabel}>{label}</Text>
+      <Ionicons name="chevron-forward" size={16} color={COLORS.mutedText} />
+    </TouchableOpacity>
+    {!last ? <View style={styles.menuDivider} /> : null}
+  </View>;
+}
+
 export default function AccountScreen() {
   const { signOut } = useAuth();
   const profile = useUserProfile();
@@ -33,44 +44,11 @@ export default function AccountScreen() {
       <Heading variant="title" style={styles.title}>Account</Heading>
       <Text style={styles.tagline}>Manage your Business, Team, and Account Settings.</Text>
 
-      <TouchableOpacity
-        accessibilityRole="button"
-        style={styles.settingsCard}
-        onPress={() => router.push("/business-overview" as any)}
-        activeOpacity={0.8}
-      >
-        <View style={styles.settingsIcon}><Ionicons name="bar-chart-outline" size={22} color={COLORS.green} /></View>
-        <View style={styles.settingsCopy}>
-          <Text style={styles.settingsTitle}>Business Overview</Text>
-        </View>
-        <Ionicons name="chevron-forward" size={20} color={COLORS.mutedText} />
-      </TouchableOpacity>
-
-      {!isMember ? <TouchableOpacity
-        accessibilityRole="button"
-        style={[styles.settingsCard, styles.cardSpacing]}
-        onPress={() => router.push("/team-members" as any)}
-        activeOpacity={0.8}
-      >
-        <View style={styles.settingsIcon}><Ionicons name="people-outline" size={22} color={COLORS.green} /></View>
-        <View style={styles.settingsCopy}>
-          <Text style={styles.settingsTitle}>Team Members</Text>
-        </View>
-        <Ionicons name="chevron-forward" size={20} color={COLORS.mutedText} />
-      </TouchableOpacity> : null}
-
-      <TouchableOpacity
-        accessibilityRole="button"
-        style={[styles.settingsCard, styles.cardSpacing]}
-        onPress={() => router.push("/account-settings" as any)}
-        activeOpacity={0.8}
-      >
-        <View style={styles.settingsIcon}><Ionicons name="person-outline" size={22} color={COLORS.green} /></View>
-        <View style={styles.settingsCopy}>
-          <Text style={styles.settingsTitle}>Account Settings</Text>
-        </View>
-        <Ionicons name="chevron-forward" size={20} color={COLORS.mutedText} />
-      </TouchableOpacity>
+      <View style={styles.menuCard}>
+        <AccountMenuRow icon="bar-chart-outline" label="Business Overview" onPress={() => router.push("/business-overview" as any)} last={isMember} />
+        {!isMember ? <AccountMenuRow icon="people-outline" label="Team Members" onPress={() => router.push("/team-members" as any)} /> : null}
+        <AccountMenuRow icon="person-outline" label="Account Settings" onPress={() => router.push("/account-settings" as any)} last />
+      </View>
 
       <Pressable accessibilityRole="button" accessibilityLabel="Sign out" accessibilityState={{ disabled: signingOut, busy: signingOut }} disabled={signingOut} style={({ pressed }) => [styles.logoutBtn, { marginBottom: Math.max(insets.bottom, 16) + 48 }, pressed && styles.logoutBtnPressed, signingOut && styles.logoutBtnBusy]} onPress={() => void handleLogout()}>
         {({ pressed }) => signingOut
@@ -85,11 +63,10 @@ const styles = StyleSheet.create({
   container: { flex: 1, padding: 20, backgroundColor: COLORS.bgApp },
   title: { marginTop: 24, marginBottom: 4 },
   tagline: { fontSize: 14, color: COLORS.mutedText, marginBottom: 22 },
-  settingsCard: { flexDirection: "row", alignItems: "center", gap: 14, padding: 16, borderRadius: 16, borderWidth: 1, borderColor: COLORS.lightGray, backgroundColor: COLORS.bgCard },
-  cardSpacing: { marginTop: 12 },
-  settingsIcon: { width: 46, height: 46, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: "#EAF5F0" },
-  settingsCopy: { flex: 1, gap: 4 },
-  settingsTitle: { color: COLORS.darkText, fontSize: 16, fontWeight: "700" },
+  menuCard: { overflow: "hidden", borderRadius: 14, borderWidth: 1, borderColor: COLORS.lightGray, backgroundColor: COLORS.bgCard },
+  menuRow: { minHeight: 56, flexDirection: "row", alignItems: "center", gap: 13, paddingHorizontal: 16, paddingVertical: 10 },
+  menuLabel: { flex: 1, color: COLORS.darkText, fontSize: 14, fontWeight: "600" },
+  menuDivider: { height: StyleSheet.hairlineWidth, marginLeft: 46, backgroundColor: COLORS.borderLine },
   logoutBtn: { marginTop: "auto", minHeight: 50, padding: 14, borderRadius: 12, borderWidth: 1, borderColor: COLORS.red, alignItems: "center", justifyContent: "center", backgroundColor: COLORS.bgCard },
   logoutBtnPressed: { backgroundColor: COLORS.red },
   logoutText: { color: COLORS.red, fontWeight: "700" },
