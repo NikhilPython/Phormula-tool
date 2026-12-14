@@ -24,6 +24,20 @@ export default function AccountScreen() {
       <TouchableOpacity
         accessibilityRole="button"
         style={styles.settingsCard}
+        onPress={() => router.push("/business-overview" as any)}
+        activeOpacity={0.8}
+      >
+        <View style={styles.settingsIcon}><Ionicons name="bar-chart-outline" size={22} color={COLORS.green} /></View>
+        <View style={styles.settingsCopy}>
+          <Text style={styles.settingsTitle}>Business Overview</Text>
+          <Text style={styles.settingsSubtitle}>View your business summary, journey and performance insights</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={20} color={COLORS.mutedText} />
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        accessibilityRole="button"
+        style={[styles.settingsCard, styles.cardSpacing]}
         onPress={() => router.push("/account-settings" as any)}
         activeOpacity={0.8}
       >
@@ -47,6 +61,7 @@ const styles = StyleSheet.create({
   title: { marginTop: 24, marginBottom: 8 },
   subtitle: { fontSize: 16, color: COLORS.mutedText, marginBottom: 24 },
   settingsCard: { flexDirection: "row", alignItems: "center", gap: 14, padding: 16, borderRadius: 16, borderWidth: 1, borderColor: COLORS.lightGray, backgroundColor: COLORS.bgCard },
+  cardSpacing: { marginTop: 12 },
   settingsIcon: { width: 46, height: 46, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: "#EAF5F0" },
   settingsCopy: { flex: 1, gap: 4 },
   settingsTitle: { color: COLORS.darkText, fontSize: 16, fontWeight: "700" },

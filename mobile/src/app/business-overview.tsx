@@ -1,0 +1,344 @@
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Alert, PanResponder, ScrollView, StyleSheet, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import Svg, { Circle, ClipPath, Defs, G, Line, Path, Rect, Text as SvgText } from "react-native-svg";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Text, TextInput } from "../components/typography";
+import Heading from "../components/ui/Heading";
+import { COLORS } from "../constants/colors";
+import { API_BASE_URL } from "../constants/config";
+import { useAuth } from "../services/auth/AuthContext";
+
+type Profile = Record<string, any>;
+type SalesPoint = { label: string; target: number; sales: number };
+type ObjectivePoint = { month: string; growth_intent: string; profit_priority: string };
+
+const ORANGE = "#ED9F50";
+const SALES_GREY = "#CECBC7";
+const OBJECTIVE_GREEN = "#97A95F";
+const AXIS = "#D1D5DB";
+const GRID = "#E5E7EB";
+const LABEL = "#6B7280";
+
+function smoothPath(points: Array<{ x: number; y: number }>) {
+  if (!points.length) return "";
+  return points.reduce<string>((path, point, index) => {
+    if (index === 0) return `M ${point.x} ${point.y}`;
+    const previous = points[index - 1];
+    const dx = point.x - previous.x;
+    return `${path} C ${previous.x + dx / 3} ${previous.y}, ${point.x - dx / 3} ${point.y}, ${point.x} ${point.y}`;
+  }, "");
+}
+
+function compactNumber(value: number) {
+  return Math.round(value).toLocaleString("en-GB");
+}
+
+function symbolFor(code: string) {
+  return ({ GBP: "£", USD: "$", EUR: "€", CAD: "CA$", AUD: "A$", INR: "₹", AED: "د.إ", SAR: "﷼" } as Record<string, string>)[String(code || "GBP").toUpperCase()] || code || "£";
+}
+
+function levelFor(value: string, growth: boolean) {
+  const normalized = String(value || "").toLowerCase().replace(/[_\s-]/g, "");
+  if (growth) return normalized.includes("aggressive") ? 2 : normalized.includes("conservative") ? 0 : 1;
+  return normalized.includes("sacrifice") || normalized.includes("conservative") ? 0 : normalized === "high" || normalized.includes("aggressive") ? 2 : 1;
+}
+
+function monthLabel(value: string) {
+  const date = new Date(`${value}-01`);
+  return `${date.toLocaleString("en-US", { month: "short" })}'${String(date.getFullYear()).slice(-2)}`;
+}
+
+function ChartTick({ x1, x2, y, label }: { x1: number; x2: number; y: number; label: string }) {
+  return <>
+    <Line x1={x1} y1={y} x2={x2} y2={y} stroke={GRID} strokeWidth={1} />
+    <SvgText x={x1 - 5} y={y + 3} textAnchor="end" fontFamily="Lato" fontSize={9} fill={LABEL}>{label}</SvgText>
+  </>;
+}
+
+function SalesLineChart({ data, width, expanded, currencySymbol }: { data: SalesPoint[]; width: number; expanded: boolean; currencySymbol: string }) {
+  const height = expanded ? 310 : 245;
+  const left = 46; const right = 10; const top = 18; const bottom = 30;
+  const plotWidth = Math.max(1, width - left - right);
+  const plotHeight = height - top - bottom;
+  const [zoom, setZoom] = useState(1);
+  const [startIndex, setStartIndex] = useState(0);
+  const zoomRef = useRef(zoom);
+  const startRef = useRef(startIndex);
+  const countRef = useRef(data.length);
+  const plotWidthRef = useRef(plotWidth);
+  const gestureRef = useRef({ startDistance: 0, startZoom: 1, startIndex: 0 });
+  zoomRef.current = zoom;
+  startRef.current = startIndex;
+  countRef.current = data.length;
+  plotWidthRef.current = plotWidth;
+
+  useEffect(() => {
+    const initialSpan = Math.min(6, data.length);
+    const initialZoom = initialSpan > 1 ? (data.length - 1) / (initialSpan - 1) : 1;
+    const initialStart = Math.max(0, data.length - initialSpan);
+    zoomRef.current = initialZoom;
+    startRef.current = initialStart;
+    setZoom(initialZoom);
+    setStartIndex(initialStart);
+  }, [data.length]);
+
+  const distanceBetweenTouches = (touches: readonly { pageX: number; pageY: number }[]) => touches.length < 2 ? 0 : Math.hypot(touches[0].pageX - touches[1].pageX, touches[0].pageY - touches[1].pageY);
+  const panResponder = useRef(PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (event, gesture) => event.nativeEvent.touches.length > 1 || (zoomRef.current > 1 && Math.abs(gesture.dx) > 3 && Math.abs(gesture.dx) > Math.abs(gesture.dy)),
+    onPanResponderGrant: (event) => {
+      gestureRef.current = { startDistance: distanceBetweenTouches(event.nativeEvent.touches), startZoom: zoomRef.current, startIndex: startRef.current };
+    },
+    onPanResponderMove: (event, gesture) => {
+      const touches = event.nativeEvent.touches;
+      const start = gestureRef.current;
+      const count = countRef.current;
+      if (touches.length > 1 && start.startDistance > 0) {
+        const nextZoom = Math.max(1, Math.min(Math.max(1, count - 1), start.startZoom * distanceBetweenTouches(touches) / start.startDistance));
+        const span = (count - 1) / nextZoom + 1;
+        const nextStart = Math.min(Math.max(0, start.startIndex), Math.max(0, count - span));
+        zoomRef.current = nextZoom; startRef.current = nextStart; setZoom(nextZoom); setStartIndex(nextStart); return;
+      }
+      if (zoomRef.current > 1) {
+        const span = (count - 1) / zoomRef.current + 1;
+        const maxStart = Math.max(0, count - span);
+        const nextStart = Math.min(maxStart, Math.max(0, start.startIndex - gesture.dx / Math.max(1, plotWidthRef.current) * span));
+        startRef.current = nextStart; setStartIndex(nextStart);
+      }
+    },
+  })).current;
+
+  const visibleSpan = data.length <= 1 ? 1 : (data.length - 1) / zoom + 1;
+  const maxStart = Math.max(0, data.length - visibleSpan);
+  const visibleStart = Math.min(maxStart, Math.max(0, startIndex));
+  const visibleEnd = visibleStart + visibleSpan - 1;
+  const maxValue = Math.max(1, ...data.map((point, index) => index >= visibleStart && index <= visibleEnd ? Math.max(point.target, point.sales) : 0));
+  const magnitude = 10 ** Math.max(0, Math.floor(Math.log10(maxValue)) - 1);
+  const axisMax = Math.ceil(maxValue / magnitude) * magnitude || 1;
+  const x = (index: number) => left + (visibleSpan <= 1 ? plotWidth / 2 : ((index - visibleStart) / (visibleSpan - 1)) * plotWidth);
+  const y = (value: number) => top + plotHeight - (value / axisMax) * plotHeight;
+  const visibleIndices = data.map((_, index) => index).filter((index) => index >= visibleStart - 1 && index <= visibleEnd + 1);
+  const targetPoints = visibleIndices.map((index) => ({ x: x(index), y: y(data[index].target) }));
+  const salesPoints = visibleIndices.map((index) => ({ x: x(index), y: y(data[index].sales) }));
+  const responderProps = panResponder.panHandlers;
+  return <View style={{ width, height }} {...responderProps}><Svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
+    <Defs><ClipPath id="target-monthwise-clip"><Rect x={left} y={top} width={plotWidth} height={plotHeight} /></ClipPath></Defs>
+    <SvgText x={11} y={top + plotHeight / 2} transform={`rotate(-90 11 ${top + plotHeight / 2})`} textAnchor="middle" fontFamily="Lato" fontSize={9} fill={LABEL}>{`(${currencySymbol})`}</SvgText>
+    {Array.from({ length: 6 }, (_, index) => <ChartTick key={index} x1={left} x2={width - right} y={y(axisMax * index / 5)} label={compactNumber(axisMax * index / 5)} />)}
+    <Line x1={left} y1={top + plotHeight} x2={width - right} y2={top + plotHeight} stroke={AXIS} strokeWidth={1} />
+    <Path d={smoothPath(targetPoints)} clipPath="url(#target-monthwise-clip)" fill="none" stroke={ORANGE} strokeWidth={2} />
+    <Path d={smoothPath(salesPoints)} clipPath="url(#target-monthwise-clip)" fill="none" stroke={SALES_GREY} strokeWidth={2} />
+    <G clipPath="url(#target-monthwise-clip)">
+      {targetPoints.map((point, index) => <Circle key={`target-${index}`} cx={point.x} cy={point.y} r={3} fill={ORANGE} />)}
+      {salesPoints.map((point, index) => <Circle key={`sales-${index}`} cx={point.x} cy={point.y} r={3} fill={SALES_GREY} />)}
+    </G>
+    {data.map((point, index) => index >= visibleStart && index <= visibleEnd ? <SvgText key={`month-${index}`} x={x(index)} y={height - 6} textAnchor="middle" fontFamily="Lato" fontSize={9} fill={LABEL}>{point.label}</SvgText> : null)}
+  </Svg></View>;
+}
+
+function ObjectiveLineChart({ data, width, expanded }: { data: ObjectivePoint[]; width: number; expanded: boolean }) {
+  const height = expanded ? 310 : 245;
+  const left = 78; const right = 10; const top = 25; const bottom = 30;
+  const plotWidth = Math.max(1, width - left - right);
+  const plotHeight = height - top - bottom;
+  const x = (index: number) => left + (data.length < 2 ? plotWidth / 2 : index * plotWidth / (data.length - 1));
+  const y = (level: number) => top + plotHeight - (level / 2) * plotHeight;
+  const profit = data.map((item, index) => ({ x: x(index), y: y(levelFor(item.profit_priority, false)) }));
+  const sale = data.map((item, index) => ({ x: x(index), y: y(levelFor(item.growth_intent, true)) }));
+  const levels = ["Conservative", "Balanced", "Aggressive"];
+  return <Svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
+    {levels.map((label, level) => <Fragment key={label}>
+      <Line x1={left} y1={y(level)} x2={width - right} y2={y(level)} stroke={GRID} strokeWidth={1} />
+      <SvgText x={left - 7} y={y(level) + 3} textAnchor="end" fontFamily="Lato" fontSize={9} fill={LABEL}>{label}</SvgText>
+    </Fragment>)}
+    <Line x1={left} y1={top + plotHeight} x2={width - right} y2={top + plotHeight} stroke={AXIS} strokeWidth={1} />
+    <SvgText x={12} y={top + plotHeight / 2} transform={`rotate(-90 12 ${top + plotHeight / 2})`} textAnchor="middle" fontFamily="Lato" fontSize={9} fill={LABEL}>Growth Rate</SvgText>
+    {profit.length > 1 ? <Path d={smoothPath(profit)} fill="none" stroke={OBJECTIVE_GREEN} strokeWidth={2} /> : null}
+    {sale.length > 1 ? <Path d={smoothPath(sale)} fill="none" stroke={ORANGE} strokeWidth={2} /> : null}
+    {profit.map((point, index) => <Circle key={`profit-${index}`} cx={point.x} cy={point.y} r={3} fill={OBJECTIVE_GREEN} />)}
+    {sale.map((point, index) => <Circle key={`sale-${index}`} cx={point.x} cy={point.y} r={3} fill={ORANGE} />)}
+    {data.map((item, index) => <SvgText key={`month-${index}`} x={x(index)} y={height - 6} textAnchor="middle" fontFamily="Lato" fontSize={9} fill={LABEL}>{monthLabel(item.month)}</SvgText>)}
+  </Svg>;
+}
+
+export default function BusinessOverviewScreen() {
+  const insets = useSafeAreaInsets();
+  const { width: viewportWidth } = useWindowDimensions();
+  const [expandedChart, setExpandedChart] = useState<"sales" | "objective" | null>(null);
+  const { token } = useAuth();
+  const [profile, setProfile] = useState<Profile>({});
+  const [summary, setSummary] = useState("");
+  const [summaryDraft, setSummaryDraft] = useState("");
+  const [journey, setJourney] = useState("");
+  const [salesHistory, setSalesHistory] = useState<SalesPoint[]>([]);
+  const [objectiveHistory, setObjectiveHistory] = useState<ObjectivePoint[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [error, setError] = useState("");
+
+  const loadOverview = useCallback(async (signal?: AbortSignal) => {
+    if (!token) { setLoading(false); setError("Authentication token is missing."); return; }
+    try {
+      setLoading(true);
+      setError("");
+      const profileResponse = await fetch(`${API_BASE_URL}/get_user_data`, {
+        headers: { Accept: "application/json", Authorization: `Bearer ${token}` }, signal,
+      });
+      const profileData = await profileResponse.json().catch(() => ({}));
+      if (!profileResponse.ok) throw new Error(profileData?.error || "Failed to load your account.");
+      if (signal?.aborted) return;
+      setProfile(profileData);
+
+      const country = String(profileData.country || profileData.country_name || "uk").toLowerCase();
+      const now = new Date();
+      const month = now.toLocaleString("en-US", { month: "long" }).toLowerCase();
+      const lastTwelveMonths = Array.from({ length: 12 }, (_, index) => {
+        const date = new Date(now.getFullYear(), now.getMonth() - 11 + index, 1);
+        return { month: date.toLocaleString("en-US", { month: "long" }), year: date.getFullYear(), label: `${date.toLocaleString("en-US", { month: "short" })}'${String(date.getFullYear()).slice(-2)}` };
+      });
+      const [salesResults, objectivesResponse] = await Promise.all([
+        Promise.all(lastTwelveMonths.map(async ({ month: targetMonth, year, label }) => {
+          try {
+            const targetParams = new URLSearchParams({ country, month: targetMonth, year: String(year) });
+            const response = await fetch(`${API_BASE_URL}/target-summary?${targetParams}`, { headers: { Authorization: `Bearer ${token}` }, signal });
+            const data = await response.json().catch(() => ({}));
+            return response.ok && data?.data ? {
+              label,
+              target: Number(data.data.target_sales || 0),
+              sales: Number(data.data.net_sales_total || 0),
+            } : null;
+          } catch { return null; }
+        })),
+        fetch(`${API_BASE_URL}/objective?${new URLSearchParams({ country, all: "true" })}`, { headers: { Authorization: `Bearer ${token}` }, signal }).catch(() => null),
+      ]);
+      const objectivesData = await objectivesResponse?.json().catch(() => ({}));
+      if (signal?.aborted) return;
+      setSalesHistory(salesResults.filter((item): item is SalesPoint => item !== null));
+      const sortedObjectives: ObjectivePoint[] = objectivesResponse?.ok && Array.isArray(objectivesData?.objectives) ? objectivesData.objectives : [];
+      setObjectiveHistory(sortedObjectives.sort((a, b) => a.month.localeCompare(b.month)).slice(-12));
+      const params = new URLSearchParams({ country, month });
+      const summaryResponse = await fetch(`${API_BASE_URL}/analyze-website?${params}`, {
+        headers: { Authorization: `Bearer ${token}` }, signal,
+      });
+      const summaryData = await summaryResponse.json().catch(() => ({}));
+      if (signal?.aborted) return;
+      const overview = summaryResponse.ok ? String(summaryData?.overview || "") : "";
+      setSummary(overview);
+      setSummaryDraft(overview);
+
+      if (overview) {
+        const journeyParams = new URLSearchParams({ countryName: country, month, year: String(now.getFullYear()) });
+        const journeyResponse = await fetch(`${API_BASE_URL}/generate?${journeyParams}`, {
+          headers: { Authorization: `Bearer ${token}` }, signal,
+        });
+        const journeyData = await journeyResponse.json().catch(() => ({}));
+        if (!signal?.aborted) setJourney(journeyResponse.ok ? String(journeyData?.business_journey || "") : "");
+      } else {
+        setJourney("");
+      }
+    } catch (loadError) {
+      if (!signal?.aborted) setError(loadError instanceof Error ? loadError.message : "Unable to load business overview.");
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadOverview(controller.signal);
+    return () => controller.abort();
+  }, [loadOverview]);
+
+  const saveSummary = async () => {
+    if (!token) return;
+    const country = String(profile.country || profile.country_name || "uk").toLowerCase();
+    const month = new Date().toLocaleString("en-US", { month: "long" });
+    try {
+      setSaving(true);
+      const response = await fetch(`${API_BASE_URL}/objective`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ country, month, business_context: summaryDraft.trim(), website_url: profile.website || null }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result?.error || "Failed to save business summary.");
+      setSummary(summaryDraft.trim());
+      setEditing(false);
+      setJourney("");
+    } catch (saveError) {
+      Alert.alert("Could not save", saveError instanceof Error ? saveError.message : "Please try again.");
+    } finally { setSaving(false); }
+  };
+
+  return (
+    <ScrollView style={styles.screen} contentContainerStyle={[styles.content, { paddingTop: Math.max(insets.top + 12, 24) }]} keyboardShouldPersistTaps="handled">
+      <Heading variant="screen">Business Overview</Heading>
+      <Text style={styles.pageSubtitle}>Your business summary, journey and performance insights.</Text>
+
+      {loading ? <View style={styles.center}><ActivityIndicator color={COLORS.green} /><Text style={styles.helper}>Loading business overview…</Text></View> : error ? (
+        <View style={styles.card}><Text style={styles.errorText}>{error}</Text><TouchableOpacity style={styles.retryButton} onPress={() => void loadOverview()}><Text style={styles.retryText}>Try again</Text></TouchableOpacity></View>
+      ) : (
+        <View style={styles.stack}>
+          <View style={styles.card}>
+            <View style={styles.cardHeader}>
+              <View style={styles.headingCopy}><Text style={styles.sectionTitle}>Business Summary</Text><Text style={styles.sectionSubtitle}>A snapshot of your business and priorities.</Text></View>
+              {!editing ? <TouchableOpacity accessibilityRole="button" onPress={() => { setSummaryDraft(summary); setEditing(true); }} style={styles.editButton}><Ionicons name="create-outline" size={18} color={COLORS.green} /><Text style={styles.editText}>Edit</Text></TouchableOpacity> : null}
+            </View>
+            {editing ? <TextInput multiline textAlignVertical="top" value={summaryDraft} onChangeText={setSummaryDraft} placeholder="Describe your business context…" style={styles.summaryInput} /> : summary ? <Text style={styles.bodyText}>{summary}</Text> : <Text style={styles.emptyText}>No business summary yet. Add one to personalize your business insights.</Text>}
+            {editing ? <View style={styles.actions}>
+              <TouchableOpacity disabled={saving} onPress={() => { setSummaryDraft(summary); setEditing(false); }} style={styles.secondaryButton}><Text style={styles.secondaryText}>Cancel</Text></TouchableOpacity>
+              <TouchableOpacity disabled={saving} onPress={() => void saveSummary()} style={[styles.primaryButton, saving && styles.disabledButton]}>{saving ? <ActivityIndicator color={COLORS.white} /> : <Text style={styles.primaryText}>Save summary</Text>}</TouchableOpacity>
+            </View> : null}
+          </View>
+
+          <View style={styles.card}>
+            <View style={styles.cardHeader}><View style={styles.headingCopy}><Text style={styles.sectionTitle}>Business Journey</Text><Text style={styles.sectionSubtitle}>AI generated insights for your business.</Text></View></View>
+            {journey ? <Text style={styles.bodyText}>{journey}</Text> : <Text style={styles.emptyText}>Business Journey will generate after Business Summary is available.</Text>}
+          </View>
+
+          <View style={styles.card}>
+            <View style={styles.chartHeader}>
+              <Text style={styles.chartTitle}>Target vs Monthwise Sales</Text>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={expandedChart === "sales" ? "Collapse Target vs Monthwise Sales chart" : "Expand Target vs Monthwise Sales chart"} onPress={() => setExpandedChart(expandedChart === "sales" ? null : "sales")} style={styles.expandButton}>
+                <Ionicons name={expandedChart === "sales" ? "contract-outline" : "expand-outline"} size={16} color="#40506A" />
+              </TouchableOpacity>
+            </View>
+            {salesHistory.length ? <>
+              <View style={styles.chartLegend}><View style={[styles.legendDot, { backgroundColor: ORANGE }]} /><Text style={styles.legendText}>Target Set</Text><View style={[styles.legendDot, { backgroundColor: SALES_GREY }]} /><Text style={styles.legendText}>Monthwise Sales</Text></View>
+              <SalesLineChart data={salesHistory} width={Math.max(viewportWidth - 64, 1)} expanded={expandedChart === "sales"} currencySymbol={symbolFor(profile.homeCurrency)} />
+            </> : <Text style={styles.emptyText}>No monthly sales data is available yet.</Text>}
+          </View>
+          <View style={styles.card}>
+            <View style={styles.chartHeader}>
+              <Text style={styles.chartTitle}>Objective MoM</Text>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={expandedChart === "objective" ? "Collapse Objective MoM chart" : "Expand Objective MoM chart"} onPress={() => setExpandedChart(expandedChart === "objective" ? null : "objective")} style={styles.expandButton}>
+                <Ionicons name={expandedChart === "objective" ? "contract-outline" : "expand-outline"} size={16} color="#40506A" />
+              </TouchableOpacity>
+            </View>
+            {objectiveHistory.length ? <>
+              <View style={styles.chartLegend}><View style={[styles.legendDot, { backgroundColor: OBJECTIVE_GREEN }]} /><Text style={styles.legendText}>Profit</Text><View style={[styles.legendDot, { backgroundColor: ORANGE }]} /><Text style={styles.legendText}>Sale</Text></View>
+              <ObjectiveLineChart data={objectiveHistory} width={Math.max(viewportWidth - 64, 1)} expanded={expandedChart === "objective"} />
+            </> : <Text style={styles.emptyText}>No monthly objective data is available yet.</Text>}
+          </View>
+        </View>
+      )}
+      <View style={{ height: 36 }} />
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: COLORS.bgApp }, content: { padding: 16, paddingBottom: 32 },
+  pageSubtitle: { color: COLORS.mutedText, fontSize: 14, lineHeight: 20, marginTop: 5, marginBottom: 18 }, stack: { gap: 14 },
+  card: { gap: 15, padding: 16, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 17, backgroundColor: COLORS.bgCard },
+  cardHeader: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 12, paddingBottom: 13, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine },
+  headingCopy: { flex: 1, gap: 4 }, sectionTitle: { color: COLORS.darkText, fontSize: 16, fontWeight: "700" }, sectionSubtitle: { color: COLORS.mutedText, fontSize: 12, lineHeight: 17 },
+  editButton: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 9, paddingVertical: 6, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 9 }, editText: { color: COLORS.green, fontSize: 12, fontWeight: "700" },
+  bodyText: { color: COLORS.darkText, fontSize: 14, lineHeight: 21 }, emptyText: { color: COLORS.mutedText, fontSize: 13, lineHeight: 19, fontStyle: "italic" },
+  chartHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingBottom: 13, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine }, chartTitle: { flex: 1, color: "#37455F", fontSize: 15, fontWeight: "700" }, expandButton: { width: 32, height: 32, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#D7DDE6", borderRadius: 8, backgroundColor: COLORS.white },
+  chartLegend: { flexDirection: "row", alignItems: "center", gap: 7 }, legendDot: { width: 9, height: 9, borderRadius: 0 }, legendText: { color: COLORS.mutedText, fontSize: 11, marginRight: 8 },
+  summaryInput: { minHeight: 128, padding: 12, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 10, color: COLORS.darkText, fontSize: 14, lineHeight: 20, backgroundColor: "#FCFDFC" },
+  actions: { flexDirection: "row", justifyContent: "flex-end", gap: 9 }, primaryButton: { minHeight: 42, minWidth: 120, paddingHorizontal: 14, borderRadius: 11, backgroundColor: COLORS.green, alignItems: "center", justifyContent: "center" }, secondaryButton: { minHeight: 42, minWidth: 90, paddingHorizontal: 14, borderRadius: 11, borderWidth: 1, borderColor: COLORS.lightGray, alignItems: "center", justifyContent: "center" }, disabledButton: { opacity: 0.6 }, primaryText: { color: COLORS.white, fontSize: 13, fontWeight: "700" }, secondaryText: { color: COLORS.green, fontSize: 13, fontWeight: "700" },
+  center: { padding: 40, alignItems: "center", gap: 12 }, helper: { color: COLORS.mutedText, fontSize: 13, lineHeight: 19 }, errorText: { color: COLORS.red, fontSize: 13 }, retryButton: { alignSelf: "flex-start", paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10, backgroundColor: COLORS.green }, retryText: { color: COLORS.white, fontSize: 13, fontWeight: "700" },
+});
