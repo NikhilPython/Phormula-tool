@@ -11,11 +11,16 @@ import { COLORS } from "../../constants/colors";
 
 function AccountMenuRow({ icon, label, onPress, last = false }: { icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void; last?: boolean }) {
   return <View>
-    <TouchableOpacity accessibilityRole="button" style={styles.menuRow} onPress={onPress} activeOpacity={0.65}>
-      <Ionicons name={icon} size={18} color={COLORS.mutedText} />
-      <Text style={styles.menuLabel}>{label}</Text>
-      <Ionicons name="chevron-forward" size={16} color={COLORS.mutedText} />
-    </TouchableOpacity>
+    <Pressable accessibilityRole="button" style={({ pressed }) => [styles.menuRow, pressed && styles.menuRowSelected]} onPress={onPress}>
+      {({ pressed }) => {
+        const active = pressed;
+        return <>
+          <Ionicons name={icon} size={18} color={active ? COLORS.lightYellow : COLORS.mutedText} />
+          <Text style={[styles.menuLabel, active && styles.menuLabelSelected]}>{label}</Text>
+          <Ionicons name="chevron-forward" size={16} color={active ? COLORS.lightYellow : COLORS.mutedText} />
+        </>;
+      }}
+    </Pressable>
     {!last ? <View style={styles.menuDivider} /> : null}
   </View>;
 }
@@ -64,8 +69,10 @@ const styles = StyleSheet.create({
   title: { marginTop: 24, marginBottom: 4 },
   tagline: { fontSize: 14, color: COLORS.mutedText, marginBottom: 22 },
   menuCard: { overflow: "hidden", borderRadius: 14, borderWidth: 1, borderColor: COLORS.lightGray, backgroundColor: COLORS.bgCard },
-  menuRow: { minHeight: 56, flexDirection: "row", alignItems: "center", gap: 13, paddingHorizontal: 16, paddingVertical: 10 },
+  menuRow: { minHeight: 56, flexDirection: "row", alignItems: "center", gap: 13, paddingHorizontal: 16, paddingVertical: 10, backgroundColor: COLORS.bgCard },
+  menuRowSelected: { backgroundColor: COLORS.green },
   menuLabel: { flex: 1, color: COLORS.darkText, fontSize: 14, fontWeight: "600" },
+  menuLabelSelected: { color: COLORS.lightYellow },
   menuDivider: { height: StyleSheet.hairlineWidth, marginLeft: 46, backgroundColor: COLORS.borderLine },
   logoutBtn: { marginTop: "auto", minHeight: 50, padding: 14, borderRadius: 12, borderWidth: 1, borderColor: COLORS.red, alignItems: "center", justifyContent: "center", backgroundColor: COLORS.bgCard },
   logoutBtnPressed: { backgroundColor: COLORS.red },
