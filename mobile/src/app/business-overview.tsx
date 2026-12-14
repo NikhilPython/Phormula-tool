@@ -437,13 +437,13 @@ export default function BusinessOverviewScreen() {
       <Heading variant="screen">Business Overview</Heading>
       <Text style={styles.pageSubtitle}>Your business summary, journey and performance insights.</Text>
 
-      {loading ? <View style={styles.center}><ActivityIndicator color={COLORS.green} /><Text style={styles.helper}>Loading business overview…</Text></View> : error ? (
+      {loading ? <View style={styles.center}><Loader size={128} label="Loading Business Overview…" /></View> : error ? (
         <View style={styles.card}><Text style={styles.errorText}>{error}</Text><TouchableOpacity style={styles.retryButton} onPress={() => void loadOverview()}><Text style={styles.retryText}>Try again</Text></TouchableOpacity></View>
       ) : (
         <View style={styles.stack}>
           <View style={[styles.card, styles.summaryCard]}>
             <View style={styles.cardHeader}>
-              <View style={styles.headingCopy}><Text style={styles.sectionTitle}>Business Summary</Text><Text style={styles.sectionSubtitle}>A snapshot of your business and priorities.</Text></View>
+              <View style={styles.headingCopy}><Text style={styles.sectionTitle}>Business Summary</Text></View>
               {editing ? <View style={styles.summaryHeaderActions}>
                 <TouchableOpacity accessibilityRole="button" accessibilityLabel="Save business summary" disabled={saving} onPress={() => void saveSummary()} style={[styles.summaryIconButton, styles.saveIconButton, saving && styles.disabledButton]}>
                   {saving ? <ActivityIndicator size="small" color={COLORS.white} /> : <Ionicons name="checkmark" size={19} color={COLORS.white} />}
@@ -451,7 +451,7 @@ export default function BusinessOverviewScreen() {
                 <TouchableOpacity accessibilityRole="button" accessibilityLabel="Cancel business summary edit" disabled={saving} onPress={cancelSummaryEdit} style={[styles.summaryIconButton, styles.cancelIconButton]}>
                   <Ionicons name="close" size={18} color="#414042" />
                 </TouchableOpacity>
-              </View> : <TouchableOpacity accessibilityRole="button" onPress={() => { setSummaryDraft(summary); setWebsiteDraft(website); setSelectedPpt(null); setPptWasRemoved(false); setEditing(true); }} style={styles.editButton}><Ionicons name="create-outline" size={18} color={COLORS.green} /><Text style={styles.editText}>Edit</Text></TouchableOpacity>}
+              </View> : <TouchableOpacity accessibilityRole="button" onPress={() => { setSummaryDraft(summary); setWebsiteDraft(website); setSelectedPpt(null); setPptWasRemoved(false); setEditing(true); }} style={styles.editButton}><Ionicons name="create-outline" size={18} color={COLORS.darkText} /></TouchableOpacity>}
             </View>
             {editing ? <View style={styles.summaryEditContent}>
               <Text style={styles.characterLimit}>Max 250 characters</Text>
@@ -478,12 +478,16 @@ export default function BusinessOverviewScreen() {
                   </View>
                 </View>
               </View>
-            </View> : summary ? <Text style={styles.bodyText}>{summary}</Text> : <Text style={styles.emptyText}>No business summary yet. Add one to personalize your business insights.</Text>}
+            </View> : summary ? <Text style={styles.bodyText}>{summary}</Text> : <Text style={styles.emptyText}>Example:
+              Our business primarily sells premium skincare products across Amazon US and Shopify.
+              We focus on maintaining strong margins while scaling revenue through ads and organic ranking.
+              Inventory turnover is critical for us due to product shelf life, so clearing slow-moving SKUs
+              while maintaining bestseller stock is a key priority.</Text>}
             {extractingSummary ? <View style={styles.summaryLoaderOverlay}><Loader size={128} label="Generating Business Summary…" /></View> : null}
           </View>
 
           <View style={[styles.card, styles.journeyCard]}>
-            <View style={styles.cardHeader}><View style={styles.headingCopy}><Text style={styles.sectionTitle}>Business Journey</Text><Text style={styles.sectionSubtitle}>AI generated insights for your business.</Text></View></View>
+            <View style={styles.cardHeader}><View style={styles.headingCopy}><Text style={styles.sectionTitle}>Business Journey</Text></View></View>
             {journeyError ? <Text style={styles.errorText}>{journeyError}</Text> : journey ? <Text style={styles.bodyText}>{journey}</Text> : <Text style={styles.emptyText}>Business Journey will generate after Business Summary is available.</Text>}
             {journeyLoading ? <View style={styles.journeyLoaderOverlay}><Loader size={128} label="Generating Business Journey…" /></View> : null}
           </View>
@@ -514,9 +518,9 @@ const styles = StyleSheet.create({
   pageSubtitle: { color: COLORS.mutedText, fontSize: 14, lineHeight: 20, marginTop: 5, marginBottom: 18 }, stack: { gap: 14 },
   card: { gap: 15, padding: 16, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 17, backgroundColor: COLORS.bgCard },
   summaryCard: { position: "relative", overflow: "hidden" }, journeyCard: { position: "relative", overflow: "hidden" }, summaryLoaderOverlay: { ...StyleSheet.absoluteFill, zIndex: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.82)" }, journeyLoaderOverlay: { ...StyleSheet.absoluteFill, zIndex: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.82)" },
-  cardHeader: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 12, paddingBottom: 13, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine },
+  cardHeader: { minHeight: 36, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, paddingBottom: 13, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine },
   headingCopy: { flex: 1, gap: 4 }, sectionTitle: { color: COLORS.darkText, fontSize: 16, fontWeight: "700" }, sectionSubtitle: { color: COLORS.mutedText, fontSize: 12, lineHeight: 17 },
-  editButton: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 9, paddingVertical: 6, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 9 }, editText: { color: COLORS.green, fontSize: 12, fontWeight: "700" },
+  editButton: { width: 38, height: 36, alignItems: "center", justifyContent: "center" }, editText: { color: COLORS.green, fontSize: 12, fontWeight: "700" },
   bodyText: { color: COLORS.darkText, fontSize: 14, lineHeight: 21 }, emptyText: { color: COLORS.mutedText, fontSize: 13, lineHeight: 19, fontStyle: "italic" },
   chartHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingBottom: 13, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine }, chartTitle: { flex: 1, color: "#37455F", fontSize: 15, fontWeight: "700" },
   chartLegend: { flexDirection: "row", alignItems: "center", gap: 7 }, legendDot: { width: 9, height: 9, borderRadius: 0 }, legendText: { color: COLORS.mutedText, fontSize: 11, marginRight: 8 },
