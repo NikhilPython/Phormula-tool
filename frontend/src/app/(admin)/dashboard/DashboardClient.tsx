@@ -3021,7 +3021,7 @@ export default function DashboardPage() {
 
     const FX_RATES_GET_ENDPOINT = `${baseURL}/currency-rates`;
 
-    const fetchFxRates = useCallback(async () => {
+    const fetchFxRates = useCallback(async (signal: AbortSignal) => {
         try {
             setFxLoading(true);
 
@@ -3031,17 +3031,21 @@ export default function DashboardPage() {
             const headers: HeadersInit = { Accept: "application/json" };
             if (token) (headers as any).Authorization = `Bearer ${token}`;
 
-            const res = await fetch(FX_RATES_GET_ENDPOINT, { method: "GET", headers });
+            const res = await fetch(FX_RATES_GET_ENDPOINT, { method: "GET", headers, signal });
             if (!res.ok) throw new Error(`FX rates fetch failed: ${res.status}`);
 
-            const rows: CurrencyRateRow[] = await res.json();
+            const payload = await res.json();
+            if (signal.aborted) return;
+            const rows: CurrencyRateRow[] = Array.isArray(payload)
+                ? payload
+                : Array.isArray(payload?.currency_rates) ? payload.currency_rates : [];
 
             const { monthName, year } = getRegionYearMonth(activeDateRegion);
             const month = monthName.toLowerCase();
 
-            const cur = (rows || []).filter(
+            const cur = rows.filter(
                 (r) =>
-                    String(r.month || "").toLowerCase() === month &&
+                    String(r?.month || "").toLowerCase() === month &&
                     Number(r.year) === Number(year)
             );
 
@@ -3064,14 +3068,16 @@ export default function DashboardPage() {
             if (cadUsd != null) setCadToUsd(cadUsd);
 
         } catch (err) {
-            console.error("Failed to fetch FX from DB, keeping env defaults", err);
+            if (!signal.aborted) console.error("Failed to fetch FX from DB, keeping env defaults", err);
         } finally {
-            setFxLoading(false);
+            if (!signal.aborted) setFxLoading(false);
         }
     }, [activeDateRegion]);
 
     useEffect(() => {
-        fetchFxRates();
+        const controller = new AbortController();
+        void fetchFxRates(controller.signal);
+        return () => controller.abort();
     }, [fetchFxRates]);
 
     useEffect(() => {
@@ -12059,19 +12065,21 @@ export default function DashboardPage() {
     const marketplacePnlPies = useMemo(() => {
         const isLast30 = comparisonPeriod === "last30";
         if (!pnlMarketplaceFinancials && !isLast30) return null;
-        const current: any[] = pnlMarketplaceFinancials?.current ?? (platform === "global"
+        const current = pnlMarketplaceFinancials?.current ?? (platform === "global"
             ? liveBiPayload?.skuwise_items_global
             : liveBiPayload?.skuwise_items) ?? [];
-        const previous: any[] = pnlMarketplaceFinancials?.previous ?? (platform === "global"
+        const previous = pnlMarketplaceFinancials?.previous ?? (platform === "global"
             ? liveBiPayload?.previous_skuwise_items_global
             : liveBiPayload?.previous_skuwise_items) ?? [];
+        // A sidebar switch can leave the grouped Global payload in state until the new market loads.
+        if (!Array.isArray(current)) return null;
         // Marketplace rows are already in display currency; rolling country/global rows are not.
         const displayAmount = (amount: number) => pnlMarketplaceFinancials
             ? amount
             : convertToDisplayCurrency(amount, platform === "global" ? "USD" : biSourceCurrency);
         // Global rows are grouped by product name and intentionally have no SKU.
         const skuKey = (row: any) => String(row?.sku || row?.product_name || "").trim().toUpperCase();
-        const previousBySku = new Map<string, any>(previous.map((row: any) => [skuKey(row), row]));
+        const previousBySku = new Map<string, any>((Array.isArray(previous) ? previous : []).map((row) => [skuKey(row), row]));
         const total = findSkuwiseTotalRow(current);
         const products = current.filter((row: any) =>
             row !== total && skuKey(row) && !["TOTAL", "GRAND_TOTAL", "TOTAL_SEGMENT"].includes(skuKey(row)) && !row.isOthers && !row.isTotal
@@ -15704,7 +15712,7 @@ export default function DashboardPage() {
                                 )}
 
                                 <div className="border-t border-[#E6ECEF] pt-5">
-                                    <div className="mb-4">
+                                    <div className="mb-2">
                                         <PageBreadcrumb
                                             pageTitle="Action Items"
                                             variant="page"
