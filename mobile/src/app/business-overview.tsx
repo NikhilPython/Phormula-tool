@@ -56,11 +56,15 @@ function ChartTick({ x1, x2, y, label }: { x1: number; x2: number; y: number; la
   </>;
 }
 
-function SalesLineChart({ data, width, expanded, currencySymbol }: { data: SalesPoint[]; width: number; expanded: boolean; currencySymbol: string }) {
-  const height = expanded ? 310 : 245;
+function SalesLineChart({ data, width, currencySymbol }: { data: SalesPoint[]; width: number; currencySymbol: string }) {
+  const height = 245;
   const left = 46; const right = 10; const top = 18; const bottom = 30;
   const plotWidth = Math.max(1, width - left - right);
   const plotHeight = height - top - bottom;
+  // Keep endpoint markers and month labels inside the card's clipped bounds.
+  const pointLeft = left + 4;
+  const pointRight = width - right - 20;
+  const pointWidth = Math.max(1, pointRight - pointLeft);
   const [zoom, setZoom] = useState(1);
   const [startIndex, setStartIndex] = useState(0);
   const zoomRef = useRef(zoom);
@@ -115,7 +119,7 @@ function SalesLineChart({ data, width, expanded, currencySymbol }: { data: Sales
   const maxValue = Math.max(1, ...data.map((point, index) => index >= visibleStart && index <= visibleEnd ? Math.max(point.target, point.sales) : 0));
   const magnitude = 10 ** Math.max(0, Math.floor(Math.log10(maxValue)) - 1);
   const axisMax = Math.ceil(maxValue / magnitude) * magnitude || 1;
-  const x = (index: number) => left + (visibleSpan <= 1 ? plotWidth / 2 : ((index - visibleStart) / (visibleSpan - 1)) * plotWidth);
+  const x = (index: number) => pointLeft + (visibleSpan <= 1 ? pointWidth / 2 : ((index - visibleStart) / (visibleSpan - 1)) * pointWidth);
   const y = (value: number) => top + plotHeight - (value / axisMax) * plotHeight;
   const visibleIndices = data.map((_, index) => index).filter((index) => index >= visibleStart - 1 && index <= visibleEnd + 1);
   const targetPoints = visibleIndices.map((index) => ({ x: x(index), y: y(data[index].target) }));
@@ -136,35 +140,88 @@ function SalesLineChart({ data, width, expanded, currencySymbol }: { data: Sales
   </Svg></View>;
 }
 
-function ObjectiveLineChart({ data, width, expanded }: { data: ObjectivePoint[]; width: number; expanded: boolean }) {
-  const height = expanded ? 310 : 245;
+function ObjectiveLineChart({ data, width }: { data: ObjectivePoint[]; width: number }) {
+  const height = 245;
   const left = 78; const right = 10; const top = 25; const bottom = 30;
   const plotWidth = Math.max(1, width - left - right);
   const plotHeight = height - top - bottom;
-  const x = (index: number) => left + (data.length < 2 ? plotWidth / 2 : index * plotWidth / (data.length - 1));
+  const [zoom, setZoom] = useState(1);
+  const [startIndex, setStartIndex] = useState(0);
+  const zoomRef = useRef(zoom);
+  const startRef = useRef(startIndex);
+  const countRef = useRef(data.length);
+  const plotWidthRef = useRef(plotWidth);
+  const gestureRef = useRef({ startDistance: 0, startZoom: 1, startIndex: 0 });
+  zoomRef.current = zoom;
+  startRef.current = startIndex;
+  countRef.current = data.length;
+  plotWidthRef.current = plotWidth;
+
+  useEffect(() => {
+    const initialSpan = Math.min(6, data.length);
+    const initialZoom = initialSpan > 1 ? (data.length - 1) / (initialSpan - 1) : 1;
+    const initialStart = Math.max(0, data.length - initialSpan);
+    zoomRef.current = initialZoom;
+    startRef.current = initialStart;
+    setZoom(initialZoom);
+    setStartIndex(initialStart);
+  }, [data.length]);
+
+  const distanceBetweenTouches = (touches: readonly { pageX: number; pageY: number }[]) => touches.length < 2 ? 0 : Math.hypot(touches[0].pageX - touches[1].pageX, touches[0].pageY - touches[1].pageY);
+  const panResponder = useRef(PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (event, gesture) => event.nativeEvent.touches.length > 1 || (zoomRef.current > 1 && Math.abs(gesture.dx) > 3 && Math.abs(gesture.dx) > Math.abs(gesture.dy)),
+    onPanResponderGrant: (event) => {
+      gestureRef.current = { startDistance: distanceBetweenTouches(event.nativeEvent.touches), startZoom: zoomRef.current, startIndex: startRef.current };
+    },
+    onPanResponderMove: (event, gesture) => {
+      const touches = event.nativeEvent.touches;
+      const start = gestureRef.current;
+      const count = countRef.current;
+      if (touches.length > 1 && start.startDistance > 0) {
+        const nextZoom = Math.max(1, Math.min(Math.max(1, count - 1), start.startZoom * distanceBetweenTouches(touches) / start.startDistance));
+        const span = (count - 1) / nextZoom + 1;
+        const nextStart = Math.min(Math.max(0, start.startIndex), Math.max(0, count - span));
+        zoomRef.current = nextZoom; startRef.current = nextStart; setZoom(nextZoom); setStartIndex(nextStart); return;
+      }
+      if (zoomRef.current > 1) {
+        const span = (count - 1) / zoomRef.current + 1;
+        const maxStart = Math.max(0, count - span);
+        const nextStart = Math.min(maxStart, Math.max(0, start.startIndex - gesture.dx / Math.max(1, plotWidthRef.current) * span));
+        startRef.current = nextStart; setStartIndex(nextStart);
+      }
+    },
+  })).current;
+  const visibleSpan = data.length <= 1 ? 1 : (data.length - 1) / zoom + 1;
+  const maxStart = Math.max(0, data.length - visibleSpan);
+  const visibleStart = Math.min(maxStart, Math.max(0, startIndex));
+  const visibleEnd = visibleStart + visibleSpan - 1;
+  const x = (index: number) => left + (visibleSpan <= 1 ? plotWidth / 2 : ((index - visibleStart) / (visibleSpan - 1)) * plotWidth);
   const y = (level: number) => top + plotHeight - (level / 2) * plotHeight;
-  const profit = data.map((item, index) => ({ x: x(index), y: y(levelFor(item.profit_priority, false)) }));
-  const sale = data.map((item, index) => ({ x: x(index), y: y(levelFor(item.growth_intent, true)) }));
+  const visibleIndices = data.map((_, index) => index).filter((index) => index >= visibleStart - 1 && index <= visibleEnd + 1);
+  const profit = visibleIndices.map((index) => ({ x: x(index), y: y(levelFor(data[index].profit_priority, false)) }));
+  const sale = visibleIndices.map((index) => ({ x: x(index), y: y(levelFor(data[index].growth_intent, true)) }));
   const levels = ["Conservative", "Balanced", "Aggressive"];
-  return <Svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
+  return <View style={{ width, height }} {...panResponder.panHandlers}><Svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
+    <Defs><ClipPath id="objective-mom-clip"><Rect x={left} y={top} width={plotWidth} height={plotHeight} /></ClipPath></Defs>
     {levels.map((label, level) => <Fragment key={label}>
       <Line x1={left} y1={y(level)} x2={width - right} y2={y(level)} stroke={GRID} strokeWidth={1} />
       <SvgText x={left - 7} y={y(level) + 3} textAnchor="end" fontFamily="Lato" fontSize={9} fill={LABEL}>{label}</SvgText>
     </Fragment>)}
     <Line x1={left} y1={top + plotHeight} x2={width - right} y2={top + plotHeight} stroke={AXIS} strokeWidth={1} />
     <SvgText x={12} y={top + plotHeight / 2} transform={`rotate(-90 12 ${top + plotHeight / 2})`} textAnchor="middle" fontFamily="Lato" fontSize={9} fill={LABEL}>Growth Rate</SvgText>
-    {profit.length > 1 ? <Path d={smoothPath(profit)} fill="none" stroke={OBJECTIVE_GREEN} strokeWidth={2} /> : null}
-    {sale.length > 1 ? <Path d={smoothPath(sale)} fill="none" stroke={ORANGE} strokeWidth={2} /> : null}
-    {profit.map((point, index) => <Circle key={`profit-${index}`} cx={point.x} cy={point.y} r={3} fill={OBJECTIVE_GREEN} />)}
-    {sale.map((point, index) => <Circle key={`sale-${index}`} cx={point.x} cy={point.y} r={3} fill={ORANGE} />)}
-    {data.map((item, index) => <SvgText key={`month-${index}`} x={x(index)} y={height - 6} textAnchor="middle" fontFamily="Lato" fontSize={9} fill={LABEL}>{monthLabel(item.month)}</SvgText>)}
-  </Svg>;
+    <Path d={smoothPath(profit)} clipPath="url(#objective-mom-clip)" fill="none" stroke={OBJECTIVE_GREEN} strokeWidth={2} />
+    <Path d={smoothPath(sale)} clipPath="url(#objective-mom-clip)" fill="none" stroke={ORANGE} strokeWidth={2} />
+    <G clipPath="url(#objective-mom-clip)">
+      {profit.map((point, index) => <Circle key={`profit-${index}`} cx={point.x} cy={point.y} r={3} fill={OBJECTIVE_GREEN} />)}
+      {sale.map((point, index) => <Circle key={`sale-${index}`} cx={point.x} cy={point.y} r={3} fill={ORANGE} />)}
+    </G>
+    {data.map((item, index) => index >= visibleStart && index <= visibleEnd ? <SvgText key={`month-${index}`} x={x(index)} y={height - 6} textAnchor="middle" fontFamily="Lato" fontSize={9} fill={LABEL}>{monthLabel(item.month)}</SvgText> : null)}
+  </Svg></View>;
 }
 
 export default function BusinessOverviewScreen() {
   const insets = useSafeAreaInsets();
   const { width: viewportWidth } = useWindowDimensions();
-  const [expandedChart, setExpandedChart] = useState<"sales" | "objective" | null>(null);
   const { token } = useAuth();
   const [profile, setProfile] = useState<Profile>({});
   const [summary, setSummary] = useState("");
@@ -298,27 +355,17 @@ export default function BusinessOverviewScreen() {
           </View>
 
           <View style={styles.card}>
-            <View style={styles.chartHeader}>
-              <Text style={styles.chartTitle}>Target vs Monthwise Sales</Text>
-              <TouchableOpacity accessibilityRole="button" accessibilityLabel={expandedChart === "sales" ? "Collapse Target vs Monthwise Sales chart" : "Expand Target vs Monthwise Sales chart"} onPress={() => setExpandedChart(expandedChart === "sales" ? null : "sales")} style={styles.expandButton}>
-                <Ionicons name={expandedChart === "sales" ? "contract-outline" : "expand-outline"} size={16} color="#40506A" />
-              </TouchableOpacity>
-            </View>
+            <View style={styles.chartHeader}><Text style={styles.chartTitle}>Target vs Monthwise Sales</Text></View>
             {salesHistory.length ? <>
               <View style={styles.chartLegend}><View style={[styles.legendDot, { backgroundColor: ORANGE }]} /><Text style={styles.legendText}>Target Set</Text><View style={[styles.legendDot, { backgroundColor: SALES_GREY }]} /><Text style={styles.legendText}>Monthwise Sales</Text></View>
-              <SalesLineChart data={salesHistory} width={Math.max(viewportWidth - 64, 1)} expanded={expandedChart === "sales"} currencySymbol={symbolFor(profile.homeCurrency)} />
+              <SalesLineChart data={salesHistory} width={Math.max(viewportWidth - 64, 1)} currencySymbol={symbolFor(profile.homeCurrency)} />
             </> : <Text style={styles.emptyText}>No monthly sales data is available yet.</Text>}
           </View>
           <View style={styles.card}>
-            <View style={styles.chartHeader}>
-              <Text style={styles.chartTitle}>Objective MoM</Text>
-              <TouchableOpacity accessibilityRole="button" accessibilityLabel={expandedChart === "objective" ? "Collapse Objective MoM chart" : "Expand Objective MoM chart"} onPress={() => setExpandedChart(expandedChart === "objective" ? null : "objective")} style={styles.expandButton}>
-                <Ionicons name={expandedChart === "objective" ? "contract-outline" : "expand-outline"} size={16} color="#40506A" />
-              </TouchableOpacity>
-            </View>
+            <View style={styles.chartHeader}><Text style={styles.chartTitle}>Objective MoM</Text></View>
             {objectiveHistory.length ? <>
               <View style={styles.chartLegend}><View style={[styles.legendDot, { backgroundColor: OBJECTIVE_GREEN }]} /><Text style={styles.legendText}>Profit</Text><View style={[styles.legendDot, { backgroundColor: ORANGE }]} /><Text style={styles.legendText}>Sale</Text></View>
-              <ObjectiveLineChart data={objectiveHistory} width={Math.max(viewportWidth - 64, 1)} expanded={expandedChart === "objective"} />
+              <ObjectiveLineChart data={objectiveHistory} width={Math.max(viewportWidth - 64, 1)} />
             </> : <Text style={styles.emptyText}>No monthly objective data is available yet.</Text>}
           </View>
         </View>
@@ -336,7 +383,7 @@ const styles = StyleSheet.create({
   headingCopy: { flex: 1, gap: 4 }, sectionTitle: { color: COLORS.darkText, fontSize: 16, fontWeight: "700" }, sectionSubtitle: { color: COLORS.mutedText, fontSize: 12, lineHeight: 17 },
   editButton: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 9, paddingVertical: 6, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 9 }, editText: { color: COLORS.green, fontSize: 12, fontWeight: "700" },
   bodyText: { color: COLORS.darkText, fontSize: 14, lineHeight: 21 }, emptyText: { color: COLORS.mutedText, fontSize: 13, lineHeight: 19, fontStyle: "italic" },
-  chartHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingBottom: 13, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine }, chartTitle: { flex: 1, color: "#37455F", fontSize: 15, fontWeight: "700" }, expandButton: { width: 32, height: 32, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#D7DDE6", borderRadius: 8, backgroundColor: COLORS.white },
+  chartHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingBottom: 13, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine }, chartTitle: { flex: 1, color: "#37455F", fontSize: 15, fontWeight: "700" },
   chartLegend: { flexDirection: "row", alignItems: "center", gap: 7 }, legendDot: { width: 9, height: 9, borderRadius: 0 }, legendText: { color: COLORS.mutedText, fontSize: 11, marginRight: 8 },
   summaryInput: { minHeight: 128, padding: 12, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 10, color: COLORS.darkText, fontSize: 14, lineHeight: 20, backgroundColor: "#FCFDFC" },
   actions: { flexDirection: "row", justifyContent: "flex-end", gap: 9 }, primaryButton: { minHeight: 42, minWidth: 120, paddingHorizontal: 14, borderRadius: 11, backgroundColor: COLORS.green, alignItems: "center", justifyContent: "center" }, secondaryButton: { minHeight: 42, minWidth: 90, paddingHorizontal: 14, borderRadius: 11, borderWidth: 1, borderColor: COLORS.lightGray, alignItems: "center", justifyContent: "center" }, disabledButton: { opacity: 0.6 }, primaryText: { color: COLORS.white, fontSize: 13, fontWeight: "700" }, secondaryText: { color: COLORS.green, fontSize: 13, fontWeight: "700" },
