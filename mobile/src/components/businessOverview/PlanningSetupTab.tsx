@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Modal, StyleSheet, TouchableOpacity, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Modal, PanResponder, StyleSheet, TouchableOpacity, View } from "react-native";
+import Animated, { SlideInLeft, SlideInRight, SlideOutLeft, SlideOutRight } from "react-native-reanimated";
 import { Ionicons } from "@expo/vector-icons";
 import { Text, TextInput } from "../typography";
 import SegmentedToggle from "../ui/SegmentedToggle";
@@ -93,6 +94,7 @@ export default function PlanningSetupTab({ profile, token }: { profile: Profile;
   const [countries, setCountries] = useState<string[]>([]);
   const [country, setCountry] = useState(normalizeMarket(profile.country || profile.country_name || "uk"));
   const [planningSection, setPlanningSection] = useState<"objectives" | "thresholds">("objectives");
+  const [countrySlideDirection, setCountrySlideDirection] = useState<"left" | "right">("right");
   const [objective, setObjective] = useState<CountryObjective>({ growth_intent: "balanced", profit_priority: "protect_growth", inventory_clearance_priority: false });
   const [target, setTarget] = useState(0);
   const [thresholds, setThresholds] = useState<ThresholdValues>(DEFAULT_THRESHOLDS);
@@ -101,6 +103,7 @@ export default function PlanningSetupTab({ profile, token }: { profile: Profile;
   const [targetDraft, setTargetDraft] = useState("");
   const [thresholdDraft, setThresholdDraft] = useState<ThresholdDraft | null>(null);
   const [loading, setLoading] = useState(true);
+  const hasLoadedPlanning = useRef(false);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -137,7 +140,7 @@ export default function PlanningSetupTab({ profile, token }: { profile: Profile;
 
   const loadPlanning = useCallback(async () => {
     if (!token) { setLoading(false); setLoadError("Authentication token is missing."); return; }
-    setLoading(true);
+    if (!hasLoadedPlanning.current) setLoading(true);
     setLoadError("");
     setFeedback("");
     const now = new Date();
@@ -181,6 +184,7 @@ export default function PlanningSetupTab({ profile, token }: { profile: Profile;
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : "Could not load planning settings.");
     } finally {
+      hasLoadedPlanning.current = true;
       setLoading(false);
     }
   }, [token, country]);
@@ -259,11 +263,33 @@ export default function PlanningSetupTab({ profile, token }: { profile: Profile;
 
   const useThresholdDefaults = () => setThresholdDraft(toThresholdDraft(thresholdDefaults));
 
-  const startCountryEdit = (nextCountry: string) => {
+  const startCountryEdit = useCallback((nextCountry: string, slideDirection?: "left" | "right") => {
+    const currentIndex = countries.indexOf(country);
+    const nextIndex = countries.indexOf(nextCountry);
+    if (nextIndex !== currentIndex) {
+      const movingForward = (nextIndex - currentIndex + countries.length) % countries.length <= countries.length / 2;
+      setCountrySlideDirection(slideDirection || (movingForward ? "right" : "left"));
+    }
     setCountry(nextCountry);
     setObjectiveDraft(null);
     setThresholdDraft(null);
-  };
+  }, [countries, country]);
+
+  const countrySwipeResponder = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => false,
+    onMoveShouldSetPanResponder: (_event, gesture) => countries.length > 1
+      && !objectiveDraft && !thresholdDraft
+      && Math.abs(gesture.dx) > 20
+      && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.25,
+    onPanResponderRelease: (_event, gesture) => {
+      if (Math.abs(gesture.dx) < 50 || countries.length < 2) return;
+      const currentIndex = Math.max(0, countries.indexOf(country));
+      const nextIndex = gesture.dx < 0
+        ? (currentIndex + 1) % countries.length
+        : (currentIndex - 1 + countries.length) % countries.length;
+      startCountryEdit(countries[nextIndex], gesture.dx < 0 ? "right" : "left");
+    },
+  }), [countries, country, objectiveDraft, thresholdDraft, startCountryEdit]);
 
   const currency = useMemo(() => CURRENCY_SYMBOLS[currencyCode] || currencyCode, [currencyCode]);
 
@@ -280,12 +306,19 @@ export default function PlanningSetupTab({ profile, token }: { profile: Profile;
         </View>}
       >
         {loading ? <View style={styles.loading}><ActivityIndicator color={COLORS.green} /><Text style={styles.muted}>Loading planning settings…</Text></View> : loadError ? <View style={styles.loading}><Text style={styles.error}>{loadError}</Text><TouchableOpacity onPress={() => void loadPlanning()}><Text style={styles.linkText}>Try again</Text></TouchableOpacity></View> : <>
+          <Animated.View
+            key={country}
+            entering={(countrySlideDirection === "right" ? SlideInRight : SlideInLeft).duration(260)}
+            exiting={(countrySlideDirection === "right" ? SlideOutLeft : SlideOutRight).duration(180)}
+            style={styles.countrySlide}
+            {...countrySwipeResponder.panHandlers}
+          >
           <View style={styles.countryRow}>
             <Text style={styles.countryName}>{COUNTRY_INFO[country]?.name || country.toUpperCase()}</Text>
             <Text style={styles.flag}>{COUNTRY_INFO[country]?.flag || "🌐"}</Text>
           </View>
           {planningSection === "objectives" ? <View style={styles.objectiveGrid}>
-            <PlanningField label="Growth" value={objectiveDraft?.growth_intent || objective.growth_intent}>
+            <PlanningField label="Growth" value={(objectiveDraft?.growth_intent || objective.growth_intent).replace(/^./, (letter) => letter.toUpperCase())}>
               {objectiveDraft ? <PickerField value={objectiveDraft.growth_intent} options={GROWTH_OPTIONS.map((item) => ({ value: item, label: item[0].toUpperCase() + item.slice(1) }))} onChange={(value) => setObjectiveDraft({ ...objectiveDraft, growth_intent: value })} /> : null}
             </PlanningField>
             <PlanningField label="Profit" value={PROFIT_OPTIONS.find((item) => item.value === objective.profit_priority)?.label || objective.profit_priority}>
@@ -305,6 +338,7 @@ export default function PlanningSetupTab({ profile, token }: { profile: Profile;
             </View>)}</View>
             {thresholdDraft ? <TouchableOpacity onPress={useThresholdDefaults} style={styles.defaultButton}><Text style={styles.linkText}>Use defaults</Text></TouchableOpacity> : null}
           </>}
+          </Animated.View>
           {countries.length > 1 ? <View style={styles.countryPager}>
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Previous country" onPress={() => startCountryEdit(countries[(countries.indexOf(country) - 1 + countries.length) % countries.length])} disabled={Boolean(objectiveDraft || thresholdDraft)} style={styles.pagerButton}><Ionicons name="chevron-back" size={16} color={COLORS.mutedText} /></TouchableOpacity>
             <View style={styles.pagerDots}>{countries.map((item) => <TouchableOpacity key={item} accessibilityRole="button" accessibilityLabel={`Show ${COUNTRY_INFO[item]?.name || item} objectives`} onPress={() => startCountryEdit(item)} disabled={Boolean(objectiveDraft || thresholdDraft)} style={[styles.pagerDot, item === country && styles.pagerDotSelected]} />)}</View>
@@ -340,7 +374,7 @@ function PickerField({ value, options, onChange }: { value: string; options: Arr
 
 const styles = StyleSheet.create({
   stack: { gap: 14 }, columns: { gap: 14 }, card: { borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 17, overflow: "hidden", backgroundColor: COLORS.bgCard }, cardHeader: { minHeight: 58, flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10, paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine }, cardTitle: { flex: 1, color: "#37455F", fontSize: 14, fontWeight: "700" }, cardBody: { padding: 16, gap: 15 }, objectiveHeaderActions: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", flexWrap: "wrap", gap: 7 }, headerIconPair: { flexDirection: "row", gap: 6 }, iconButton: { width: 34, height: 33, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 9, backgroundColor: COLORS.bgCard }, iconButtonPrimary: { borderColor: "#37455F", backgroundColor: "#37455F" }, editButton: { width: 34, height: 34, alignItems: "center", justifyContent: "center" }, disabled: { opacity: 0.5 },
-  countryRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 2 }, countryName: { color: COLORS.green, fontSize: 18, fontWeight: "700" }, flag: { fontSize: 25 }, objectiveGrid: { flexDirection: "row", flexWrap: "wrap", rowGap: 14 }, planningField: { width: "50%", minWidth: 130, gap: 6, paddingRight: 8 }, fieldLabel: { color: COLORS.mutedText, fontSize: 11 }, fieldValue: { color: COLORS.darkText, fontSize: 14, minHeight: 26 }, valueSlot: { minHeight: 37, justifyContent: "center" }, controlWrap: { alignSelf: "flex-start", maxWidth: "100%" }, pickerButton: { minHeight: 36, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 7, paddingHorizontal: 9, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 8, backgroundColor: COLORS.bgCard }, pickerText: { flex: 1, color: COLORS.darkText, fontSize: 12 }, numberInput: { minHeight: 36, paddingHorizontal: 9, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 8, color: COLORS.darkText, fontSize: 13 },
+  countrySlide: { gap: 15 }, countryRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 2 }, countryName: { color: COLORS.green, fontSize: 18, fontWeight: "700" }, flag: { fontSize: 25 }, objectiveGrid: { flexDirection: "row", flexWrap: "wrap", rowGap: 14 }, planningField: { width: "50%", minWidth: 130, gap: 6, paddingRight: 8 }, fieldLabel: { color: COLORS.mutedText, fontSize: 11 }, fieldValue: { color: COLORS.darkText, fontSize: 14, minHeight: 26 }, valueSlot: { minHeight: 37, justifyContent: "center" }, controlWrap: { alignSelf: "flex-start", maxWidth: "100%" }, pickerButton: { minHeight: 36, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 7, paddingHorizontal: 9, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 8, backgroundColor: COLORS.bgCard }, pickerText: { flex: 1, color: COLORS.darkText, fontSize: 12 }, numberInput: { minHeight: 36, paddingHorizontal: 9, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 8, color: COLORS.darkText, fontSize: 13 },
   thresholdGrid: { flexDirection: "row", flexWrap: "wrap", rowGap: 16 }, thresholdField: { width: "50%", minWidth: 130, gap: 5, paddingRight: 10 }, thresholdInputWrap: { maxWidth: 145, minHeight: 36, flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 9, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 8 }, thresholdInput: { flex: 1, minWidth: 0, color: COLORS.darkText, fontSize: 13 }, percent: { color: COLORS.mutedText, fontSize: 12 }, defaultText: { color: COLORS.mutedText, fontSize: 10 }, defaultButton: { alignSelf: "flex-start" }, feedback: { fontSize: 12 }, successText: { color: COLORS.green }, error: { color: COLORS.red, fontSize: 12 }, countryPager: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 13, paddingTop: 5 }, pagerButton: { width: 34, height: 34, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 18 }, pagerDots: { flexDirection: "row", alignItems: "center", gap: 7 }, pagerDot: { width: 8, height: 8, borderRadius: 5, backgroundColor: "#D1D5DB" }, pagerDotSelected: { width: 20, backgroundColor: COLORS.green },
   muted: { color: COLORS.mutedText, fontSize: 11, lineHeight: 16 }, linkText: { color: COLORS.green, fontSize: 12, fontWeight: "600" }, loading: { minHeight: 110, alignItems: "center", justifyContent: "center", gap: 10 },
   pickerBackdrop: { flex: 1, justifyContent: "center", padding: 26, backgroundColor: "rgba(0,0,0,0.35)" }, pickerMenu: { overflow: "hidden", borderRadius: 13, backgroundColor: COLORS.bgCard }, pickerOption: { minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine },

@@ -439,7 +439,7 @@ export default function BusinessOverviewScreen() {
   return (
     <ScrollView style={styles.screen} contentContainerStyle={[styles.content, { paddingTop: Math.max(insets.top + 12, 24) }]} keyboardShouldPersistTaps="handled">
       <Heading variant="screen">Business Overview</Heading>
-      <Text style={styles.pageSubtitle}>Your business summary, journey and performance insights.</Text>
+      <Text style={styles.pageSubtitle}>Your Business Summary, Journey and Performance Insights.</Text>
       <View style={styles.overviewTabWrap}>
         <SegmentedToggle
           value={activeOverviewTab}
