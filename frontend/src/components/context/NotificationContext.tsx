@@ -13,6 +13,7 @@ type ActionSnapshot = {
   viewAllHref: string;
   loading: boolean;
   error?: string | null;
+  cacheKey?: string | null;
 };
 
 type NotificationContextType = Omit<ActionSnapshot, "viewAllHref"> & {
@@ -153,6 +154,7 @@ export function NotificationProvider({
     viewAllHref: isPreview ? null : activeHref,
     loading: snapshot?.loading ?? false,
     error: snapshot?.error,
+    cacheKey: snapshot?.cacheKey,
     publishDashboardActions,
     verifyDashboardActions,
     setActionTaken,
