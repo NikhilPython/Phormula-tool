@@ -107,7 +107,10 @@ import type {
 } from "./DashboardTypes";
 import { Toaster, toast } from "sonner";
 import { useHeaderNotifications } from "@/components/context/NotificationContext";
-import { decodeJwtUserId, getActionItemsHref, loadDashboardActionItems } from "@/lib/dashboard/actionItems";
+import {
+    ActionItemsRequestError, decodeJwtUserId, getActionItemsCacheKey, getActionItemsHref,
+    loadDashboardActionItems, readCachedActionItems, writeCachedActionItems,
+} from "@/lib/dashboard/actionItems";
 import { getActionThresholdsHref, type ThresholdObservations } from "@/lib/dashboard/actionThresholds";
 import InventoryAgeGraphSection from "@/components/dashboard/InventoryAgeGraphSection";
 import SkuRecommendationDrawer from "@/components/dashboard/SkuRecommendationDrawer";
@@ -196,6 +199,7 @@ const SHOPIFY_DROPDOWN_ENDPOINT = `${baseURL}/shopify/dropdown`;
 const LIVE_MTD_BI_ENDPOINT = `${baseURL}/live_mtd_bi`;
 const LIVE_LAST_30_DAYS_ENDPOINT = `${baseURL}/live_last_30_days`;
 const DASHBOARD_ACTION_ITEMS_ENDPOINT = `${baseURL}/dashboard/action-items`;
+const EMPTY_DASHBOARD_ACTION_ITEMS: DashboardActionItem[] = [];
 const DASHBOARD_CARD_DELTAS_ENDPOINT = `${baseURL}/dashboard/card-deltas`;
 const LIVE_DASHBOARD_CACHE_ENDPOINT = `${baseURL}/amazon_api/live-dashboard/save`;
 const DASHBOARD_CACHE_SCHEMA_VERSION = 10;
@@ -1437,7 +1441,9 @@ export default function DashboardPage() {
     const router = useRouter();
     const params = useParams();
     const shownInventoryToastIdsRef = useRef<Set<string>>(new Set());
-    const { publishDashboardActions, verifyDashboardActions, items: activeActionItems, resolvedItems, setActionTaken } = useHeaderNotifications();
+    const { publishDashboardActions, verifyDashboardActions, items: publishedActionItems,
+        resolvedItems: publishedResolvedItems, cacheKey: publishedActionItemsKey, setActionTaken } = useHeaderNotifications();
+    const actionItemsToken = useSelector((state: RootState) => state.auth.token);
 
     const urlMonthParam = Array.isArray(params?.month)
         ? params.month[0]
@@ -1765,7 +1771,11 @@ export default function DashboardPage() {
         useState<string | null>(null);
     const [inventoryUnavailableNotice, setInventoryUnavailableNotice] =
         useState<InventoryUnavailableNotice | null>(null);
-    const [dashboardActionItems, setDashboardActionItems] = useState<DashboardActionItem[]>([]);
+    const [actionItemsSnapshot, setActionItemsSnapshot] = useState<{
+        key: string;
+        items: DashboardActionItem[];
+        source: "dashboard" | "api" | "denied";
+    } | null>(null);
     const [backendInventorySummaryOverview, setBackendInventorySummaryOverview] =
         useState<BackendInventorySummaryOverview | null>(null);
     const [globalInventoryCountryMetrics, setGlobalInventoryCountryMetrics] =
@@ -1776,7 +1786,7 @@ export default function DashboardPage() {
         net_sales: number;
     } | null>(null);
     const [dashboardActionItemsLoading, setDashboardActionItemsLoading] = useState(false);
-    const [dashboardActionItemsError, setDashboardActionItemsError] = useState<string | null>(null);
+    const [actionItemsError, setActionItemsError] = useState<{ key: string; message: string } | null>(null);
     const [dashboardActionItemsRefreshKey, setDashboardActionItemsRefreshKey] = useState(0);
 
     type PlSortConfig = {
@@ -3000,11 +3010,6 @@ export default function DashboardPage() {
             )
         );
 
-    const actionTabLoading =
-        activeTab === "action" &&
-        !shouldShowDummyUi &&
-        businessAnalysisLoading;
-
     type CurrencyRateRow = {
         conversion_rate: number;
         country: string;
@@ -3338,6 +3343,26 @@ export default function DashboardPage() {
             year: String(year),
         };
     }, [getBackendCountryYearMonth]);
+    const actionItemsCacheKey = useMemo(() => getActionItemsCacheKey(actionItemsToken, [
+        inventoryCountry, invMonthYear.month, invMonthYear.year, selectedStartDay, selectedEndDay, profileHomeCurrency,
+    ]), [actionItemsToken, inventoryCountry, invMonthYear, selectedStartDay, selectedEndDay, profileHomeCurrency]);
+    const scopedActionItems = actionItemsSnapshot?.key === actionItemsCacheKey ? actionItemsSnapshot : null;
+    const hasActionItemsSnapshot = scopedActionItems !== null && scopedActionItems.source !== "denied";
+    const dashboardActionItems = scopedActionItems?.items ?? EMPTY_DASHBOARD_ACTION_ITEMS;
+    const dashboardActionItemsError = actionItemsError?.key === actionItemsCacheKey ? actionItemsError.message : null;
+    const actionItemsColdLoading = dashboardActionItemsLoading && !hasActionItemsSnapshot;
+    const activeActionItems = hasActionItemsSnapshot && publishedActionItemsKey === actionItemsCacheKey
+        ? publishedActionItems : dashboardActionItems;
+    const resolvedItems = publishedActionItemsKey === actionItemsCacheKey ? publishedResolvedItems : EMPTY_DASHBOARD_ACTION_ITEMS;
+
+    useEffect(() => {
+        if (!actionItemsCacheKey) return;
+        const cached = readCachedActionItems(actionItemsCacheKey);
+        if (!cached) return;
+        setActionItemsSnapshot((current) => current?.key === actionItemsCacheKey && current.source !== "dashboard"
+            ? current : { key: actionItemsCacheKey, items: cached, source: "api" });
+    }, [actionItemsCacheKey]);
+
     const inventoryInsightsRequestKey = useMemo(
         () =>
             getInventoryUnavailableKey(
@@ -3372,29 +3397,31 @@ export default function DashboardPage() {
         };
     }, [inventoryInsightsRequestKey]);
 
+    const getActionItemsAllowedDay = useCallback(() => platform === "global"
+        ? Number(getIstTodayISO().slice(8, 10)) || 1
+        : getRegionDayFromTimestamp(Date.now(), dashboardTimeRegion),
+    [platform, dashboardTimeRegion, getRegionDayFromTimestamp]);
+
     const fetchDashboardActionItems = useCallback(async (
         signal: AbortSignal,
         onVerified?: (items: DashboardActionItem[], checks: string[], observations: ThresholdObservations) => void,
+        actionItemsOnly = false,
     ) => {
         const token = localStorage.getItem("jwtToken");
         if (!token) throw new Error("Authorization token is missing");
 
+        const allowedDay = getActionItemsAllowedDay();
         const params = new URLSearchParams({
             country_key: inventoryCountry,
             month_name: invMonthYear.month,
             year: invMonthYear.year,
             start_day: String(selectedStartDay ?? 1),
-            end_day: String(
-                Math.min(
-                    selectedEndDay ?? dashboardAllowedDay,
-                    dashboardAllowedDay
-                )
-            ),
+            end_day: String(Math.min(selectedEndDay ?? allowedDay, allowedDay)),
         });
 
         const countryMetrics: PnlSummaryCountryInventoryMetrics = {};
 
-        const countrySummaryRequest = inventoryCountry === "global"
+        const countrySummaryRequest = inventoryCountry === "global" && !actionItemsOnly
             ? Promise.all(
                 (["uk", "us"] as const).map(async (country) => {
                     try {
@@ -3451,7 +3478,7 @@ export default function DashboardPage() {
         };
     }, [
         inventoryCountry, invMonthYear.month, invMonthYear.year, selectedStartDay, selectedEndDay,
-        dashboardAllowedDay, profileHomeCurrency,
+        getActionItemsAllowedDay, profileHomeCurrency,
     ]);
 
     const inventoryInsightsReportCountry =
@@ -5461,13 +5488,13 @@ export default function DashboardPage() {
         setShopifyPrevRows(parsed?.shopifyPrevRows ?? []);
         setPreviousSkuwiseGlobalData(parsed?.previousSkuwiseGlobalData ?? null);
         setGlobalCountryPayloads(parsed?.globalCountryPayloads ?? {});
-        setDashboardActionItems(
-            Array.isArray(parsed?.dashboardActionItems)
-                ? parsed.dashboardActionItems.filter((item: DashboardActionItem) =>
-                    item.id !== "referral-fee-variance" && item.id !== "fee-variance"
-                )
-                : []
-        );
+        if (actionItemsCacheKey && Array.isArray(parsed?.dashboardActionItems)) {
+            const items = parsed.dashboardActionItems.filter((item: DashboardActionItem) =>
+                item.id !== "referral-fee-variance" && item.id !== "fee-variance"
+            );
+            setActionItemsSnapshot((current) => current?.key === actionItemsCacheKey && current.source !== "dashboard"
+                ? current : { key: actionItemsCacheKey, items, source: "dashboard" });
+        }
         setBackendInventorySummaryOverview(
             parsed?.backendInventorySummaryOverview ?? null
         );
@@ -5482,8 +5509,6 @@ export default function DashboardPage() {
                 }
                 : null
         );
-        setDashboardActionItemsError(parsed?.dashboardActionItemsError ?? null);
-        setDashboardActionItemsLoading(false);
 
         setLiveBiReady(!!parsed?.liveBiReady);
         setBiStatus(parsed?.biStatus ?? (parsed?.biDailySeries ? "ready" : "idle"));
@@ -5498,7 +5523,7 @@ export default function DashboardPage() {
         setBiLoading(false);
         setSummaryLoading(false);
         setBiError(null);
-    }, [inventoryInsightsRequestKey, normalizeRefreshTimestamp, inventoryCountry,
+    }, [actionItemsCacheKey, inventoryInsightsRequestKey, normalizeRefreshTimestamp, inventoryCountry,
         profileHomeCurrency, selectedGlobalInventoryCountry]);
 
 
@@ -5636,13 +5661,15 @@ export default function DashboardPage() {
         dashboardCacheScope, hasSelectedDayRange, showLiveBI]);
 
     const dashboardSnapshotReady = hasSelectedDayRange || (cacheState?.scope === dashboardCacheScope && cacheState.status === "ready");
+    const isActionTabOpen = showDashboardDetails && activeTab === "action";
     const canLoadDashboardActions = !shouldShowDummyUi && !isMonthYearNA && !unauthorized && (
-        dashboardSnapshotReady || (showDashboardDetails && activeTab === "action")
+        dashboardSnapshotReady || isActionTabOpen
     );
     const actionItemsHref = getActionItemsHref(inventoryCountry, invMonthYear.month, invMonthYear.year);
+    const actionItemsAllowedDay = getActionItemsAllowedDay();
     const assignmentScope = {
         country: inventoryCountry, month: invMonthYear.month, year: invMonthYear.year,
-        start_day: selectedStartDay ?? 1, end_day: Math.min(selectedEndDay ?? dashboardAllowedDay, dashboardAllowedDay),
+        start_day: selectedStartDay ?? 1, end_day: Math.min(selectedEndDay ?? actionItemsAllowedDay, actionItemsAllowedDay),
     };
     const actionThresholdsLink = !shouldShowDummyUi && !isMonthYearNA && (
         <Link
@@ -5654,39 +5681,64 @@ export default function DashboardPage() {
     );
 
     useEffect(() => {
-        if (!canLoadDashboardActions) return;
+        if (!canLoadDashboardActions || !actionItemsCacheKey || !actionItemsToken) return;
         const controller = new AbortController();
-        setDashboardActionItemsLoading(true);
-        const checkedAt = Date.now();
-        void fetchDashboardActionItems(controller.signal, hasSelectedDayRange ? undefined : (items, checks, observations) => {
-            verifyDashboardActions(actionItemsHref, items, checks, checkedAt, observations);
-        }).then((result) => {
-            if (controller.signal.aborted || !result) return;
-            setDashboardActionItems(result.dashboardActionItems);
-            setBackendInventorySummaryOverview(result.backendInventorySummaryOverview);
-            setGlobalInventoryCountryMetrics(result.globalInventoryCountryMetrics);
-            setDashboardActionSourceMetrics(result.dashboardActionSourceMetrics);
-            setDashboardActionItemsError(null);
-        }).catch((error) => {
-            if (!controller.signal.aborted) setDashboardActionItemsError(error.message || "Failed to load dashboard action items");
-        }).finally(() => {
-            if (!controller.signal.aborted) setDashboardActionItemsLoading(false);
-        });
+        const isCurrent = () => !controller.signal.aborted && localStorage.getItem("jwtToken") === actionItemsToken;
+        let fetching = false;
+        const refreshActions = async (actionItemsOnly = false) => {
+            if (fetching || !isCurrent()) return;
+            fetching = true;
+            setDashboardActionItemsLoading(true);
+            const checkedAt = Date.now();
+            try {
+                const result = await fetchDashboardActionItems(controller.signal, hasSelectedDayRange ? undefined : (items, checks, observations) => {
+                    if (isCurrent()) verifyDashboardActions(actionItemsHref, items, checks, checkedAt, observations);
+                }, actionItemsOnly);
+                if (!isCurrent() || !result) return;
+                const items = result.dashboardActionItems;
+                setActionItemsSnapshot({ key: actionItemsCacheKey, items, source: "api" });
+                writeCachedActionItems(actionItemsCacheKey, items);
+                if (!actionItemsOnly) {
+                    setBackendInventorySummaryOverview(result.backendInventorySummaryOverview);
+                    setGlobalInventoryCountryMetrics(result.globalInventoryCountryMetrics);
+                    setDashboardActionSourceMetrics(result.dashboardActionSourceMetrics);
+                }
+                setActionItemsError(null);
+            } catch (error) {
+                if (!isCurrent()) return;
+                if (error instanceof ActionItemsRequestError && (error.status === 401 || error.status === 403)) {
+                    writeCachedActionItems(actionItemsCacheKey, null);
+                    setActionItemsSnapshot({ key: actionItemsCacheKey, items: EMPTY_DASHBOARD_ACTION_ITEMS, source: "denied" });
+                }
+                setActionItemsError({ key: actionItemsCacheKey, message: error instanceof Error ? error.message : "Failed to load dashboard action items" });
+            } finally {
+                fetching = false;
+                if (isCurrent()) setDashboardActionItemsLoading(false);
+            }
+        };
+        const refreshWhileVisible = () => { if (document.visibilityState === "visible") void refreshActions(true); };
+        void refreshActions();
+        const refreshInterval = isActionTabOpen ? window.setInterval(refreshWhileVisible, 60_000) : undefined;
+        if (isActionTabOpen) document.addEventListener("visibilitychange", refreshWhileVisible);
         return () => {
             controller.abort();
+            window.clearInterval(refreshInterval);
+            document.removeEventListener("visibilitychange", refreshWhileVisible);
             setDashboardActionItemsLoading(false);
         };
-    }, [canLoadDashboardActions, cacheState, dashboardActionItemsRefreshKey, fetchDashboardActionItems, lastRefreshAt,
-        hasSelectedDayRange, actionItemsHref, verifyDashboardActions]);
+    }, [canLoadDashboardActions, actionItemsCacheKey, actionItemsToken, isActionTabOpen, cacheState,
+        dashboardActionItemsRefreshKey, fetchDashboardActionItems, lastRefreshAt, hasSelectedDayRange, actionItemsHref, verifyDashboardActions]);
 
     useEffect(() => {
         publishDashboardActions({
             items: canLoadDashboardActions ? dashboardActionItems : [],
             viewAllHref: actionItemsHref,
-            loading: canLoadDashboardActions && dashboardActionItemsLoading,
+            cacheKey: canLoadDashboardActions && hasActionItemsSnapshot ? actionItemsCacheKey : null,
+            loading: canLoadDashboardActions && actionItemsColdLoading,
             error: canLoadDashboardActions ? dashboardActionItemsError : null,
         });
-    }, [actionItemsHref, canLoadDashboardActions, dashboardActionItems, dashboardActionItemsError, dashboardActionItemsLoading, publishDashboardActions]);
+    }, [actionItemsHref, actionItemsCacheKey, canLoadDashboardActions, hasActionItemsSnapshot,
+        dashboardActionItems, dashboardActionItemsError, actionItemsColdLoading, publishDashboardActions]);
 
     // Older saved snapshots may not include inventory responses. Load that section
     // from its own APIs without waiting for Ads or replacing the sales snapshot.
@@ -15572,7 +15624,7 @@ export default function DashboardPage() {
                 {!shouldShowDummyUi && !hasSelectedDayRange &&
                     (cacheState?.scope !== dashboardCacheScope || cacheState.status !== "ready") ? (
                     <div className="mt-4 space-y-4">
-                        <div role="status" className="rounded-lg border border-slate-200 bg-white px-4 py-5 text-sm text-slate-600">
+                        {!isActionTabOpen && <div role="status" className="rounded-lg border border-slate-200 bg-white px-4 py-5 text-sm text-slate-600">
                             {cacheState?.scope !== dashboardCacheScope
                                 ? "Loading saved dashboard…"
                                 : cacheState.status === "pending" && (refreshStatusChecking || isRefreshing)
@@ -15580,7 +15632,7 @@ export default function DashboardPage() {
                                     : cacheState.status === "error"
                                         ? "Could not load the saved dashboard. Use Refresh to update it."
                                         : "No saved dashboard data for this period. Use Refresh to load it."}
-                        </div>
+                        </div>}
                         {canLoadDashboardActions && (
                             <section aria-label="Action Items" className="space-y-3">
                                 <PageBreadcrumb pageTitle="Action Items" variant="page" align="left" textSize="2xl" />
@@ -15590,7 +15642,7 @@ export default function DashboardPage() {
                                     actionItems={activeActionItems}
                                     resolvedItems={resolvedItems}
                                     onActionTaken={setActionTaken}
-                                    loading={dashboardActionItemsLoading}
+                                    loading={actionItemsColdLoading}
                                     error={dashboardActionItemsError}
                                     onRetry={() => setDashboardActionItemsRefreshKey((value) => value + 1)}
                                 />
@@ -15605,7 +15657,7 @@ export default function DashboardPage() {
                             hideSkuColumns={platform === "global"}
                             actionItems={canLoadDashboardActions ? {
                                 items: activeActionItems,
-                                loading: dashboardActionItemsLoading,
+                                loading: actionItemsColdLoading,
                                 error: dashboardActionItemsError,
                                 viewAllHref: actionItemsHref,
                                 settingsLink: actionThresholdsLink,
@@ -15639,58 +15691,42 @@ export default function DashboardPage() {
                         )}
 
                         {activeTab === "action" && (
-                            <>
-                                {actionTabLoading ? (
-                                    <div className="flex min-h-[calc(100vh-300px)] w-full items-center justify-center">
-                                        <Loader />
-                                    </div>
-                                ) : (
-                                    <div className="space-y-7">
-                                        {/* ================= BUSINESS ANALYSIS ================= */}
-                                        <BusinessAnalysisView
-                                            monthlyData={businessAnalysisMonthlyData}
-                                            unitContributorData={businessAnalysisUnitContributorData}
-                                            currency={displayCurrency}
-                                            comparisonPeriod={comparisonPeriod}
-                                            tacosDeltaPct={shouldShowDummyUi ? null : stickyTacosDelta}
-
-                                            // Loader is handled once at Action Tab level
-                                            loading={false}
-                                        />
-
-                                        {/* ================= ACTION ITEMS ================= */}
-                                        <div className="border-t border-[#E6ECEF] pt-5">
-                                            <div className="mb-4">
-                                                <PageBreadcrumb
-                                                    pageTitle="Action Items"
-                                                    variant="page"
-                                                    align="left"
-                                                    textSize="2xl"
-                                                />
-                                                <p className="mt-1 min-[1700px]:text-sm text-xs text-[#50627A]">
-                                                    Priority actions based on your current business performance.
-                                                </p>
-                                            </div>
-
-                                            <DashboardActionItemsTab
-                                                assignmentScope={canLoadDashboardActions ? assignmentScope : undefined}
-                                                settingsLink={actionThresholdsLink}
-                                                actionItems={activeActionItems}
-                                                resolvedItems={resolvedItems}
-                                                onActionTaken={setActionTaken}
-
-                                                loading={dashboardActionItemsLoading}
-                                                error={dashboardActionItemsError}
-                                                onRetry={() =>
-                                                    setDashboardActionItemsRefreshKey(
-                                                        (value) => value + 1
-                                                    )
-                                                }
-                                            />
-                                        </div>
-                                    </div>
+                            <div className="space-y-7">
+                                {(!businessAnalysisLoading || businessAnalysisMonthlyData.length > 0) && (
+                                    <BusinessAnalysisView
+                                        monthlyData={businessAnalysisMonthlyData}
+                                        unitContributorData={businessAnalysisUnitContributorData}
+                                        currency={displayCurrency}
+                                        comparisonPeriod={comparisonPeriod}
+                                        tacosDeltaPct={shouldShowDummyUi ? null : stickyTacosDelta}
+                                        loading={false}
+                                    />
                                 )}
-                            </>
+
+                                <div className="border-t border-[#E6ECEF] pt-5">
+                                    <div className="mb-4">
+                                        <PageBreadcrumb
+                                            pageTitle="Action Items"
+                                            variant="page"
+                                            align="left"
+                                            textSize="2xl"
+                                        />
+                                        <p className="mt-1 min-[1700px]:text-sm text-xs text-[#50627A]">
+                                            Priority actions based on your current business performance.
+                                        </p>
+                                    </div>
+                                    <DashboardActionItemsTab
+                                        assignmentScope={canLoadDashboardActions ? assignmentScope : undefined}
+                                        settingsLink={actionThresholdsLink}
+                                        actionItems={activeActionItems}
+                                        resolvedItems={resolvedItems}
+                                        onActionTaken={setActionTaken}
+                                        loading={actionItemsColdLoading}
+                                        error={dashboardActionItemsError}
+                                        onRetry={() => setDashboardActionItemsRefreshKey((value) => value + 1)}
+                                    />
+                                </div>
+                            </div>
                         )}
 
                         {activeTab === "live" && (

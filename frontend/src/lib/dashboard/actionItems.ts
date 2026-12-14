@@ -31,6 +31,31 @@ export function decodeJwtUserId(jwt: string): string | null {
   return userId == null ? null : String(userId);
 }
 
+export function getActionItemsCacheKey(token: string | null, scope: (string | number | null)[]) {
+  const identity = token ? decodeActionItemsToken(token) : null;
+  if (identity?.user_id == null || (identity.is_member && identity.member_id == null)) return null;
+  return `dashboard-action-items:v1:${JSON.stringify([identity.user_id, identity.member_id ?? "owner", ...scope])}`;
+}
+
+export function readCachedActionItems(key: string): DashboardActionItem[] | null {
+  try {
+    const cached = JSON.parse(sessionStorage.getItem(key) ?? "null");
+    return Array.isArray(cached) && cached.every((item) => typeof item?.id === "string" && Array.isArray(item.metrics))
+      ? cached : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedActionItems(key: string, items: DashboardActionItem[] | null) {
+  try {
+    if (items === null) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, JSON.stringify(items));
+  } catch {
+    // The current dashboard still has its in-memory snapshot if storage is unavailable.
+  }
+}
+
 export function getActionItemsHref(country: string, month: string, year: string) {
   const displayMonth = month.charAt(0).toUpperCase() + month.slice(1).toLowerCase();
   return `/live-dashboard/${encodeURIComponent(country)}/${encodeURIComponent(displayMonth)}/${encodeURIComponent(year)}#business-scenario`;
@@ -65,6 +90,12 @@ type ActionItemsPayload<Inventory> = {
   source_metrics?: { tacos?: unknown; ads_spend?: unknown; net_sales?: unknown };
 };
 
+export class ActionItemsRequestError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 export async function loadDashboardActionItems<Inventory = unknown>({
   params,
   token,
@@ -82,7 +113,7 @@ export async function loadDashboardActionItems<Inventory = unknown>({
   const response = await fetch(`${API_BASE}/dashboard/action-items?${params}`, options);
   const payload = await response.json().catch(() => null);
   if (!response.ok || payload?.success === false || !Array.isArray(payload?.items)) {
-    throw new Error(payload?.message || payload?.error || `Action items failed: ${response.status}`);
+    throw new ActionItemsRequestError(payload?.message || payload?.error || `Action items failed: ${response.status}`, response.status);
   }
 
   const items: DashboardActionItem[] = payload.items.filter((item: DashboardActionItem) =>

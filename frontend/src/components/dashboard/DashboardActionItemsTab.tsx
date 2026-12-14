@@ -3,6 +3,7 @@
 import React, { useId, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
+import { Activity, ChevronRight, Info, MessageCircle, SquareCheck, UserRoundPlus, X } from "lucide-react";
 import Loader from "@/components/loader/Loader";
 import PageBreadcrumb from "../common/PageBreadCrumb";
 import type { ActionStatus } from "@/lib/dashboard/actionLifecycle";
@@ -1630,6 +1631,7 @@ const actionMetricDisplayOrder = new Map([
 ]);
 
 const actionItemViews = ["Action Items", "Action Taken", "Action Resolved", "Action Assigned"] as const;
+const actionRowButton = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-[#9FD1C6] px-2.5 py-1 text-center text-[11px] font-semibold leading-tight text-[#087D68] transition hover:bg-[#E4F5F1] @min-[60rem]:min-h-8 @min-[60rem]:px-1.5 @min-[60rem]:text-[10px]";
 
 function ActionItemsView({
   items,
@@ -1647,6 +1649,7 @@ function ActionItemsView({
   const router = useRouter();
   const params = useParams();
   const [view, setView] = useState<(typeof actionItemViews)[number]>("Action Items");
+  const [showGuide, setShowGuide] = useState(true);
   const { role, assignments, openAssignment, refresh, saveAssignment, error: assignmentError } = useTeamAssignments();
   const [assignmentDialog, setAssignmentDialog] = useState<{ item?: DashboardActionItem; existing?: TeamAssignment } | null>(null);
   const [savingAssignmentId, setSavingAssignmentId] = useState<string | null>(null);
@@ -1830,24 +1833,24 @@ function ActionItemsView({
     }
   }
 
-  return <div className="w-full space-y-3">
+  return <div className="@container w-full min-w-0 space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div role="group" aria-label="Action item status filter" className="flex flex-wrap gap-2">
+      <div role="group" aria-label="Action item status filter" className="grid w-full grid-cols-2 gap-2 @min-[35rem]:flex @min-[35rem]:w-auto @min-[35rem]:flex-wrap">
         {actionItemViews.map((filter) => <button
           key={filter}
           type="button"
           aria-pressed={view === filter}
           onClick={() => setView(filter)}
-          className={`inline-flex h-9 items-center rounded-lg border px-3 text-[12px] font-medium transition ${view === filter ? "border-green-500 bg-[#EDF8F5] text-[#087D68]" : "border-[#DDE5E8] bg-white text-[#263750] hover:border-[#AFC9C3]"}`}
+          className={`inline-flex min-h-9 items-center justify-center rounded-lg border px-3 text-center text-xs font-semibold shadow-[0_1px_2px_rgba(16,35,58,0.06)] transition ${view === filter ? "border-[#7ABFB2] bg-[#E8F7F3] text-[#087D68]" : "border-[#DDE5E8] bg-white text-[#263750] hover:border-[#AFC9C3]"}`}
         >
           {filter}
         </button>)}
       </div>
-      <div className="ml-auto flex flex-wrap items-center justify-end gap-2 text-[11px] font-medium text-[#6B7A90]">
-        <span>{countLabel}</span>
+      <div className="flex w-full flex-wrap items-center gap-2 text-[11px] font-medium text-[#65758B] @min-[35rem]:ml-auto @min-[35rem]:w-auto @min-[35rem]:justify-end">
+        <span className="w-full @min-[35rem]:mr-1 @min-[35rem]:w-auto">{countLabel}</span>
         {settingsLink}
         {role === "owner" && assignmentScope && <button type="button" onClick={() => setAssignmentDialog({})}
-          className="inline-flex h-9 items-center rounded-lg border border-[#BBD7D0] bg-white px-3 text-xs font-semibold text-[#087D68] hover:bg-[#EDF8F5]">
+          className="inline-flex h-9 items-center rounded-lg border border-[#9FD1C6] bg-white px-3 text-xs font-semibold text-[#087D68] shadow-sm hover:bg-[#EDF8F5]">
           New action item
         </button>}
       </div>
@@ -1861,87 +1864,147 @@ function ActionItemsView({
     {visible.length === 0 ? <div className="rounded-xl border border-dashed border-[#CFE0DC] bg-[#F8FCFB] px-6 py-14 text-center">
       <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-[#E8F6F2] text-green-500"><Icon name="check" className="h-5 w-5" /></div>
       <p className="font-semibold text-[#17304F]">No action items in this view</p>
-    </div> : <div className="overflow-hidden rounded-xl border border-[#DDE5E8] bg-white shadow-[0_1px_2px_rgba(16,35,58,0.03)]">
-      <div className="divide-y divide-[#E7ECEF]">
+    </div> : <div className="overflow-hidden rounded-xl border border-[#DDE5E8] bg-white shadow-sm">
+      {showGuide && (
+        <aside aria-label="How to use Action Items" className="relative m-2 rounded-lg bg-[#EAF7F4] px-3 py-2.5 pr-10 text-[11px] leading-relaxed text-[#253750]">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 @min-[60rem]:gap-x-5">
+            <p className="flex items-center gap-2 font-semibold text-[#17304F]">
+              <Info aria-hidden="true" className="h-4 w-4 shrink-0 text-[#087D68]" />
+              How to use Action Items
+            </p>
+            <ul className="flex flex-wrap gap-x-4 gap-y-2 @min-[60rem]:gap-x-5">
+              <li className="flex items-center gap-2">
+                <SquareCheck aria-hidden="true" className="h-4 w-4 shrink-0 text-[#087D68]" />
+                <span><strong>Tick checkbox</strong> = Mark as taken</span>
+              </li>
+              <li className="flex items-center gap-2 @min-[60rem]:border-s @min-[60rem]:border-[#AAD2C9] @min-[60rem]:ps-4">
+                <UserRoundPlus aria-hidden="true" className="h-4 w-4 shrink-0 text-[#087D68]" />
+                <span><strong>Assign</strong> = Send to team member</span>
+              </li>
+              <li className="flex items-center gap-2 @min-[60rem]:border-s @min-[60rem]:border-[#AAD2C9] @min-[60rem]:ps-4">
+                <Activity aria-hidden="true" className="h-4 w-4 shrink-0 text-[#087D68]" />
+                <span><strong>Click status badge</strong> = View activity, comments and reassignment history</span>
+              </li>
+            </ul>
+          </div>
+          <button type="button" aria-label="Dismiss Action Items guide" onClick={() => setShowGuide(false)}
+            className="absolute end-1.5 top-1.5 grid h-7 w-7 place-items-center rounded-md text-[#087D68] hover:bg-[#D7EEE8]">
+            <X aria-hidden="true" className="h-4 w-4" />
+          </button>
+        </aside>
+      )}
+      <ul aria-label="Action Items" className="divide-y divide-[#E7ECEF]">
         {visible.map(({ item, assignment, status }) => {
           const ownAssignment = role === "member" && assignment?.can_act;
           const canNavigate = role === "owner" || ownAssignment;
           const canAssign = assignmentScope && (assignment?.country ?? assignmentScope.country).toLowerCase() !== "global" &&
             (assignment ? assignment.can_reassign : role === "owner" || role === "member");
+          const canMarkTaken = (role === "owner" && !assignment) || ownAssignment;
+          const showMarkTaken = role === "owner" || ownAssignment;
+          const markTakenDisabled = !canMarkTaken || Boolean(ownAssignment && (status !== "Pending" || savingAssignmentId !== null));
           const custom = item.category === "Custom";
-          return <div key={assignment?.id ?? item.id} className="grid items-center gap-3 px-4 py-3 text-[12px] lg:grid-cols-[92px_minmax(200px,1fr)_minmax(240px,320px)_145px_56px]">
-          <span className={`inline-flex w-fit min-w-[78px] justify-center rounded border px-2 py-1 text-[10px] font-semibold ${custom ? "border-slate-200 bg-slate-50 text-slate-600" : actionItemPriorityStyles[item.priority].badge}`}>{custom ? "Custom" : item.priority}</span>
+          const itemResolved = status === "Action Resolved";
+          const href = canNavigate && !custom && !itemResolved ? getActionHref(item) : null;
+          const unreadComment = assignment?.unread_comment;
 
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="font-semibold text-[#1B2D49]">{item.title}</span>
-              {assignment ? <button type="button" title="Open assignment details" onClick={() => openAssignment(assignment.id)} className={`rounded-full px-2 py-0.5 text-[10px] font-medium hover:underline ${assignmentStatusStyle[assignment.status]}`}>
-                {!showAssignmentPeople && `${assignment.member_name} · `}{assignment.status}
-              </button> : status && <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${status === "Action Resolved" ? "bg-emerald-50 text-emerald-700" : "bg-sky-50 text-sky-700"}`}>{status}</span>}
-            </div>
-            <p className="mt-1 line-clamp-2 whitespace-pre-line break-words text-[11px] leading-4 text-[#65758B]">{status === "Action Resolved" && !custom ? "Latest data confirms the issue is cleared." : item.reason}</p>
-            {assignment && showAssignmentPeople && <p className="mt-1 break-words text-[11px] text-[#354760]">
-              <span className="sr-only">Assigned by </span><strong>{assignment.assigned_by_name || "Account owner"}</strong>{" "}
-              <span aria-hidden="true">→</span><span className="sr-only">to</span>{" "}<strong>{assignment.member_name}</strong>
-            </p>}
-            {assignment && <p className="mt-1 text-[10px] text-[#65758B]">{custom && `${assignment.country.toUpperCase()} · `}Assigned <time dateTime={assignment.assigned_at}>{formatAssignmentDate(assignment.assigned_at)}</time></p>}
-          </div>
-
-          {status !== "Action Resolved" && <>
-          {custom ? <span className="hidden lg:block" /> : <div className={`grid gap-2 rounded-lg bg-[#FAFBFC] px-2 py-2 ${item.metrics.length > 3 ? "grid-cols-4" : "grid-cols-3"}`}>
-            {[...item.metrics].sort((a, b) =>
-              (actionMetricDisplayOrder.get(a.label) ?? 3) - (actionMetricDisplayOrder.get(b.label) ?? 3)
-            ).map((metric) => <div key={metric.label} className="min-w-0 text-center">
-              <div className="truncate font-semibold text-[#1B2D49]" title={metric.value}>{metric.value}</div>
-              <div className="mt-0.5 truncate text-[9px] text-[#74839A]" title={metric.label}>{metric.label}</div>
-            </div>)}
-          </div>}
-
-          {canNavigate && custom && assignment ? <button type="button" onClick={() => openAssignment(assignment.id)}
-            className="inline-flex min-h-8 items-center justify-center rounded-md border border-[#9FD1C6] bg-[#F8FCFB] px-2 text-[10px] font-semibold text-[#07836C] hover:bg-[#EDF8F5]">
-            {role === "owner" && status === "Action Taken" ? "Review and resolve" : "View details"}
-          </button> : canNavigate ? (() => {
-            const href = getActionHref(item);
-
-            return href ? (
-              <Link
-                href={href}
-                onClick={(event) => handleActionLinkClick(event, item, href)}
-                className="inline-flex min-h-8 items-center justify-center rounded-md border border-[#9FD1C6] bg-[#F8FCFB] px-2 text-center text-[10px] font-semibold text-[#07836C] transition hover:border-[#69B7A7] hover:bg-[#EDF8F5] focus:outline-none focus:ring-2 focus:ring-[#9FD1C6] focus:ring-offset-1"
-                title={`Open ${item.action}`}
-              >
-                {item.action}
-              </Link>
-            ) : (
-              <span className="inline-flex min-h-8 items-center justify-center rounded-md border border-[#DDE5E8] bg-[#FAFBFC] px-2 text-center text-[10px] font-semibold text-[#74839A]">
-                {item.action}
+          return <li key={assignment?.id ?? item.id}
+            className="grid min-w-0 content-center items-center gap-3 px-3 py-3 @min-[42rem]:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] @min-[42rem]:px-4 @min-[60rem]:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)_auto] @min-[60rem]:py-2.5">
+            <div className="grid min-w-0 gap-1.5 @min-[42rem]:grid-cols-[4.5rem_minmax(0,1fr)] @min-[42rem]:items-center @min-[42rem]:gap-3">
+              <span className={`inline-flex w-fit min-w-[4.25rem] justify-center rounded-md border px-2 py-0.5 text-[10px] font-semibold ${custom ? "border-slate-200 bg-slate-50 text-slate-600" : actionItemPriorityStyles[item.priority].badge}`}>
+                {custom ? "Custom" : item.priority}
               </span>
-            );
-          })() : <span className="hidden lg:block" />}
 
-          {(canNavigate || canAssign) && <div className="flex items-center justify-end gap-2">
-            {((role === "owner" && !assignment) || ownAssignment) && <input
-              aria-label={`Mark action taken for ${item.title}`}
-              type="checkbox"
-              checked={status === "Action Taken"}
-              disabled={!!ownAssignment && (status !== "Pending" || savingAssignmentId !== null)}
-              onChange={(event) => {
-                if (ownAssignment && assignment) void takeAssignedItem(assignment.id);
-                else onActionTaken?.(item, event.target.checked);
-              }}
-              className="h-4 w-4 rounded border-[#BFCBD5] accent-green-500"
-            />}
-            {canAssign && <button type="button"
-              aria-label={assignment ? `Reassign ${item.title}` : `Send for ${item.title}`}
-              title={assignment ? "Reassign action item" : "Send action item"}
-              onClick={() => setAssignmentDialog({ item, existing: assignment })}
-              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[#BBD7D0] text-[#087D68] hover:bg-[#EDF8F5]">
-              <Icon name="chevron" className="h-4 w-4 -rotate-90" />
-            </button>}
-          </div>}
-          </>}
-        </div>; })}
-      </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <h3 className="min-w-0 break-words text-xs font-semibold leading-4 text-[#1B2D49]">{item.title}</h3>
+                  {assignment ? (
+                    <button type="button" title="Open assignment details" onClick={() => openAssignment(assignment.id)}
+                      className={`inline-flex min-h-6 max-w-full items-center gap-1 rounded-full px-2 py-1 text-start text-[10px] font-semibold leading-tight hover:underline ${assignmentStatusStyle[assignment.status]}`}>
+                      <Activity aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                      <span className="min-w-0 break-words">{!showAssignmentPeople && `Assigned to ${assignment.member_name} · `}{assignment.status}</span>
+                      <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                    </button>
+                  ) : status && (
+                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${itemResolved ? "bg-emerald-50 text-emerald-700" : "bg-sky-50 text-sky-700"}`}>{status}</span>
+                  )}
+                  {assignment && unreadComment && unreadComment.count > 0 && (
+                    <button type="button"
+                      aria-label={`Open ${unreadComment.count} unread ${unreadComment.count === 1 ? "comment" : "comments"} for ${item.title}`}
+                      title={`${unreadComment.count} unread ${unreadComment.count === 1 ? "comment" : "comments"}`}
+                      onClick={() => openAssignment(assignment.id, unreadComment.id)}
+                      className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded-full border border-[#9FD1C6] bg-[#E8F7F3] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#087D68] hover:bg-[#D7EEE8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#087D68]">
+                      <MessageCircle aria-hidden="true" className="h-3.5 w-3.5" />
+                      {unreadComment.count > 99 ? "99+" : unreadComment.count}
+                    </button>
+                  )}
+                </div>
+                <p className="mt-0.5 whitespace-pre-line break-words text-[11px] leading-4 text-[#536781]">{itemResolved && !custom ? "Latest data confirms the issue is cleared." : item.reason}</p>
+                {assignment && showAssignmentPeople && <p className="mt-1 break-words text-[11px] text-[#354760]">
+                  <span className="sr-only">Assigned by </span><strong>{assignment.assigned_by_name || "Account owner"}</strong>{" "}
+                  <span aria-hidden="true">→</span><span className="sr-only">to</span>{" "}<strong>{assignment.member_name}</strong>
+                </p>}
+                {assignment && <p className="mt-0.5 text-[10px] text-[#536781]">{custom && `${assignment.country.toUpperCase()} · `}Assigned <time dateTime={assignment.assigned_at}>{formatAssignmentDate(assignment.assigned_at)}</time></p>}
+              </div>
+            </div>
+
+            {!itemResolved && !custom && item.metrics.length > 0 && <dl className={`grid min-w-0 gap-2 rounded-xl bg-[#F5F7F9] px-2 py-2 ${item.metrics.length > 3 ? "grid-cols-2 @min-[42rem]:grid-cols-4" : "grid-cols-3"}`}>
+              {[...item.metrics].sort((a, b) =>
+                (actionMetricDisplayOrder.get(a.label) ?? 3) - (actionMetricDisplayOrder.get(b.label) ?? 3)
+              ).map(({ label, value }) => <div key={label} className="flex min-w-0 flex-col gap-0.5 text-center">
+                <dt className="order-2 break-words text-[10px] leading-tight text-[#536781] @min-[60rem]:text-[9px]">{label}</dt>
+                <dd className="order-1 truncate text-xs font-semibold text-[#1B2D49]" title={value}>{value}</dd>
+              </div>)}
+            </dl>}
+
+            {!itemResolved && (canNavigate || canAssign) && (
+              <div className="flex min-w-0 flex-wrap items-center gap-2 @min-[42rem]:col-span-2 @min-[42rem]:justify-end @min-[60rem]:col-span-1 @min-[60rem]:col-start-3 @min-[60rem]:grid @min-[60rem]:grid-cols-[7.5rem_6.25rem_5.5rem] @min-[60rem]:gap-3">
+                {canNavigate && (
+                  custom && assignment ? (
+                    <button type="button" onClick={() => openAssignment(assignment.id)} className={`${actionRowButton} bg-[#F0F9F7] @min-[60rem]:col-start-1`}>
+                      {role === "owner" && status === "Action Taken" ? "Review and resolve" : "View details"}
+                    </button>
+                  ) : href ? (
+                    <Link href={href} onClick={(event) => handleActionLinkClick(event, item, href)}
+                      className={`${actionRowButton} bg-[#F0F9F7] @min-[60rem]:col-start-1`} title={`Open ${item.action}`}>
+                      {item.action}
+                    </Link>
+                  ) : (
+                    <span className="inline-flex min-h-8 items-center justify-center rounded-md border border-[#DDE5E8] bg-[#FAFBFC] px-2 text-center text-[11px] font-semibold text-[#74839A] @min-[60rem]:col-start-1">
+                      {item.action}
+                    </span>
+                  )
+                )}
+                {showMarkTaken && (
+                  <label className={`inline-flex min-h-9 items-center gap-2 text-[11px] leading-tight @min-[60rem]:col-start-2 @min-[60rem]:min-h-8 ${markTakenDisabled ? "text-[#65758B]" : "cursor-pointer text-[#263750]"}`}
+                    title={!canMarkTaken ? "The assigned team member can mark this action taken." : undefined}>
+                    <input
+                      aria-label={`Mark action taken for ${item.title}`}
+                      type="checkbox"
+                      checked={status === "Action Taken"}
+                      disabled={markTakenDisabled}
+                      onChange={(event) => {
+                        if (ownAssignment && assignment) void takeAssignedItem(assignment.id);
+                        else onActionTaken?.(item, event.target.checked);
+                      }}
+                      className="h-4 w-4 shrink-0 rounded border-[#A8B7C4] accent-[#087D68]"
+                    />
+                    Mark as taken
+                  </label>
+                )}
+                {canAssign && (
+                  <button type="button"
+                    aria-label={assignment ? `Reassign ${item.title}` : `Assign ${item.title}`}
+                    onClick={() => setAssignmentDialog({ item, existing: assignment })}
+                    className={`${actionRowButton} bg-white shadow-sm @min-[60rem]:col-start-3`}>
+                    <UserRoundPlus aria-hidden="true" className="h-4 w-4 shrink-0" />
+                    {assignment ? "Reassign" : "Assign"}
+                  </button>
+                )}
+              </div>
+            )}
+          </li>;
+        })}
+      </ul>
     </div>}
     {assignmentDialog && assignmentScope && <AssignActionItemDialog
       item={assignmentDialog.item}
