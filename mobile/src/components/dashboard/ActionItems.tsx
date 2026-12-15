@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Animated, Modal, PanResponder, Pressable, ScrollView, StyleSheet, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Animated, Modal, Pressable, ScrollView, StyleSheet, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
+import { GestureHandlerRootView, PanGestureHandler, State as GestureState, type PanGestureHandlerStateChangeEvent } from "react-native-gesture-handler";
 import { Text } from "../typography";
 import Heading from "../ui/Heading";
 import SegmentedToggle from "../ui/SegmentedToggle";
@@ -121,12 +122,14 @@ export default function ActionItems({ token, country, month, year }: { token: st
     shade.start();
     return () => { slide.stop(); shade.stop(); };
   }, [assignmentSheet, viewportHeight, sheetTranslateY, backdropOpacity]);
-  const sheetPanResponder = useMemo(() => PanResponder.create({
-    onStartShouldSetPanResponder: () => false,
-    onMoveShouldSetPanResponderCapture: (_event, gesture) => gesture.dy > 5 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
-    onPanResponderMove: (_event, gesture) => sheetTranslateY.setValue(Math.max(0, gesture.dy)),
-    onPanResponderRelease: (_event, gesture) => {
-      if (gesture.dy > 110 || gesture.vy > 0.9) {
+  const sheetDragEvent = useMemo(() => Animated.event(
+    [{ nativeEvent: { translationY: sheetTranslateY } }],
+    { useNativeDriver: true }
+  ), [sheetTranslateY]);
+  const handleSheetGestureState = useCallback((event: PanGestureHandlerStateChangeEvent) => {
+    const { state, translationY, velocityY } = event.nativeEvent;
+    if (state === GestureState.END) {
+      if (translationY > 100 || velocityY > 700) {
         Animated.parallel([
           Animated.timing(sheetTranslateY, { toValue: viewportHeight, duration: 180, useNativeDriver: true }),
           Animated.timing(backdropOpacity, { toValue: 0, duration: 150, useNativeDriver: true }),
@@ -134,10 +137,10 @@ export default function ActionItems({ token, country, month, year }: { token: st
       } else {
         Animated.spring(sheetTranslateY, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start();
       }
-    },
-    onPanResponderTerminate: () => Animated.spring(sheetTranslateY, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start(),
-    onPanResponderTerminationRequest: () => false,
-  }), [sheetTranslateY, backdropOpacity, viewportHeight]);
+    } else if (state === GestureState.CANCELLED || state === GestureState.FAILED) {
+      Animated.spring(sheetTranslateY, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start();
+    }
+  }, [sheetTranslateY, backdropOpacity, viewportHeight]);
 
   return <View style={s.wrap}>
     <View style={s.head}><View style={{ flex: 1, minWidth: 0 }}><Heading variant="section">Action Items</Heading></View>{loading ? <ActivityIndicator color={COLORS.green} /> : null}{role === "owner" && <><TouchableOpacity accessibilityRole="button" accessibilityLabel="Edit alert thresholds" style={s.editButton} onPress={openThresholds}><Ionicons name="create-outline" size={18} color={COLORS.darkText} /></TouchableOpacity><TouchableOpacity accessibilityRole="button" accessibilityLabel="Add a new action item" style={s.addButton} onPress={() => startAssign()}><Ionicons name="add" size={23} color={COLORS.lightYellow} /></TouchableOpacity></>}</View>
@@ -151,14 +154,15 @@ export default function ActionItems({ token, country, month, year }: { token: st
     </View>)}
 
     <Modal visible={Boolean(dialog)} transparent={assignmentSheet} animationType={assignmentSheet ? "none" : "slide"} presentationStyle={assignmentSheet ? "overFullScreen" : "pageSheet"} onRequestClose={() => { if (!saving) setDialog(null); }}>
+      <GestureHandlerRootView style={{ flex: 1 }}>
       <View style={assignmentSheet ? modalSheetStyles.overlay : s.modal}>
         {assignmentSheet ? <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, modalSheetStyles.backdrop, { opacity: backdropOpacity }]} /> : null}
         {assignmentSheet ? <Pressable accessibilityRole="button" accessibilityLabel="Dismiss assignment form" onPress={() => { if (!saving) setDialog(null); }} style={StyleSheet.absoluteFill} /> : null}
         <Animated.View style={[modalSheetStyles.content, assignmentSheet && modalSheetStyles.bottom, assignmentSheet && { transform: [{ translateY: sheetTranslateY }] }]}>
-        <View {...(assignmentSheet ? sheetPanResponder.panHandlers : {})}>
-          {assignmentSheet ? <View style={modalSheetStyles.handleWrap}><View style={modalSheetStyles.handle} /></View> : null}
-          <View style={s.modalHead}><Text style={s.modalTitle}>{dialog === "create" ? "New action item" : dialog === "assign" ? selectedAssignment ? "Reassign action item" : "Assign action item" : selected?.title || "Action details"}</Text><TouchableOpacity onPress={() => setDialog(null)}><Text style={s.link}>Close</Text></TouchableOpacity></View>
-        </View>
+        {assignmentSheet ? <PanGestureHandler enabled activeOffsetY={8} failOffsetX={[-30, 30]} onGestureEvent={sheetDragEvent} onHandlerStateChange={handleSheetGestureState}><Animated.View>
+          <View style={modalSheetStyles.handleWrap}><View style={modalSheetStyles.handle} /></View>
+          <View style={s.modalHead}><Text style={s.modalTitle}>{dialog === "create" ? "New Action Item" : dialog === "assign" ? selectedAssignment ? "Reassign Action Item" : "Assign Action Item" : selected?.title || "Action Details"}</Text><TouchableOpacity onPress={() => setDialog(null)}><Text style={s.link}>Close</Text></TouchableOpacity></View>
+        </Animated.View></PanGestureHandler> : <View style={s.modalHead}><Text style={s.modalTitle}>{selected?.title || "Action details"}</Text><TouchableOpacity onPress={() => setDialog(null)}><Text style={s.link}>Close</Text></TouchableOpacity></View>}
         <ScrollView contentContainerStyle={s.modalBody} keyboardShouldPersistTaps="handled">
           {(dialog === "create" || dialog === "assign") ? <>
             {selected ? <><View style={modalStatusStyles.row}><Text style={[s.title,modalStatusStyles.title]}>{selected.title}</Text>{(() => { const currentStatus = selectedAssignment?.status || "Pending"; const statusStyle = currentStatus === "Pending" ? modalStatusStyles.pending : currentStatus === "Action Taken" ? modalStatusStyles.taken : modalStatusStyles.resolved; const statusTextStyle = currentStatus === "Pending" ? modalStatusStyles.pendingText : currentStatus === "Action Taken" ? modalStatusStyles.takenText : modalStatusStyles.resolvedText; return <View style={[modalStatusStyles.badge,statusStyle]}><Text style={statusTextStyle}>{currentStatus}</Text></View>; })()}</View><Text style={s.reason}>{selected.reason}</Text></> : <>
@@ -178,6 +182,7 @@ export default function ActionItems({ token, country, month, year }: { token: st
         </ScrollView>
         </Animated.View>
       </View>
+      </GestureHandlerRootView>
     </Modal>
   </View>;
 }
