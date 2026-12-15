@@ -11,7 +11,6 @@ import {
   WalletIcon,
   AnalyticsIcon,
   PieChartIcon,
-  ScanIcon,
   GridIcon,
 } from "../../components/icons/Icons";
 
@@ -32,7 +31,6 @@ const ICON_COMPONENTS: Record<string, React.ComponentType<{ color?: string; size
   dashboard: GridIcon, // Note: changed this to WalletIcon to match your image, change back to GridIcon if you prefer
   // pnl: AnalyticsIcon,
   // inventory: PieChartIcon,
-  scan: ScanIcon,
   // account is handled by EXPO_ICONS
 };
 
@@ -120,7 +118,6 @@ export default function TabsLayout() {
         <Tabs.Screen name="dashboard" options={{ title: "Dashboard" }} />
         <Tabs.Screen name="pnl" options={{ title: "P&L" }} />
         <Tabs.Screen name="inventory" options={{ title: "Inventory" }} />
-        <Tabs.Screen name="scan" options={{ title: "Scan" }} />
         <Tabs.Screen name="account" options={{ title: "Account" }} />
       </Tabs>
     </SidebarDrawerProvider>

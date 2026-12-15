@@ -6,7 +6,7 @@ import { Text } from "../typography";
 import { COLORS } from "../../constants/colors";
 import { API_BASE_URL } from "../../constants/config";
 import { useAuth } from "../../services/auth/AuthContext";
-import type { Assignment } from "../dashboard/ActionItems";
+import type { ActionItemNavigationTarget, Assignment } from "../dashboard/ActionItems";
 
 type Item = Assignment["item"] & { statusUpdatedAt?: number };
 type NotificationAssignment = Assignment & {
@@ -15,7 +15,7 @@ type NotificationAssignment = Assignment & {
   unread_comment?: { id: string; at: string; author_name: string; preview: string; count: number } | null;
 };
 
-export default function NotificationCenter({ visible, country, onClose, onCountChange, onAssignmentOpen }: { visible: boolean; country: string; onClose: () => void; onCountChange: (count: number) => void; onAssignmentOpen?: (assignment: Assignment) => void }) {
+export default function NotificationCenter({ visible, country, onClose, onCountChange, onActionItemOpen }: { visible: boolean; country: string; onClose: () => void; onCountChange: (count: number) => void; onActionItemOpen?: (target: ActionItemNavigationTarget) => void }) {
   const { token } = useAuth();
   const { height: viewportHeight } = useWindowDimensions();
   const sheetTranslateY = useRef(new Animated.Value(viewportHeight)).current;
@@ -133,7 +133,11 @@ export default function NotificationCenter({ visible, country, onClose, onCountC
         {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
         <ScrollView style={styles.notificationList} contentContainerStyle={styles.content}>
           {comments.length > 0 && <Text style={styles.section}>NEW COMMENTS</Text>}
-          {comments.map(row => <TouchableOpacity key={`comment-${row.id}`} style={styles.row} onPress={() => row.unread_comment && void markSeen(row, row.unread_comment.id)}>
+          {comments.map(row => <TouchableOpacity key={`comment-${row.id}`} style={styles.row} onPress={() => {
+            if (!row.unread_comment) return;
+            void markSeen(row, row.unread_comment.id);
+            dismiss(() => onActionItemOpen?.({ item: row.item, assignment: row, commentId: row.unread_comment?.id }));
+          }}>
             <View style={styles.rowIcon}><Ionicons name="chatbubble-ellipses-outline" size={18} color={COLORS.green} /></View><View style={styles.rowText}>
               <Text style={styles.kicker}>{row.unread_comment?.count === 1 ? "New comment" : `${row.unread_comment?.count} new comments`}</Text>
               <Text style={styles.title}>{row.item.title}</Text><Text style={styles.body} numberOfLines={2}>{row.unread_comment?.author_name} · {row.unread_comment?.preview}</Text>
@@ -142,7 +146,7 @@ export default function NotificationCenter({ visible, country, onClose, onCountC
           {assignments.length > 0 && <Text style={styles.section}>TEAM ASSIGNMENTS</Text>}
           {assignments.map(row => <TouchableOpacity key={`assignment-${row.id}`} style={styles.row} onPress={() => {
             void markSeen(row);
-            dismiss(() => onAssignmentOpen?.(row));
+            dismiss(() => onActionItemOpen?.({ item: row.item, assignment: row }));
           }}>
             <View style={styles.rowIcon}><Ionicons name="people-outline" size={18} color={COLORS.green} /></View><View style={styles.rowText}>
               <View style={styles.assignmentTitleRow}>
@@ -155,11 +159,11 @@ export default function NotificationCenter({ visible, country, onClose, onCountC
             </View><Ionicons name="chevron-forward" size={17} color={COLORS.mutedText} />
           </TouchableOpacity>)}
           {items.length > 0 && <Text style={styles.section}>ACTION ITEMS</Text>}
-          {items.map(item => <View key={`item-${item.id}`} style={styles.row}>
+          {items.map(item => <TouchableOpacity key={`item-${item.id}`} style={styles.row} onPress={() => dismiss(() => onActionItemOpen?.({ item }))}>
             <View style={styles.rowIcon}><Ionicons name="alert-circle-outline" size={19} color={item.priority === "Critical" ? COLORS.red : COLORS.green} /></View><View style={styles.rowText}>
               <Text style={styles.kicker}>{item.status || item.priority || "Action item"}</Text><Text style={styles.title}>{item.title}</Text><Text style={styles.body} numberOfLines={2}>{item.reason}</Text>
             </View>
-          </View>)}
+          </TouchableOpacity>)}
           {!loading && !error && !comments.length && !assignments.length && !items.length && <Text style={styles.empty}>No notifications for this period.</Text>}
         </ScrollView>
         <TouchableOpacity accessibilityRole="button" style={styles.doneButton} onPress={() => dismiss()}><Text style={styles.doneText}>Done</Text></TouchableOpacity>

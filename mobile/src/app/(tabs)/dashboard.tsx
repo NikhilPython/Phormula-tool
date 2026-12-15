@@ -18,7 +18,7 @@ import AmazonStatCard from "../../components/dashboard/AmazonStatCard";
 import PnlBreakdown from "../../components/dashboard/PnlBreakdown";
 import InventoryInsights from "../../components/dashboard/InventoryInsights";
 import BusinessAnalysis from "../../components/dashboard/BusinessAnalysis";
-import type { Assignment } from "../../components/dashboard/ActionItems";
+import type { ActionItemNavigationTarget } from "../../components/dashboard/ActionItems";
 import SegmentedToggle from "../../components/ui/SegmentedToggle";
 import { Ionicons } from "@expo/vector-icons";
 import DashboardHeader from "../../components/navigation/DashboardHeader";
@@ -802,12 +802,15 @@ export default function DashboardScreen() {
     const [selectedEndDay, setSelectedEndDay] = useState<number | null>(null);
     const [globalMtdView, setGlobalMtdView] = useState<"global" | "uk" | "us">("global");
     const [activeDashboardTab, setActiveDashboardTab] = useState<"Business Analysis" | "MTD Sales" | "P&L Breakdown" | "Inventory Insights">("Business Analysis");
-    const [pendingAssignment, setPendingAssignment] = useState<Assignment | null>(null);
-    const handleNotificationAssignment = useCallback((assignment: Assignment) => {
-        setPendingAssignment(assignment);
+    const [pendingActionItem, setPendingActionItem] = useState<ActionItemNavigationTarget | null>(null);
+    const dashboardScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+    const dashboardScrollOffsetRef = useRef(0);
+    const handleNotificationActionItem = useCallback((target: ActionItemNavigationTarget) => {
+        setPendingActionItem(target);
+        if (target.assignment) setView(target.assignment.country as MtdView);
         setActiveDashboardTab("Business Analysis");
     }, []);
-    const handleAssignmentHandled = useCallback(() => setPendingAssignment(null), []);
+    const handleActionItemHandled = useCallback(() => setPendingActionItem(null), []);
     const activeDashboardTabRef = useRef(activeDashboardTab);
     activeDashboardTabRef.current = activeDashboardTab;
     const dashboardPageTranslateX = useRef(new Animated.Value(0)).current;
@@ -1042,7 +1045,9 @@ export default function DashboardScreen() {
 
     return (
         <View style={styles.container}>
-            <ScrollView 
+            <ScrollView ref={dashboardScrollRef}
+                onScroll={(event) => { dashboardScrollOffsetRef.current = event.nativeEvent.contentOffset.y; }}
+                scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={{ paddingBottom: 140 }}
             >
@@ -1054,7 +1059,7 @@ export default function DashboardScreen() {
                     activeItem={activeDashboardTab === "Business Analysis" ? "Business Scenario" : activeDashboardTab}
                     activeSection="LIVE DASHBOARD"
                     onDashboardTabChange={setActiveDashboardTab}
-                    onAssignmentOpen={handleNotificationAssignment}
+                    onActionItemOpen={handleNotificationActionItem}
                 />
 
                 {/* ---------- Dashboard title and refresh ---------- */}
@@ -1123,8 +1128,10 @@ export default function DashboardScreen() {
                         onComparisonPeriodChange={(period) => {
                             if (period === "mtd" || savedResponse?.last30Bi) setBusinessAnalysisPeriod(period);
                         }}
-                        pendingAssignment={pendingAssignment}
-                        onAssignmentHandled={handleAssignmentHandled}
+                        pendingActionItem={pendingActionItem}
+                        dashboardScrollRef={dashboardScrollRef}
+                        dashboardScrollOffsetRef={dashboardScrollOffsetRef}
+                        onActionItemHandled={handleActionItemHandled}
                     />
                 ) : activeDashboardTab === "MTD Sales" ? (
                     <>
