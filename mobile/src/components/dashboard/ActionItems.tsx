@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Modal, ScrollView, StyleSheet, TextInput, TouchableOpacity, View } from "react-native";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Animated, Modal, PanResponder, Pressable, ScrollView, StyleSheet, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
@@ -42,9 +42,31 @@ const lifecycleStyles = StyleSheet.create({
   takenText: { color: "#0369A1", fontSize: 9, fontWeight: "700" as const },
   resolvedText: { color: "#047857", fontSize: 9, fontWeight: "700" as const },
 });
+const modalStatusStyles = StyleSheet.create({
+  row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  title: { flex: 1, minWidth: 0 },
+  badge: { minHeight: 28, justifyContent: "center", borderWidth: 1, borderRadius: 999, paddingHorizontal: 9 },
+  pending: { borderColor: "#FDE68A", backgroundColor: "#FFFBEB" },
+  taken: { borderColor: "#BAE6FD", backgroundColor: "#F0F9FF" },
+  resolved: { borderColor: "#A7F3D0", backgroundColor: "#ECFDF5" },
+  pendingText: { color: "#B45309", fontSize: 10, fontWeight: "700" as const },
+  takenText: { color: "#0369A1", fontSize: 10, fontWeight: "700" as const },
+  resolvedText: { color: "#047857", fontSize: 10, fontWeight: "700" as const },
+});
 const actionButtonStyles = StyleSheet.create({
+  assign: { minHeight: 36, justifyContent: "center", borderWidth: 1, borderColor: "#9FD1C6", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 9 },
+  assignText: { color: "#087D68", fontSize: 10, fontWeight: "600" as const },
   markTaken: { minHeight: 28, justifyContent: "center", borderWidth: 1, borderColor: COLORS.green, borderRadius: 8, backgroundColor: COLORS.green, paddingHorizontal: 10, paddingVertical: 7 },
   markTakenText: { color: COLORS.lightYellow, fontSize: 10, fontWeight: "700" as const },
+  sheetSubmit: { minHeight: 50, alignSelf: "stretch", alignItems: "center", justifyContent: "center", paddingVertical: 12 },
+});
+const modalSheetStyles = StyleSheet.create({
+  overlay: { flex: 1, justifyContent: "flex-end" },
+  backdrop: { backgroundColor: "rgba(15, 23, 42, 0.42)" },
+  content: { flex: 1, backgroundColor: "white" },
+  bottom: { flex: 0, width: "100%", maxHeight: "90%", borderTopLeftRadius: 22, borderTopRightRadius: 22, overflow: "hidden" },
+  handleWrap: { alignItems: "center", paddingTop: 10, paddingBottom: 6 },
+  handle: { width: 42, height: 4, borderRadius: 3, backgroundColor: "#C7CDD4" },
 });
 const makeId = () => "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (character) => {
   const random = Math.floor(Math.random() * 16);
@@ -54,6 +76,9 @@ const textOf = (e: unknown) => e instanceof Error ? e.message : "Something went 
 
 export default function ActionItems({ token, country, month, year }: { token: string | null; country: string; month: string; year: number }) {
   const router = useRouter();
+  const { height: viewportHeight } = useWindowDimensions();
+  const sheetTranslateY = useRef(new Animated.Value(viewportHeight)).current;
+  const backdropOpacity = useRef(new Animated.Value(0)).current;
   const [items, setItems] = useState<Item[]>([]); const [assignments, setAssignments] = useState<Assignment[]>([]); const [taken, setTaken] = useState<Record<string, boolean>>({}); const [resolved, setResolved] = useState<Record<string, boolean>>({}); const [role, setRole] = useState<"owner" | "member" | null>(null); const [historyReady, setHistoryReady] = useState(false);
   const [tab, setTab] = useState<typeof views[number]>("Action Items"); const [loading, setLoading] = useState(false); const [error, setError] = useState(""); const [dialog, setDialog] = useState<"create" | "assign" | "details" | null>(null); const [selected, setSelected] = useState<Item | null>(null); const [selectedAssignment, setSelectedAssignment] = useState<Assignment | null>(null);
   const [members, setMembers] = useState<{ id: number; name: string; email: string | null }[]>([]); const [memberId, setMemberId] = useState(""); const [customCountry, setCustomCountry] = useState(country === "global" ? "" : country); const [title, setTitle] = useState(""); const [description, setDescription] = useState(""); const [saving, setSaving] = useState(false); const [feedback, setFeedback] = useState("");
@@ -78,6 +103,41 @@ export default function ActionItems({ token, country, month, year }: { token: st
   const postComment = async () => { if (!selectedAssignment || !comment.trim()) return; setSaving(true); try { const d = await request(`/${selectedAssignment.id}/comments`, { method: "POST", body: JSON.stringify({ comment: comment.trim(), request_id: makeId() }) }); setActivity(d.activity || []); setComment(""); } catch (e) { setFeedback(textOf(e)); } finally { setSaving(false); } };
   const updateAssignment = async (operation: "take" | "resolve" | "email") => { if (!selectedAssignment) return; setSaving(true); try { const d = operation === "take" ? await request(`/${selectedAssignment.id}`, { method: "PATCH", body: JSON.stringify({ operation }) }) : await request(`/${selectedAssignment.id}/${operation}`, { method: "POST" }); saveAssignment(d.assignment); setSelectedAssignment(d.assignment); if (operation === "email") setFeedback(d.assignment.email_sent_at ? "Assignment email sent." : "Email could not be sent. The action remains assigned."); if (operation !== "email") { const a = await request(`/${selectedAssignment.id}/activity`); setActivity(a.activity || []); } } catch (e) { setFeedback(textOf(e)); } finally { setSaving(false); } };
   const toggleTaken = async (item: Item, assignment?: Assignment) => { if (assignment) { setSelectedAssignment(assignment); await updateAssignment("take"); return; } setTaken(p => ({ ...p, [item.id]: !p[item.id] })); };
+  const assignmentSheet = dialog === "assign" || dialog === "create";
+  useEffect(() => {
+    if (!assignmentSheet) {
+      sheetTranslateY.setValue(viewportHeight);
+      backdropOpacity.setValue(0);
+      return;
+    }
+    sheetTranslateY.setValue(viewportHeight);
+    backdropOpacity.setValue(0);
+    const slide = Animated.timing(sheetTranslateY, { toValue: 0, duration: 260, useNativeDriver: true });
+    const shade = Animated.sequence([
+      Animated.delay(260),
+      Animated.timing(backdropOpacity, { toValue: 1, duration: 1, useNativeDriver: true }),
+    ]);
+    slide.start();
+    shade.start();
+    return () => { slide.stop(); shade.stop(); };
+  }, [assignmentSheet, viewportHeight, sheetTranslateY, backdropOpacity]);
+  const sheetPanResponder = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => false,
+    onMoveShouldSetPanResponderCapture: (_event, gesture) => gesture.dy > 5 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+    onPanResponderMove: (_event, gesture) => sheetTranslateY.setValue(Math.max(0, gesture.dy)),
+    onPanResponderRelease: (_event, gesture) => {
+      if (gesture.dy > 110 || gesture.vy > 0.9) {
+        Animated.parallel([
+          Animated.timing(sheetTranslateY, { toValue: viewportHeight, duration: 180, useNativeDriver: true }),
+          Animated.timing(backdropOpacity, { toValue: 0, duration: 150, useNativeDriver: true }),
+        ]).start(({ finished }) => { if (finished) setDialog(null); });
+      } else {
+        Animated.spring(sheetTranslateY, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start();
+      }
+    },
+    onPanResponderTerminate: () => Animated.spring(sheetTranslateY, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start(),
+    onPanResponderTerminationRequest: () => false,
+  }), [sheetTranslateY, backdropOpacity, viewportHeight]);
 
   return <View style={s.wrap}>
     <View style={s.head}><View style={{ flex: 1, minWidth: 0 }}><Heading variant="section">Action Items</Heading></View>{loading ? <ActivityIndicator color={COLORS.green} /> : null}{role === "owner" && <><TouchableOpacity accessibilityRole="button" accessibilityLabel="Edit alert thresholds" style={s.editButton} onPress={openThresholds}><Ionicons name="create-outline" size={18} color={COLORS.darkText} /></TouchableOpacity><TouchableOpacity accessibilityRole="button" accessibilityLabel="Add a new action item" style={s.addButton} onPress={() => startAssign()}><Ionicons name="add" size={23} color={COLORS.lightYellow} /></TouchableOpacity></>}</View>
@@ -87,20 +147,27 @@ export default function ActionItems({ token, country, month, year }: { token: st
     {visible.length === 0 && !loading ? <Text style={s.empty}>No action items in this view.</Text> : visible.map(({ item, status, assignment }) => <View key={assignment?.id || item.id} style={s.card}>
       <View style={lifecycleStyles.titleRow}><Text style={[s.title,lifecycleStyles.title]}>{item.title}</Text>{assignment ? <TouchableOpacity style={[lifecycleStyles.assigneeBadge,assignment.status==="Pending"?lifecycleStyles.pending:assignment.status==="Action Taken"?lifecycleStyles.assignedTaken:lifecycleStyles.resolved]} onPress={() => void openDetails(item, assignment)}><Text style={assignment.status==="Pending"?lifecycleStyles.pendingText:assignment.status==="Action Taken"?lifecycleStyles.assignedTakenText:lifecycleStyles.resolvedText} numberOfLines={1}>Assigned to {assignment.member_name} · {assignment.status}</Text></TouchableOpacity> : null}{!assignment&&status === "Action Taken" ? <View style={[lifecycleStyles.badge,lifecycleStyles.taken]}><Text style={lifecycleStyles.takenText}>Action Taken</Text></View> : !assignment&&status === "Resolved" ? <View style={[lifecycleStyles.badge,lifecycleStyles.resolved]}><Text style={lifecycleStyles.resolvedText}>Resolved</Text></View> : null}</View><Text style={s.reason}>{item.reason}</Text>
       {item.metrics?.length > 0 && status !== "Resolved" ? <View style={s.metrics}>{[...item.metrics].map((metric,index)=>({metric,index})).sort((a,b)=>(metricDisplayOrder.get(a.metric.label)??3)-(metricDisplayOrder.get(b.metric.label)??3)||a.index-b.index).slice(0, 3).map(({metric}) => <View key={metric.label} style={s.metric}><Text style={s.metricValue}>{metric.value}</Text><Text style={s.metricLabel}>{metric.label}</Text></View>)}</View> : null}
-      <View style={s.row}><View style={[priorityStyles.badge, item.category === "Custom" ? priorityStyles.custom : item.priority === "Critical" ? priorityStyles.critical : item.priority === "High" ? priorityStyles.high : item.priority === "Medium" ? priorityStyles.medium : item.priority === "Opportunity" ? priorityStyles.opportunity : priorityStyles.custom]}><Text style={item.category === "Custom" ? priorityStyles.customText : item.priority === "Critical" ? priorityStyles.criticalText : item.priority === "High" ? priorityStyles.highText : item.priority === "Medium" ? priorityStyles.mediumText : item.priority === "Opportunity" ? priorityStyles.opportunityText : priorityStyles.customText}>{item.category === "Custom" ? "Custom" : item.priority || "Custom"}</Text></View><View style={s.actions}>{!assignment && role === "owner" && country !== "global" && status !== "Resolved" && <TouchableOpacity style={s.outline} onPress={() => startAssign(item)}><Text style={s.buttonText}>Assign</Text></TouchableOpacity>}{status !== "Resolved" && (assignment?.can_act || !assignment) && <TouchableOpacity style={status === "Action Taken" ? s.outline : actionButtonStyles.markTaken} onPress={() => void toggleTaken(item, assignment)}><Text style={status === "Action Taken" ? s.buttonText : actionButtonStyles.markTakenText}>{status === "Action Taken" ? "Undo taken" : "Mark as taken"}</Text></TouchableOpacity>}</View></View>
+      <View style={s.row}><View style={[priorityStyles.badge, item.category === "Custom" ? priorityStyles.custom : item.priority === "Critical" ? priorityStyles.critical : item.priority === "High" ? priorityStyles.high : item.priority === "Medium" ? priorityStyles.medium : item.priority === "Opportunity" ? priorityStyles.opportunity : priorityStyles.custom]}><Text style={item.category === "Custom" ? priorityStyles.customText : item.priority === "Critical" ? priorityStyles.criticalText : item.priority === "High" ? priorityStyles.highText : item.priority === "Medium" ? priorityStyles.mediumText : item.priority === "Opportunity" ? priorityStyles.opportunityText : priorityStyles.customText}>{item.category === "Custom" ? "Custom" : item.priority || "Custom"}</Text></View><View style={s.actions}>{!assignment && role === "owner" && country !== "global" && status !== "Resolved" && <TouchableOpacity style={actionButtonStyles.assign} onPress={() => startAssign(item)}><Text style={actionButtonStyles.assignText}>Assign</Text></TouchableOpacity>}{status !== "Resolved" && (assignment?.can_act || !assignment) && <TouchableOpacity style={status === "Action Taken" ? s.outline : actionButtonStyles.markTaken} onPress={() => void toggleTaken(item, assignment)}><Text style={status === "Action Taken" ? s.buttonText : actionButtonStyles.markTakenText}>{status === "Action Taken" ? "Undo taken" : "Mark as taken"}</Text></TouchableOpacity>}</View></View>
     </View>)}
 
-    <Modal visible={Boolean(dialog)} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => { if (!saving) setDialog(null); }}>
-      <View style={s.modal}><View style={s.modalHead}><Text style={s.modalTitle}>{dialog === "create" ? "New action item" : dialog === "assign" ? selectedAssignment ? "Reassign action item" : "Assign action item" : selected?.title || "Action details"}</Text><TouchableOpacity onPress={() => setDialog(null)}><Text style={s.link}>Close</Text></TouchableOpacity></View>
+    <Modal visible={Boolean(dialog)} transparent={assignmentSheet} animationType={assignmentSheet ? "none" : "slide"} presentationStyle={assignmentSheet ? "overFullScreen" : "pageSheet"} onRequestClose={() => { if (!saving) setDialog(null); }}>
+      <View style={assignmentSheet ? modalSheetStyles.overlay : s.modal}>
+        {assignmentSheet ? <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, modalSheetStyles.backdrop, { opacity: backdropOpacity }]} /> : null}
+        {assignmentSheet ? <Pressable accessibilityRole="button" accessibilityLabel="Dismiss assignment form" onPress={() => { if (!saving) setDialog(null); }} style={StyleSheet.absoluteFill} /> : null}
+        <Animated.View style={[modalSheetStyles.content, assignmentSheet && modalSheetStyles.bottom, assignmentSheet && { transform: [{ translateY: sheetTranslateY }] }]}>
+        <View {...(assignmentSheet ? sheetPanResponder.panHandlers : {})}>
+          {assignmentSheet ? <View style={modalSheetStyles.handleWrap}><View style={modalSheetStyles.handle} /></View> : null}
+          <View style={s.modalHead}><Text style={s.modalTitle}>{dialog === "create" ? "New action item" : dialog === "assign" ? selectedAssignment ? "Reassign action item" : "Assign action item" : selected?.title || "Action details"}</Text><TouchableOpacity onPress={() => setDialog(null)}><Text style={s.link}>Close</Text></TouchableOpacity></View>
+        </View>
         <ScrollView contentContainerStyle={s.modalBody} keyboardShouldPersistTaps="handled">
           {(dialog === "create" || dialog === "assign") ? <>
-            {selected ? <><Text style={s.title}>{selected.title}</Text><Text style={s.reason}>{selected.reason}</Text></> : <>
+            {selected ? <><View style={modalStatusStyles.row}><Text style={[s.title,modalStatusStyles.title]}>{selected.title}</Text>{(() => { const currentStatus = selectedAssignment?.status || "Pending"; const statusStyle = currentStatus === "Pending" ? modalStatusStyles.pending : currentStatus === "Action Taken" ? modalStatusStyles.taken : modalStatusStyles.resolved; const statusTextStyle = currentStatus === "Pending" ? modalStatusStyles.pendingText : currentStatus === "Action Taken" ? modalStatusStyles.takenText : modalStatusStyles.resolvedText; return <View style={[modalStatusStyles.badge,statusStyle]}><Text style={statusTextStyle}>{currentStatus}</Text></View>; })()}</View><Text style={s.reason}>{selected.reason}</Text></> : <>
               <Text style={s.label}>Title</Text><TextInput value={title} onChangeText={setTitle} maxLength={120} style={s.input} placeholder="Action title" />
               <Text style={s.label}>Description</Text><TextInput value={description} onChangeText={setDescription} maxLength={2000} multiline style={[s.input, s.textarea]} placeholder="What needs to be done?" />
               {country === "global" && <><Text style={s.label}>Country</Text><View style={s.actions}>{["us", "uk", "ca"].map(c => <TouchableOpacity key={c} onPress={() => { setCustomCountry(c); setMemberId("") }} style={[s.outline, customCountry === c && s.selected]}><Text style={s.buttonText}>{c.toUpperCase()}</Text></TouchableOpacity>)}</View></>}
             </>}
             <Text style={s.label}>Team member</Text>{members.length === 0 ? <Text style={s.reason}>No eligible teammates available for this country.</Text> : members.map(m => <TouchableOpacity key={m.id} onPress={() => setMemberId(String(m.id))} style={[s.member, memberId === String(m.id) && s.memberSelected]}><Text style={s.memberText}>{m.name}{m.email ? ` · ${m.email}` : ""}</Text>{memberId === String(m.id) && <Text style={s.link}>Selected</Text>}</TouchableOpacity>)}
-            <TouchableOpacity disabled={saving || !memberId || (dialog === "create" && (!title.trim() || !description.trim()))} onPress={() => void send()} style={[s.primary, s.wide]}><Text style={s.primaryText}>{saving ? "Saving…" : dialog === "create" ? "Create and assign" : selectedAssignment ? "Reassign" : "Assign"}</Text></TouchableOpacity>
+            <TouchableOpacity disabled={saving || !memberId || (dialog === "create" && (!title.trim() || !description.trim()))} onPress={() => void send()} style={[s.primary, s.wide, actionButtonStyles.sheetSubmit]}><Text style={s.primaryText}>{saving ? "Saving…" : dialog === "create" ? "Create and assign" : selectedAssignment ? "Reassign" : "Assign"}</Text></TouchableOpacity>
           </> : dialog === "details" && selectedAssignment ? <>
             <Text style={s.reason}>{selectedAssignment.country.toUpperCase()} · {selectedAssignment.month} {selectedAssignment.year} · Assigned to {selectedAssignment.member_name}</Text><Text style={s.reason}>{selected?.reason}</Text>
             <Text style={s.sectionTitle}>Activity</Text>{activity.map((event, i) => <View key={event.id || `${event.at}-${i}`} style={s.event}><Text style={s.eventText}><Text style={{ fontWeight: "700" }}>{event.actor_name}</Text> {event.type === "assigned" ? `assigned to ${event.assignee_name}` : event.type === "reassigned" ? `reassigned to ${event.assignee_name}` : event.type === "taken" ? "marked Action Taken" : event.type === "resolved" ? "marked Resolved" : "commented"}</Text><Text style={s.eventDate}>{new Date(event.at).toLocaleString()}</Text>{event.type === "comment" && <Text style={s.reason}>{event.comment}</Text>}</View>)}
@@ -109,6 +176,7 @@ export default function ActionItems({ token, country, month, year }: { token: st
           </> : null}
           {!!feedback && <Text style={s.error}>{feedback}</Text>}
         </ScrollView>
+        </Animated.View>
       </View>
     </Modal>
   </View>;
