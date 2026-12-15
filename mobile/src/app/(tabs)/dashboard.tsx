@@ -931,7 +931,10 @@ export default function DashboardScreen() {
             if (controller.signal.aborted) return;
             const hasMarketplace = availableViews.some((availableView) => availableView !== "global");
             setPreviewMode(!hasMarketplace);
-            if (!hasMarketplace) setActiveDashboardTab("MTD Sales");
+            if (!hasMarketplace) {
+                setView("global");
+                setActiveDashboardTab("MTD Sales");
+            }
             else {
                 const selectedViewIsAvailable = availableViews.includes(view);
                 if (!selectedViewIsAvailable) setView(availableViews[1] ?? "global");
@@ -960,6 +963,7 @@ export default function DashboardScreen() {
             const hasMarketplace = availableViews.some((availableView) => availableView !== "global");
             if (!hasMarketplace) {
                 setPreviewMode(true);
+                setView("global");
                 setActiveDashboardTab("MTD Sales");
                 setLoading(false);
                 return;
@@ -1137,7 +1141,7 @@ export default function DashboardScreen() {
                 {/* ---------- Header ---------- */}
                 <DashboardHeader
                     selectedCountry={view}
-                    onCountryChange={setView}
+                    onCountryChange={previewMode ? () => setView("global") : setView}
                     userName={userName}
                     activeItem={activeDashboardTab === "Business Analysis" ? "Business Scenario" : activeDashboardTab}
                     activeSection="LIVE DASHBOARD"

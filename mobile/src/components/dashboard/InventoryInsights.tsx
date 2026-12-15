@@ -104,7 +104,7 @@ export default function InventoryInsights({ token, view, globalCountry, onGlobal
     });
     return [...bySku.values()];
   }, [selected.inv]);
-  const isSplit = rows.some((r) => get(r, "inv-age-0-to-90-days") + get(r, "inv-age-91-to-180-days") > 0);
+  const isSplit = previewMode || rows.some((r) => get(r, "inv-age-0-to-90-days") + get(r, "inv-age-91-to-180-days") > 0);
   const donut = useMemo(() => {
     const age = selected.inv?.inventory_age_summary;
     const columns = age?.columns ?? {};

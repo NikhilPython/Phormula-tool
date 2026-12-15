@@ -58,12 +58,13 @@ function PnlVerticalChart({ bars, currency, comparePrevious, currentLabel, previ
   const shownValues = bars.flatMap((bar) => [displayValue(bar.label, bar.current), ...(comparePrevious ? [displayValue(bar.label, bar.previous)] : [])]);
   const maxPositive = Math.max(0, ...shownValues);
   const minNegative = Math.min(0, ...shownValues);
+  const zeroChart = shownValues.every((value) => value === 0);
   const rawSpan = Math.max(1, maxPositive - minNegative);
   const roughStep = rawSpan / 5;
   const magnitude = 10 ** Math.floor(Math.log10(roughStep));
   const normalizedStep = roughStep / magnitude;
   const tickStep = (normalizedStep <= 1 ? 1 : normalizedStep <= 2 ? 2 : normalizedStep <= 5 ? 5 : 10) * magnitude;
-  const domainMax = Math.max(tickStep, Math.ceil(maxPositive / tickStep) * tickStep);
+  const domainMax = zeroChart ? 1 : Math.max(tickStep, Math.ceil(maxPositive / tickStep) * tickStep);
   const domainMin = Math.floor(minNegative / tickStep) * tickStep;
   const domainSpan = Math.max(1, domainMax - domainMin);
   const yFor = (value: number) => pad.top + ((domainMax - value) / domainSpan) * plotHeight;
@@ -72,6 +73,8 @@ function PnlVerticalChart({ bars, currency, comparePrevious, currentLabel, previ
   for (let tick = domainMin; tick <= domainMax + tickStep / 2; tick += tickStep) tickValues.push(tick);
   const currencySymbol = currency === "GBP" ? "£" : currency === "CAD" ? "CA$" : "$";
   const formatAmount = (value: number) => Math.round(Number(value) || 0).toLocaleString("en-GB");
+  const tickPrecision = tickStep >= 1 ? 0 : Math.min(4, Math.max(1, Math.ceil(-Math.log10(tickStep))));
+  const formatTick = (value: number) => Math.abs(value) < Number.EPSILON ? "0" : tickPrecision ? value.toFixed(tickPrecision) : Math.round(value).toLocaleString("en-GB");
   const shortLabels: Record<string, string> = {
     "Net Sales": "Sales",
     COGS: "COGS",
@@ -110,7 +113,7 @@ function PnlVerticalChart({ bars, currency, comparePrevious, currentLabel, previ
           const y = yFor(tick);
           return <React.Fragment key={`grid-${index}`}>
             <Line x1={pad.left} y1={y} x2={width - pad.right} y2={y} stroke={tick === 0 ? "#AEB8B3" : "#E6EBE8"} strokeWidth={tick === 0 ? 1.2 : 1} />
-            <SvgText x={pad.left - 5} y={y + 3} textAnchor="end" fontSize={8} fill="#7B8580">{Math.round(tick).toLocaleString("en-GB")}</SvgText>
+            <SvgText x={pad.left - 5} y={y + 3} textAnchor="end" fontSize={8} fill="#7B8580">{formatTick(tick)}</SvgText>
           </React.Fragment>;
         })}
         <SvgText x={10} y={pad.top + plotHeight / 2} textAnchor="middle" fontSize={8} letterSpacing={-0.35} fill="#68736E" rotation={-90} originX={10} originY={pad.top + plotHeight / 2}>{`Amount (${currencySymbol})`}</SvgText>
