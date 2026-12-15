@@ -60,7 +60,8 @@ const actionButtonStyles = StyleSheet.create({
   assignText: { color: "#087D68", fontSize: 10, fontWeight: "600" as const },
   markTaken: { minHeight: 28, justifyContent: "center", borderWidth: 1, borderColor: COLORS.green, borderRadius: 8, backgroundColor: COLORS.green, paddingHorizontal: 10, paddingVertical: 7 },
   markTakenText: { color: COLORS.lightYellow, fontSize: 10, fontWeight: "700" as const },
-  sheetSubmit: { minHeight: 50, alignSelf: "stretch", alignItems: "center", justifyContent: "center", paddingVertical: 12 },
+  sheetSubmit: { minHeight: 44, alignSelf: "stretch", alignItems: "center", justifyContent: "center", paddingVertical: 8 },
+  sheetSubmitText: { fontSize: 14 },
 });
 const modalSheetStyles = StyleSheet.create({
   overlay: { flex: 1, justifyContent: "flex-end" },
@@ -208,7 +209,7 @@ export default function ActionItems({ token, country, month, year, pendingTarget
         <Animated.View style={[modalSheetStyles.content, modalSheetStyles.bottom, { transform: [{ translateY: sheetTranslateY }] }]}>
         <PanGestureHandler enabled activeOffsetY={8} failOffsetX={[-30, 30]} onGestureEvent={sheetDragEvent} onHandlerStateChange={handleSheetGestureState}><Animated.View>
           <View style={modalSheetStyles.handleWrap}><View style={modalSheetStyles.handle} /></View>
-          <View style={s.modalHead}><Text style={s.modalTitle}>{dialog === "create" ? "New Action Item" : dialog === "assign" ? selectedAssignment ? "Reassign Action Item" : "Assign Action Item" : selected?.title || "Action Details"}</Text><TouchableOpacity onPress={() => setDialog(null)}><Text style={s.link}>Close</Text></TouchableOpacity></View>
+          <View style={s.modalHead}><Text style={s.modalTitle}>{dialog === "create" ? "New Action Item" : dialog === "assign" ? selectedAssignment ? "Reassign Action Item" : "Assign Action Item" : selected?.title || "Action Details"}</Text>{dialog === "details" && <TouchableOpacity onPress={() => setDialog(null)}><Text style={s.link}>Close</Text></TouchableOpacity>}</View>
         </Animated.View></PanGestureHandler>
         <ScrollView contentContainerStyle={s.modalBody} keyboardShouldPersistTaps="handled">
           {(dialog === "create" || dialog === "assign") ? <>
@@ -218,7 +219,7 @@ export default function ActionItems({ token, country, month, year, pendingTarget
               {country === "global" && <><Text style={s.label}>Country</Text><View style={s.actions}>{["us", "uk", "ca"].map(c => <TouchableOpacity key={c} onPress={() => { setCustomCountry(c); setMemberId("") }} style={[s.outline, customCountry === c && s.selected]}><Text style={s.buttonText}>{c.toUpperCase()}</Text></TouchableOpacity>)}</View></>}
             </>}
             <Text style={s.label}>Team member</Text>{members.length === 0 ? <Text style={s.reason}>No eligible teammates available for this country.</Text> : members.map(m => <TouchableOpacity key={m.id} onPress={() => setMemberId(String(m.id))} style={[s.member, memberId === String(m.id) && s.memberSelected]}><Text style={s.memberText}>{m.name}{m.email ? ` · ${m.email}` : ""}</Text>{memberId === String(m.id) && <Text style={s.link}>Selected</Text>}</TouchableOpacity>)}
-            <TouchableOpacity disabled={saving || !memberId || (dialog === "create" && (!title.trim() || !description.trim()))} onPress={() => void send()} style={[s.primary, s.wide, actionButtonStyles.sheetSubmit]}><Text style={s.primaryText}>{saving ? "Saving…" : dialog === "create" ? "Create and assign" : selectedAssignment ? "Reassign" : "Assign"}</Text></TouchableOpacity>
+            <TouchableOpacity disabled={saving || !memberId || (dialog === "create" && (!title.trim() || !description.trim()))} onPress={() => void send()} style={[s.primary, s.wide, actionButtonStyles.sheetSubmit]}><Text style={[s.primaryText, actionButtonStyles.sheetSubmitText]}>{saving ? "Saving…" : dialog === "create" ? "Create and Assign" : selectedAssignment ? "Reassign" : "Assign"}</Text></TouchableOpacity>
           </> : dialog === "details" && selectedAssignment ? <>
             <Text style={s.reason}>{selectedAssignment.country.toUpperCase()} · {selectedAssignment.month} {selectedAssignment.year} · Assigned to {selectedAssignment.member_name}</Text><Text style={s.reason}>{selected?.reason}</Text>
             <Text style={s.sectionTitle}>Activity</Text>{activity.map((event, i) => <View key={event.id || `${event.at}-${i}`} style={s.event}><Text style={s.eventText}><Text style={{ fontWeight: "700" }}>{event.actor_name}</Text> {event.type === "assigned" ? `assigned to ${event.assignee_name}` : event.type === "reassigned" ? `reassigned to ${event.assignee_name}` : event.type === "taken" ? "marked Action Taken" : event.type === "resolved" ? "marked Resolved" : "commented"}</Text><Text style={s.eventDate}>{new Date(event.at).toLocaleString()}</Text>{event.type === "comment" && <Text style={s.reason}>{event.comment}</Text>}</View>)}
