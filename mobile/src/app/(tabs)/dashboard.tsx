@@ -39,6 +39,7 @@ import { useAuth } from "../../services/auth/AuthContext";
 import { useUserProfile } from "../../services/auth/useUserProfile";
 import { COLORS } from "../../constants/colors";
 import {
+    fetchAvailableMtdViews,
     fetchSavedMtdDashboard,
     fetchMtdCountryTargetSummaries,
     isMtdDashboardRefreshActive,
@@ -797,6 +798,7 @@ export default function DashboardScreen() {
     const isRefreshing = refreshing || remoteRefreshing;
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    const [previewMode, setPreviewMode] = useState(false);
     const [data, setData] = useState<MtdDashboardData | null>(null);
     const [savedResponse, setSavedResponse] = useState<MtdDashboardApiResponse | null>(null);
     const [dataView, setDataView] = useState<MtdView | null>(null);
@@ -897,8 +899,21 @@ export default function DashboardScreen() {
 
         setLoading(true);
         setError(null);
+        setPreviewMode(false);
         setLastUpdatedAt(null);
         try {
+            const availableViews = await fetchAvailableMtdViews(token, signal);
+            if (signal?.aborted) return;
+            const hasMarketplace = availableViews.some((availableView) => availableView !== "global");
+            if (!hasMarketplace) {
+                setPreviewMode(true);
+                setLoading(false);
+                return;
+            }
+            if (!availableViews.includes(view)) {
+                setView(availableViews[1] ?? "global");
+                return;
+            }
             // Render the last published snapshot immediately. UK/US background
             // refreshes can keep running through lengthy Ads steps after publishing
             // their core snapshot, so waiting for the final status here would leave
@@ -1107,6 +1122,19 @@ export default function DashboardScreen() {
                     </View>
                 </View>
 
+                {previewMode && (
+                    <View style={styles.previewCard}>
+                        <View style={styles.previewIcon}><Ionicons name="lock-closed" size={19} color="#F8EDCE" /></View>
+                        <Text style={styles.previewTitle}>Preview Mode</Text>
+                        <Text style={styles.previewDescription}>
+                            Explore the dashboard preview. Complete your profile and connect your Amazon account to unlock your business data and insights.
+                        </Text>
+                        <TouchableOpacity accessibilityRole="button" onPress={() => router.push("/account-settings" as any)} style={styles.previewButton}>
+                            <Text style={styles.previewButtonText}>Complete Setup</Text>
+                        </TouchableOpacity>
+                    </View>
+                )}
+
                 {/* <View style={styles.dashboardTabSelector}>
                     <SegmentedToggle
                         value={activeDashboardTab}
@@ -1312,6 +1340,13 @@ export default function DashboardScreen() {
    ========================================================= */
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: COLORS.bgApp, paddingHorizontal: 16 },
+
+    previewCard: { backgroundColor: COLORS.white, borderRadius: 18, padding: 20, marginBottom: 18, alignItems: "center", borderWidth: 1, borderColor: "#E5E7EB", shadowColor: COLORS.shadow, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.08, shadowRadius: 8, elevation: 3 },
+    previewIcon: { width: 48, height: 48, borderRadius: 24, backgroundColor: "#37455F", alignItems: "center", justifyContent: "center", marginBottom: 12 },
+    previewTitle: { color: COLORS.darkText, fontSize: 18, fontWeight: "700", marginBottom: 6 },
+    previewDescription: { color: COLORS.mutedText, fontSize: 13, lineHeight: 19, textAlign: "center" },
+    previewButton: { marginTop: 14, backgroundColor: "#37455F", borderRadius: 9, paddingHorizontal: 18, paddingVertical: 11 },
+    previewButtonText: { color: "#F8EDCE", fontSize: 14, fontWeight: "700" },
 
     /* header */
     pageHeading: { marginBottom: 16, gap: 8 },
