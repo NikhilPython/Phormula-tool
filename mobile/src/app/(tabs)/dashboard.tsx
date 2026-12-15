@@ -1,6 +1,7 @@
 // src/app/(tabs)/dashboard.tsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
     Animated,
     View,
@@ -787,6 +788,7 @@ function PeriodToggle({ label, color, selected, onPress }: { label: string; colo
    ========================================================= */
 export default function DashboardScreen() {
     const router = useRouter();
+    const insets = useSafeAreaInsets();
     const { token } = useAuth();
     const profile = useUserProfile();
     const [view, setView] = useState<MtdView>("uk");
@@ -1055,7 +1057,7 @@ export default function DashboardScreen() {
     }, [token, view]);
 
     return (
-        <View style={styles.container}>
+        <View style={[styles.container, { paddingTop: insets.top + 2 }]}>
             <ScrollView ref={dashboardScrollRef}
                 onScroll={handleDashboardScroll}
                 scrollEventThrottle={16}
@@ -1309,7 +1311,7 @@ export default function DashboardScreen() {
    STYLES (Updated to use COLORS)
    ========================================================= */
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: COLORS.bgApp, paddingHorizontal: 16, paddingTop: 52 },
+    container: { flex: 1, backgroundColor: COLORS.bgApp, paddingHorizontal: 16 },
 
     /* header */
     pageHeading: { marginBottom: 16, gap: 8 },
