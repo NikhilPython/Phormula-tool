@@ -1,11 +1,13 @@
+import React, { useEffect, useRef } from "react";
 import { Tabs, Redirect, useRouter } from "expo-router";
 import { useAuth } from "../../services/auth/AuthContext";
-import { View, StyleSheet, TouchableOpacity } from "react-native";
+import { Animated, View, StyleSheet, TouchableOpacity } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons, MaterialIcons } from "@expo/vector-icons";
 import { COLORS } from "../../constants/colors";
 import { SidebarDrawerProvider } from "../../components/navigation/SidebarDrawerContext";
 import ViewportLoader from "../../components/ui/ViewportLoader";
+import { BottomTabBarVisibilityProvider, useBottomTabBarVisibility } from "../../components/navigation/BottomTabBarVisibilityContext";
 
 import {
   WalletIcon,
@@ -37,12 +39,19 @@ const ICON_COMPONENTS: Record<string, React.ComponentType<{ color?: string; size
 function CustomTabBar({ state }: any) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { visible, setVisible } = useBottomTabBarVisibility();
+  const translateY = useRef(new Animated.Value(0)).current;
   const visibleRoutes = state.routes;
 
+  useEffect(() => {
+    Animated.spring(translateY, { toValue: visible ? 0 : 100, useNativeDriver: true, speed: 20, bounciness: 0 }).start();
+  }, [translateY, visible]);
+  useEffect(() => { setVisible(true); }, [setVisible, state.index]);
+
   return (
-    <View
+    <Animated.View
       pointerEvents="box-none"
-      style={[styles.wrapper, { bottom: Math.max(insets.bottom, 16) }]}
+      style={[styles.wrapper, { bottom: Math.max(insets.bottom, 16), opacity: translateY.interpolate({ inputRange: [0, 100], outputRange: [1, 0] }), transform: [{ translateY }] }]}
     >
       <View style={styles.tabBarContainer}>
         {visibleRoutes.map((route: any) => {
@@ -91,7 +100,7 @@ function CustomTabBar({ state }: any) {
           );
         })}
       </View>
-    </View>
+    </Animated.View>
   );
 }
 
@@ -108,6 +117,7 @@ export default function TabsLayout() {
 
   return (
     <SidebarDrawerProvider>
+      <BottomTabBarVisibilityProvider>
       <Tabs
         tabBar={(props) => <CustomTabBar {...props} />}
         screenOptions={{
@@ -120,6 +130,7 @@ export default function TabsLayout() {
         <Tabs.Screen name="inventory" options={{ title: "Inventory" }} />
         <Tabs.Screen name="account" options={{ title: "Account" }} />
       </Tabs>
+      </BottomTabBarVisibilityProvider>
     </SidebarDrawerProvider>
   );
 }

@@ -22,6 +22,7 @@ import type { ActionItemNavigationTarget } from "../../components/dashboard/Acti
 import SegmentedToggle from "../../components/ui/SegmentedToggle";
 import { Ionicons } from "@expo/vector-icons";
 import DashboardHeader from "../../components/navigation/DashboardHeader";
+import { useBottomTabBarVisibility } from "../../components/navigation/BottomTabBarVisibilityContext";
 import MtdRangePicker from "../../components/dashboard/MtdRangePicker";
 import Svg, {
     Defs,
@@ -805,6 +806,16 @@ export default function DashboardScreen() {
     const [pendingActionItem, setPendingActionItem] = useState<ActionItemNavigationTarget | null>(null);
     const dashboardScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
     const dashboardScrollOffsetRef = useRef(0);
+    const previousDashboardScrollOffsetRef = useRef(0);
+    const { setVisible: setBottomTabBarVisible } = useBottomTabBarVisibility();
+    const handleDashboardScroll = useCallback((event: { nativeEvent: { contentOffset: { y: number } } }) => {
+        const currentOffset = event.nativeEvent.contentOffset.y;
+        const previousOffset = previousDashboardScrollOffsetRef.current;
+        dashboardScrollOffsetRef.current = currentOffset;
+        if (currentOffset > previousOffset + 6) setBottomTabBarVisible(false);
+        else if (currentOffset < previousOffset - 6) setBottomTabBarVisible(true);
+        previousDashboardScrollOffsetRef.current = currentOffset;
+    }, [setBottomTabBarVisible]);
     const handleNotificationActionItem = useCallback((target: ActionItemNavigationTarget) => {
         setPendingActionItem(target);
         if (target.assignment) setView(target.assignment.country as MtdView);
@@ -1046,7 +1057,7 @@ export default function DashboardScreen() {
     return (
         <View style={styles.container}>
             <ScrollView ref={dashboardScrollRef}
-                onScroll={(event) => { dashboardScrollOffsetRef.current = event.nativeEvent.contentOffset.y; }}
+                onScroll={handleDashboardScroll}
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={{ paddingBottom: 140 }}

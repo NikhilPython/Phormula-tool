@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Animated, Modal, Pressable, ScrollView, StyleSheet, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import { Animated, Modal, Pressable, ScrollView, StyleSheet, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { GestureHandlerRootView, PanGestureHandler, State as GestureState, type PanGestureHandlerStateChangeEvent } from "react-native-gesture-handler";
 import { Text } from "../typography";
@@ -7,6 +7,7 @@ import { COLORS } from "../../constants/colors";
 import { API_BASE_URL } from "../../constants/config";
 import { useAuth } from "../../services/auth/AuthContext";
 import type { ActionItemNavigationTarget, Assignment } from "../dashboard/ActionItems";
+import Loader from "../ui/Loader";
 
 type Item = Assignment["item"] & { statusUpdatedAt?: number };
 type NotificationAssignment = Assignment & {
@@ -96,6 +97,7 @@ export default function NotificationCenter({ visible, country, onClose, onCountC
   const comments = useMemo(() => assignments.filter(row => row.unread_comment).sort((a, b) => Date.parse(b.unread_comment?.at || "") - Date.parse(a.unread_comment?.at || "")), [assignments]);
   const memberUnread = role === "member" ? assignments.filter(row => row.can_act && !row.seen_at) : [];
   const count = items.length + memberUnread.length + comments.reduce((sum, row) => sum + (row.unread_comment?.count || 0), 0);
+  const initialLoading = loading && !comments.length && !assignments.length && !items.length;
   useEffect(() => { onCountChange(count); }, [count, onCountChange]);
 
   const markSeen = async (assignment: NotificationAssignment, commentId?: string) => {
@@ -129,9 +131,9 @@ export default function NotificationCenter({ visible, country, onClose, onCountC
         </View>
         </Animated.View>
         </PanGestureHandler>
-        {loading && <View style={styles.loading}><ActivityIndicator color={COLORS.green} /><Text style={styles.muted}>Loading notifications…</Text></View>}
         {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
-        <ScrollView style={styles.notificationList} contentContainerStyle={styles.content}>
+        <ScrollView style={styles.notificationList} contentContainerStyle={initialLoading ? styles.loadingContent : styles.content}>
+          {initialLoading ? <Loader size={100} label="" /> : <>
           {comments.length > 0 && <Text style={styles.section}>NEW COMMENTS</Text>}
           {comments.map(row => <TouchableOpacity key={`comment-${row.id}`} style={styles.row} onPress={() => {
             if (!row.unread_comment) return;
@@ -165,6 +167,7 @@ export default function NotificationCenter({ visible, country, onClose, onCountC
             </View>
           </TouchableOpacity>)}
           {!loading && !error && !comments.length && !assignments.length && !items.length && <Text style={styles.empty}>No notifications for this period.</Text>}
+          </>}
         </ScrollView>
         <TouchableOpacity accessibilityRole="button" style={styles.doneButton} onPress={() => dismiss()}><Text style={styles.doneText}>Done</Text></TouchableOpacity>
       </Animated.View>
@@ -180,8 +183,8 @@ const styles = StyleSheet.create({
   header: { paddingHorizontal: 20, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   heading: { color: COLORS.darkText, fontSize: 20, fontWeight: "700" }, subheading: { marginTop: 3, color: COLORS.mutedText, fontSize: 12 },
   headerActions: { flexDirection: "row", gap: 8 }, iconButton: { width: 36, height: 36, borderRadius: 18, backgroundColor: COLORS.bgPill, alignItems: "center", justifyContent: "center" },
-  loading: { flexDirection: "row", alignItems: "center", gap: 9, padding: 14 }, muted: { color: COLORS.mutedText, fontSize: 13 }, error: { color: COLORS.red, paddingHorizontal: 20, paddingVertical: 8, fontSize: 13 },
-  notificationList: { flex: 1 }, content: { flexGrow: 1, paddingBottom: 0 }, section: { color: COLORS.green, fontSize: 10, fontWeight: "800", letterSpacing: 1, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 5 },
+  error: { color: COLORS.red, paddingHorizontal: 20, paddingVertical: 8, fontSize: 13 },
+  notificationList: { flex: 1 }, content: { flexGrow: 1, paddingBottom: 0 }, loadingContent: { flexGrow: 1, alignItems: "center", justifyContent: "center" }, section: { color: COLORS.green, fontSize: 10, fontWeight: "800", letterSpacing: 1, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 5 },
   row: { flexDirection: "row", alignItems: "center", gap: 11, paddingHorizontal: 18, paddingVertical: 13, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: COLORS.borderLine },
   rowIcon: { width: 34, height: 34, borderRadius: 17, backgroundColor: "#EAF4EF", alignItems: "center", justifyContent: "center" }, rowText: { flex: 1, gap: 3 },
   kicker: { color: COLORS.green, fontSize: 10, fontWeight: "700" }, assignmentTitleRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6 }, title: { color: COLORS.darkText, fontSize: 13, fontWeight: "700", flexShrink: 1 }, assignmentBadge: { minHeight: 24, justifyContent: "center", borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, maxWidth: "100%" }, assignmentPending: { borderColor: "#FDE68A", backgroundColor: "#FFFBEB" }, assignmentTaken: { borderColor: "#BAE6FD", backgroundColor: "#F0F9FF" }, assignmentResolved: { borderColor: "#A7F3D0", backgroundColor: "#ECFDF5" }, assignmentBadgeText: { fontSize: 9, fontWeight: "700" }, assignmentPendingText: { color: "#B45309" }, assignmentTakenText: { color: "#0369A1" }, assignmentResolvedText: { color: "#047857" }, body: { color: COLORS.mutedText, fontSize: 11 }, empty: { color: COLORS.mutedText, textAlign: "center", padding: 32, fontSize: 14 },
