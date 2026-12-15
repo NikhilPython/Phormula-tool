@@ -16,6 +16,7 @@ type DashboardHeaderProps = {
   activeSection?: string;
   onDashboardTabChange?: (tab: "Business Analysis" | "MTD Sales" | "P&L Breakdown" | "Inventory Insights") => void;
   onActionItemOpen?: (target: ActionItemNavigationTarget) => void;
+  previewMode?: boolean;
 };
 
 export default function DashboardHeader({
@@ -26,6 +27,7 @@ export default function DashboardHeader({
   activeSection = "LIVE DASHBOARD",
   onDashboardTabChange,
   onActionItemOpen,
+  previewMode = false,
 }: DashboardHeaderProps) {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notificationCount, setNotificationCount] = useState(0);
@@ -66,7 +68,7 @@ export default function DashboardHeader({
           />
         </View>
       </View>
-      <NotificationCenter visible={notificationsOpen} country={selectedCountry} onClose={() => setNotificationsOpen(false)} onCountChange={updateNotificationCount} onActionItemOpen={onActionItemOpen} />
+      <NotificationCenter visible={notificationsOpen} country={selectedCountry} previewMode={previewMode} onClose={() => setNotificationsOpen(false)} onCountChange={updateNotificationCount} onActionItemOpen={onActionItemOpen} />
     </View>
   );
 }

@@ -20,6 +20,7 @@ type Props = {
   view: MtdView;
   response: MtdDashboardApiResponse | null;
   loading: boolean;
+  previewMode?: boolean;
   comparisonPeriod: Period;
   onComparisonPeriodChange: (period: Period) => void;
   pendingActionItem?: ActionItemNavigationTarget | null;
@@ -78,6 +79,14 @@ function formatValue(value: number, type: MetricCard["format"], currency: string
 }
 
 function CardSparkline({ current, previous, color, status }: { current: number; previous?: number; color: string; status: "up" | "down" | "stable" }) {
+  if (current === 0 && (previous ?? 0) === 0) {
+    return (
+      <Svg width={74} height={44} viewBox="0 0 74 44">
+        <Polyline points="0,22 12,22 24,22 37,22 49,22 61,22 74,22" fill="none" stroke={color} strokeWidth={2} />
+        <Circle cx={74} cy={22} r={2.5} fill="white" stroke={color} strokeWidth={1.6} />
+      </Svg>
+    );
+  }
   const start = previous ?? current;
   const direction = status === "stable" ? "stable" : current > start ? "up" : current < start ? "down" : "stable";
   const values = direction === "stable"
@@ -143,7 +152,7 @@ function AnalysisCard({ item, currency }: { item: MetricCard; currency: string }
   );
 }
 
-export default function BusinessAnalysis({ token, view, response, loading, comparisonPeriod, onComparisonPeriodChange, pendingActionItem, dashboardScrollRef, dashboardScrollOffsetRef, onActionItemHandled }: Props) {
+export default function BusinessAnalysis({ token, view, response, loading, previewMode = false, comparisonPeriod, onComparisonPeriodChange, pendingActionItem, dashboardScrollRef, dashboardScrollOffsetRef, onActionItemHandled }: Props) {
   const scope: MtdView = view;
   const [ageSummary, setAgeSummary] = useState<any[]>([]);
   const [currentInventory, setCurrentInventory] = useState<any>(null);
@@ -169,6 +178,7 @@ export default function BusinessAnalysis({ token, view, response, loading, compa
   const year = period.year || response?.year || new Date().getFullYear();
 
   useEffect(() => {
+    if (previewMode) { setGlobalMtdTacos(0); return; }
     if (!token || view !== "global" || comparisonPeriod !== "mtd") {
       setGlobalMtdTacos(null);
       return;
@@ -195,9 +205,10 @@ export default function BusinessAnalysis({ token, view, response, loading, compa
       })
       .catch(() => { if (!controller.signal.aborted) setGlobalMtdTacos(null); });
     return () => controller.abort();
-  }, [token, view, comparisonPeriod, month, year]);
+  }, [token, view, comparisonPeriod, month, year, previewMode]);
 
   useEffect(() => {
+    if (previewMode) { setAgeSummary([]); setCurrentInventory(null); setAgeLoading(false); return; }
     const currentMonth = monthNumber(month);
     const currentYear = Number(year);
     if (!token || !currentMonth || !Number.isFinite(currentYear)) {
@@ -239,7 +250,7 @@ export default function BusinessAnalysis({ token, view, response, loading, compa
       })
       .finally(() => { if (active) setAgeLoading(false); });
     return () => { active = false; controller.abort(); };
-  }, [token, view, month, year]);
+  }, [token, view, month, year, previewMode]);
 
   const cardItems = useMemo<MetricCard[]>(() => {
     if (!response) return [];
@@ -379,7 +390,7 @@ export default function BusinessAnalysis({ token, view, response, loading, compa
       <View style={styles.grid}>
         {cardItems.map((item) => <AnalysisCard key={item.key} item={item} currency={currency} />)}
       </View>
-      <ActionItems token={token} country={view} month={month} year={Number(year)} pendingTarget={pendingActionItem} dashboardScrollRef={dashboardScrollRef} dashboardScrollOffsetRef={dashboardScrollOffsetRef} onTargetHandled={onActionItemHandled} />
+      <ActionItems token={token} country={view} month={month} year={Number(year)} previewMode={previewMode} pendingTarget={pendingActionItem} dashboardScrollRef={dashboardScrollRef} dashboardScrollOffsetRef={dashboardScrollOffsetRef} onTargetHandled={onActionItemHandled} />
     </View>
   );
 }

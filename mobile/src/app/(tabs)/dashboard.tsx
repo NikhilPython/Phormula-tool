@@ -1,6 +1,6 @@
 // src/app/(tabs)/dashboard.tsx
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
     Animated,
@@ -62,6 +62,38 @@ import {
 import { mapPnlDashboard } from "../../services/dashboard/pnlMapping";
 
 const DASHBOARD_PAGES = ["Business Analysis", "MTD Sales", "P&L Breakdown", "Inventory Insights"] as const;
+
+function createPreviewDashboardResponse(view: MtdView): MtdDashboardApiResponse {
+    const now = new Date();
+    const monthName = new Intl.DateTimeFormat("en-US", { month: "long" }).format(now);
+    const zeroMetrics = Object.fromEntries(["units", "asp", "gross_sales", "net_sales", "cost_of_ads", "tacos", "cm2_profit", "promotions"].map((key) => [key, { current: 0, previous: 0, change_percentage: null, current_per_unit: 0, previous_per_unit: 0 }]));
+    const totalRow = { sku: "TOTAL", product_name: "Total", isTotal: true, quantity: 0, total_quantity: 0, asp: 0, gross_sales: 0, refund_sales: 0, net_sales: 0, promotional_rebates: 0, cogs: 0, fba_fees: 0, selling_fees: 0, marketplace_fees: 0, tax: 0, credits: 0, other_transactions: 0, product_spend: 0, display_spend: 0, brand_spend: 0, ads_spend: 0, profit: 0, cm2_profit: 0, platform_fee: 0 };
+    return {
+        snapshotView: view,
+        lastUpdatedAt: null,
+        transactions: {
+            dashboard_card_metrics: zeroMetrics,
+            [`skuwise_items_${view}`]: [totalRow],
+            skuwise_items: [totalRow],
+            previous_period: { sku_metrics: [totalRow], totals: { net_sales: 0, cogs: 0, amazon_fees: 0, tax_and_credits: 0, advertising_fees: 0, platform_fee: 0, profit: 0, cm2_profit: 0 } },
+        },
+        liveBi: {
+            aligned_totals: Object.fromEntries(["total_current_quantity", "total_previous_quantity", "total_current_asp", "total_previous_asp", "total_current_gross_sales", "total_previous_gross_sales", "total_current_net_sales", "total_previous_net_sales", "total_current_advertising", "total_previous_advertising", "total_current_tacos", "total_previous_tacos", "total_current_profit_cm2", "total_previous_profit_cm2", "total_current_promotional_rebates", "total_previous_promotional_rebates"].map((key) => [key, 0])),
+            daily_series: { current_mtd: [], previous: [] },
+        },
+        last30Bi: null,
+        previousSkuwiseGlobalData: { [`skuwise_items_${view}`]: [totalRow] },
+        targetSummary: { data: { current_sales: 0, target: 0, previous_sales: 0 } },
+        liveBiError: null,
+        targetError: null,
+        targetSummaries: {},
+        prevTargetSummaries: {},
+        countryPeriods: { [view]: { asOf: now.toISOString().slice(0, 10), monthName, year: now.getFullYear() } },
+        asOf: now.toISOString().slice(0, 10),
+        monthName,
+        year: now.getFullYear(),
+    };
+}
 
 /* =========================================================
    FORMATTERS
@@ -889,6 +921,27 @@ export default function DashboardScreen() {
     const [pnlComparisonPeriod, setPnlComparisonPeriod] = useState<"mtd" | "last30">("mtd");
     const [salesComparisonPeriod, setSalesComparisonPeriod] = useState<"mtd" | "last30">("mtd");
     const [businessAnalysisPeriod, setBusinessAnalysisPeriod] = useState<"mtd" | "last30">("mtd");
+    const previewResponse = useMemo(() => createPreviewDashboardResponse(view), [view]);
+    const activeResponse = previewMode ? previewResponse : savedResponse;
+
+    useFocusEffect(useCallback(() => {
+        if (!token) return undefined;
+        const controller = new AbortController();
+        void fetchAvailableMtdViews(token, controller.signal).then((availableViews) => {
+            if (controller.signal.aborted) return;
+            const hasMarketplace = availableViews.some((availableView) => availableView !== "global");
+            setPreviewMode(!hasMarketplace);
+            if (!hasMarketplace) setActiveDashboardTab("MTD Sales");
+            else {
+                const selectedViewIsAvailable = availableViews.includes(view);
+                if (!selectedViewIsAvailable) setView(availableViews[1] ?? "global");
+                if (previewMode && selectedViewIsAvailable) void loadDashboard();
+            }
+        }).catch(() => {
+            // Keep the current preview state if the connection check is temporarily unavailable.
+        });
+        return () => controller.abort();
+    }, [token, view, previewMode, loadDashboard]));
 
     const loadDashboard = useCallback(async (signal?: AbortSignal) => {
         if (!token) {
@@ -907,6 +960,7 @@ export default function DashboardScreen() {
             const hasMarketplace = availableViews.some((availableView) => availableView !== "global");
             if (!hasMarketplace) {
                 setPreviewMode(true);
+                setActiveDashboardTab("MTD Sales");
                 setLoading(false);
                 return;
             }
@@ -1030,10 +1084,10 @@ export default function DashboardScreen() {
     const pnlScope = view === "global" ? globalMtdView : view;
     const pnlLast30Available = Boolean(savedResponse?.last30Bi?.aligned_totals);
     const pnlDashboardData = useMemo(
-        () => savedResponse && dataView === view
-            ? mapPnlDashboard(savedResponse, view, pnlScope, pnlComparisonPeriod)
+        () => activeResponse && (previewMode || dataView === view)
+            ? mapPnlDashboard(activeResponse, view, pnlScope, previewMode ? "mtd" : pnlComparisonPeriod)
             : null,
-        [savedResponse, dataView, view, pnlScope, pnlComparisonPeriod],
+        [activeResponse, previewMode, dataView, view, pnlScope, pnlComparisonPeriod],
     );
     const displayedCards = dashboardData.cards;
     const cardsCurrency = dashboardData.currency;
@@ -1050,6 +1104,7 @@ export default function DashboardScreen() {
     const brandName = profile?.brand_name || profile?.company_name || "Skin Elements";
 
     const handleRefresh = useCallback(async () => {
+        if (previewMode) return;
         setRefreshing(true);
         setError(null);
         try {
@@ -1069,7 +1124,7 @@ export default function DashboardScreen() {
         } finally {
             setRefreshing(false);
         }
-    }, [token, view]);
+    }, [token, view, previewMode]);
 
     return (
         <View style={[styles.container, { paddingTop: insets.top + 2 }]}>
@@ -1088,6 +1143,7 @@ export default function DashboardScreen() {
                     activeSection="LIVE DASHBOARD"
                     onDashboardTabChange={setActiveDashboardTab}
                     onActionItemOpen={handleNotificationActionItem}
+                    previewMode={previewMode}
                 />
 
                 {/* ---------- Dashboard title and refresh ---------- */}
@@ -1122,18 +1178,6 @@ export default function DashboardScreen() {
                     </View>
                 </View>
 
-                {previewMode && (
-                    <View style={styles.previewCard}>
-                        <View style={styles.previewIcon}><Ionicons name="lock-closed" size={19} color="#F8EDCE" /></View>
-                        <Text style={styles.previewTitle}>Preview Mode</Text>
-                        <Text style={styles.previewDescription}>
-                            Explore the dashboard preview. Complete your profile and connect your Amazon account to unlock your business data and insights.
-                        </Text>
-                        <TouchableOpacity accessibilityRole="button" onPress={() => router.push("/account-settings" as any)} style={styles.previewButton}>
-                            <Text style={styles.previewButtonText}>Complete Setup</Text>
-                        </TouchableOpacity>
-                    </View>
-                )}
 
                 {/* <View style={styles.dashboardTabSelector}>
                     <SegmentedToggle
@@ -1156,15 +1200,17 @@ export default function DashboardScreen() {
                         view={view}
                         globalCountry={globalMtdView === "us" ? "us" : "uk"}
                         onGlobalCountryChange={(country) => setGlobalMtdView(country)}
-                        month={savedResponse?.monthName ?? new Intl.DateTimeFormat("en-US", { month: "long" }).format(new Date())}
-                        year={savedResponse?.year ?? new Date().getFullYear()}
+                        month={activeResponse?.monthName ?? new Intl.DateTimeFormat("en-US", { month: "long" }).format(new Date())}
+                        year={activeResponse?.year ?? new Date().getFullYear()}
+                        previewMode={previewMode}
                     />
                 ) : activeDashboardTab === "Business Analysis" ? (
                     <BusinessAnalysis
                         token={token}
                         view={view}
-                        response={dataView === view ? savedResponse : null}
-                        loading={loading || dataView !== view}
+                        response={previewMode ? previewResponse : dataView === view ? savedResponse : null}
+                        loading={!previewMode && (loading || dataView !== view)}
+                        previewMode={previewMode}
                         comparisonPeriod={businessAnalysisPeriod}
                         onComparisonPeriodChange={(period) => {
                             if (period === "mtd" || savedResponse?.last30Bi) setBusinessAnalysisPeriod(period);
@@ -1331,6 +1377,24 @@ export default function DashboardScreen() {
                 </View>
             </ScrollView>
 
+            {previewMode && (
+                <View pointerEvents="box-none" style={styles.previewOverlay}>
+                    <View pointerEvents="none" style={styles.previewScrim} />
+                    <View pointerEvents="box-none" style={styles.previewCenter}>
+                        <View style={styles.previewCard}>
+                            <View style={styles.previewIcon}><Ionicons name="lock-closed" size={19} color="#F8EDCE" /></View>
+                            <Text style={styles.previewTitle}>Preview Mode</Text>
+                            <Text style={styles.previewDescription}>
+                                Complete your profile and connect your Amazon account to unlock your business data and insights.
+                            </Text>
+                            <TouchableOpacity accessibilityRole="button" onPress={() => router.push("/account-settings" as any)} style={styles.previewButton}>
+                                <Text style={styles.previewButtonText}>Complete Setup</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            )}
+
         </View>
     );
 }
@@ -1341,7 +1405,10 @@ export default function DashboardScreen() {
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: COLORS.bgApp, paddingHorizontal: 16 },
 
-    previewCard: { backgroundColor: COLORS.white, borderRadius: 18, padding: 20, marginBottom: 18, alignItems: "center", borderWidth: 1, borderColor: "#E5E7EB", shadowColor: COLORS.shadow, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.08, shadowRadius: 8, elevation: 3 },
+    previewOverlay: { ...StyleSheet.absoluteFillObject, zIndex: 20, elevation: 20 },
+    previewScrim: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(16,24,20,0.38)" },
+    previewCenter: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 24 },
+    previewCard: { width: "100%", maxWidth: 420, backgroundColor: COLORS.white, borderRadius: 16, padding: 24, alignItems: "center", borderWidth: 1, borderColor: "#E5E7EB", shadowColor: COLORS.shadow, shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.18, shadowRadius: 12, elevation: 8 },
     previewIcon: { width: 48, height: 48, borderRadius: 24, backgroundColor: "#37455F", alignItems: "center", justifyContent: "center", marginBottom: 12 },
     previewTitle: { color: COLORS.darkText, fontSize: 18, fontWeight: "700", marginBottom: 6 },
     previewDescription: { color: COLORS.mutedText, fontSize: 13, lineHeight: 19, textAlign: "center" },

@@ -16,7 +16,7 @@ type NotificationAssignment = Assignment & {
   unread_comment?: { id: string; at: string; author_name: string; preview: string; count: number } | null;
 };
 
-export default function NotificationCenter({ visible, country, onClose, onCountChange, onActionItemOpen }: { visible: boolean; country: string; onClose: () => void; onCountChange: (count: number) => void; onActionItemOpen?: (target: ActionItemNavigationTarget) => void }) {
+export default function NotificationCenter({ visible, country, previewMode = false, onClose, onCountChange, onActionItemOpen }: { visible: boolean; country: string; previewMode?: boolean; onClose: () => void; onCountChange: (count: number) => void; onActionItemOpen?: (target: ActionItemNavigationTarget) => void }) {
   const { token } = useAuth();
   const { height: viewportHeight } = useWindowDimensions();
   const sheetTranslateY = useRef(new Animated.Value(viewportHeight)).current;
@@ -62,6 +62,10 @@ export default function NotificationCenter({ visible, country, onClose, onCountC
   }, [dismiss, sheetTranslateY]);
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
+    if (previewMode) {
+      setItems([]); setAssignments([]); setError(""); setLoading(false);
+      return;
+    }
     if (!token) return;
     setLoading(true); setError("");
     const now = new Date();
@@ -84,7 +88,7 @@ export default function NotificationCenter({ visible, country, onClose, onCountC
     } catch (cause) {
       if (!signal?.aborted) setError(cause instanceof Error ? cause.message : "Could not load notifications.");
     } finally { if (!signal?.aborted) setLoading(false); }
-  }, [token, country]);
+  }, [token, country, previewMode]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -131,9 +135,9 @@ export default function NotificationCenter({ visible, country, onClose, onCountC
         </View>
         </Animated.View>
         </PanGestureHandler>
-        {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
-        <ScrollView style={styles.notificationList} contentContainerStyle={initialLoading ? styles.loadingContent : styles.content}>
-          {initialLoading ? <Loader size={100} label="" /> : <>
+        {!previewMode && !!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+        <ScrollView style={styles.notificationList} contentContainerStyle={initialLoading && !previewMode ? styles.loadingContent : styles.content}>
+          {!previewMode && initialLoading ? <Loader size={100} label="" /> : previewMode ? null : <>
           {comments.length > 0 && <Text style={styles.section}>NEW COMMENTS</Text>}
           {comments.map(row => <TouchableOpacity key={`comment-${row.id}`} style={styles.row} onPress={() => {
             if (!row.unread_comment) return;

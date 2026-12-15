@@ -10,7 +10,7 @@ import { COLORS } from "../../constants/colors";
 import { API_BASE_URL } from "../../constants/config";
 import type { MtdView } from "../../services/dashboard/dashboardApi";
 
-type Props = { token: string | null; view: MtdView; globalCountry: "uk" | "us"; onGlobalCountryChange: (v: "uk" | "us") => void; month: string; year: number };
+type Props = { token: string | null; view: MtdView; globalCountry: "uk" | "us"; onGlobalCountryChange: (v: "uk" | "us") => void; month: string; year: number; previewMode?: boolean };
 type Row = Record<string, any>;
 const buckets = [
   { label: "0–180 Days", key: "inv-age-0-to-180-days", color: "#7B9A6D" },
@@ -34,7 +34,7 @@ function Card({ title, children, titleSize }: { title: string; children: React.R
   return <View style={styles.card}><Text style={[styles.title, titleSize ? { fontSize: titleSize } : null]}>{title}</Text>{children}</View>;
 }
 
-export default function InventoryInsights({ token, view, globalCountry, onGlobalCountryChange, month, year }: Props) {
+export default function InventoryInsights({ token, view, globalCountry, onGlobalCountryChange, month, year, previewMode = false }: Props) {
   const [response, setResponse] = useState<any>(null);
   const [ageSummary, setAgeSummary] = useState<any>(null);
   const [selectedTrendKeys, setSelectedTrendKeys] = useState<string[]>(buckets.map((b) => b.key));
@@ -46,6 +46,19 @@ export default function InventoryInsights({ token, view, globalCountry, onGlobal
   const [loading, setLoading] = useState(true);
   const scope = view === "global" ? "global" : view;
   useEffect(() => {
+    if (previewMode) {
+      const monthNow = new Date().getMonth();
+      const yearNow = new Date().getFullYear();
+      const history = Array.from({ length: 6 }, (_, index) => {
+        const date = new Date(yearNow, monthNow - 5 + index, 1);
+        return { month: months[date.getMonth()], month_number: date.getMonth() + 1, year: date.getFullYear(), totals: Object.fromEntries(buckets.map((bucket) => [bucket.key, 0])) };
+      });
+      setResponse({ success: true, rows: [], categories: {}, history: [], inventory_age_summary: { total: 0, sellable_total: 0, unfulfillable_total: 0, columns: {} } });
+      setAgeSummary({ success: true, total: 0, percentage_base_total: 0, sellable_total: 0, unfulfillable_total: 0, month_summary: history });
+      setError(null);
+      setLoading(false);
+      return;
+    }
     if (!token) { setLoading(false); setError("Your session has expired. Please sign in again."); return; }
     let active = true;
     const controller = new AbortController();
@@ -66,7 +79,7 @@ export default function InventoryInsights({ token, view, globalCountry, onGlobal
       .catch((e) => { if (active && !controller.signal.aborted) setError(e instanceof Error ? e.message : "Could not load inventory insights."); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; controller.abort(); };
-  }, [token, scope, month, year]);
+  }, [token, scope, month, year, previewMode]);
 
   const selected = useMemo(() => {
     const key = view === "global" ? globalCountry : view;
@@ -205,9 +218,9 @@ export default function InventoryInsights({ token, view, globalCountry, onGlobal
       }
     },
   })).current;
-  if (loading) return <ViewportLoader size={150} label="Loading Inventory Insights…" />;
-  if (error) return <Card title="Unable to Load Inventory Insights"><Text style={styles.muted}>{error}</Text></Card>;
-  if (!response) return <Card title="Inventory Insights"><Text style={styles.muted}>No inventory insights found for this period.</Text></Card>;
+  if (loading && !previewMode) return <ViewportLoader size={150} label="Loading Inventory Insights…" />;
+  if (error && !previewMode) return <Card title="Unable to Load Inventory Insights"><Text style={styles.muted}>{error}</Text></Card>;
+  if (!response && !previewMode) return <Card title="Inventory Insights"><Text style={styles.muted}>No inventory insights found for this period.</Text></Card>;
   const visibleMonthSpan = (pointCount - 1) / trendZoom + 1;
   const maxTrendStart = Math.max(0, pointCount - visibleMonthSpan);
   const clampedTrendStart = Math.min(maxTrendStart, Math.max(0, trendStart));
