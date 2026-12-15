@@ -65,7 +65,7 @@ const modalSheetStyles = StyleSheet.create({
   overlay: { flex: 1, justifyContent: "flex-end" },
   backdrop: { backgroundColor: "rgba(15, 23, 42, 0.42)" },
   content: { flex: 1, backgroundColor: "white" },
-  bottom: { flex: 0, width: "100%", maxHeight: "90%", borderTopLeftRadius: 22, borderTopRightRadius: 22, overflow: "hidden" },
+  bottom: { flex: 0, width: "100%", maxHeight: "90%", borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingBottom: 16, overflow: "hidden" },
   handleWrap: { alignItems: "center", paddingTop: 10, paddingBottom: 6 },
   handle: { width: 42, height: 4, borderRadius: 3, backgroundColor: "#C7CDD4" },
 });
@@ -159,7 +159,7 @@ export default function ActionItems({ token, country, month, year, pendingAssign
       <View style={s.row}><View style={[priorityStyles.badge, item.category === "Custom" ? priorityStyles.custom : item.priority === "Critical" ? priorityStyles.critical : item.priority === "High" ? priorityStyles.high : item.priority === "Medium" ? priorityStyles.medium : item.priority === "Opportunity" ? priorityStyles.opportunity : priorityStyles.custom]}><Text style={item.category === "Custom" ? priorityStyles.customText : item.priority === "Critical" ? priorityStyles.criticalText : item.priority === "High" ? priorityStyles.highText : item.priority === "Medium" ? priorityStyles.mediumText : item.priority === "Opportunity" ? priorityStyles.opportunityText : priorityStyles.customText}>{item.category === "Custom" ? "Custom" : item.priority || "Custom"}</Text></View><View style={s.actions}>{!assignment && role === "owner" && country !== "global" && status !== "Resolved" && <TouchableOpacity style={actionButtonStyles.assign} onPress={() => startAssign(item)}><Text style={actionButtonStyles.assignText}>Assign</Text></TouchableOpacity>}{status !== "Resolved" && (assignment?.can_act || !assignment) && <TouchableOpacity style={status === "Action Taken" ? s.outline : actionButtonStyles.markTaken} onPress={() => void toggleTaken(item, assignment)}><Text style={status === "Action Taken" ? s.buttonText : actionButtonStyles.markTakenText}>{status === "Action Taken" ? "Undo taken" : "Mark as taken"}</Text></TouchableOpacity>}</View></View>
     </View>)}
 
-    <Modal key="action-item-bottom-sheet" visible={Boolean(dialog)} transparent={isBottomSheet} animationType="none" presentationStyle="overFullScreen" onRequestClose={() => { if (!saving) setDialog(null); }}>
+    <Modal key="action-item-bottom-sheet" visible={Boolean(dialog)} transparent={isBottomSheet} animationType="none" presentationStyle="overFullScreen" statusBarTranslucent navigationBarTranslucent onRequestClose={() => { if (!saving) setDialog(null); }}>
       <GestureHandlerRootView style={{ flex: 1 }}>
       <View style={modalSheetStyles.overlay}>
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, modalSheetStyles.backdrop, { opacity: backdropOpacity }]} />

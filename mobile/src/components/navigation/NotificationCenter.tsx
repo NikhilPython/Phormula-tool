@@ -111,7 +111,7 @@ export default function NotificationCenter({ visible, country, onClose, onCountC
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not update notification status."); }
   };
 
-  return <Modal visible={visible} transparent animationType="none" presentationStyle="overFullScreen" onRequestClose={() => dismiss()}>
+  return <Modal visible={visible} transparent animationType="none" presentationStyle="overFullScreen" statusBarTranslucent navigationBarTranslucent onRequestClose={() => dismiss()}>
     <GestureHandlerRootView style={{ flex: 1 }}>
     <View style={styles.scrim}>
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.backdrop, { opacity: backdropOpacity }]} />
@@ -145,8 +145,13 @@ export default function NotificationCenter({ visible, country, onClose, onCountC
             dismiss(() => onAssignmentOpen?.(row));
           }}>
             <View style={styles.rowIcon}><Ionicons name="people-outline" size={18} color={COLORS.green} /></View><View style={styles.rowText}>
-              <Text style={styles.kicker}>{row.status}{role === "member" && row.can_act && !row.seen_at ? " · NEW" : ""}</Text>
-              <Text style={styles.title}>{row.item.title}</Text><Text style={styles.body}>{row.country.toUpperCase()} · {row.month} {row.year} · {role === "member" && row.can_act ? "Assigned to you" : row.member_name}</Text>
+              <View style={styles.assignmentTitleRow}>
+                <Text style={styles.title}>{row.item.title}</Text>
+                <View style={[styles.assignmentBadge, row.status === "Pending" ? styles.assignmentPending : row.status === "Action Taken" ? styles.assignmentTaken : styles.assignmentResolved]}>
+                  <Text style={[styles.assignmentBadgeText, row.status === "Pending" ? styles.assignmentPendingText : row.status === "Action Taken" ? styles.assignmentTakenText : styles.assignmentResolvedText]} numberOfLines={1}>Assigned to {row.member_name} · {row.status}</Text>
+                </View>
+              </View>
+              <Text style={styles.body}>{row.country.toUpperCase()} · {row.month.slice(0, 1).toUpperCase()}{row.month.slice(1, 3).toLowerCase()}'{String(row.year).slice(-2)}</Text>
             </View><Ionicons name="chevron-forward" size={17} color={COLORS.mutedText} />
           </TouchableOpacity>)}
           {items.length > 0 && <Text style={styles.section}>ACTION ITEMS</Text>}
@@ -166,15 +171,15 @@ export default function NotificationCenter({ visible, country, onClose, onCountC
 
 const styles = StyleSheet.create({
   scrim: { flex: 1, justifyContent: "flex-end" }, backdrop: { backgroundColor: "rgba(16,24,20,0.42)" },
-  sheet: { height: "80%", maxHeight: "88%", minHeight: "55%", backgroundColor: COLORS.bgCard, borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingBottom: 20, overflow: "hidden" },
+  sheet: { height: "80%", maxHeight: "88%", minHeight: "55%", backgroundColor: COLORS.bgCard, borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingBottom: 16, overflow: "hidden" },
   handleWrap: { alignItems: "center", paddingTop: 10, paddingBottom: 6 }, handle: { width: 42, height: 4, borderRadius: 3, backgroundColor: "#C7CDD4" },
   header: { paddingHorizontal: 20, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   heading: { color: COLORS.darkText, fontSize: 20, fontWeight: "700" }, subheading: { marginTop: 3, color: COLORS.mutedText, fontSize: 12 },
   headerActions: { flexDirection: "row", gap: 8 }, iconButton: { width: 36, height: 36, borderRadius: 18, backgroundColor: COLORS.bgPill, alignItems: "center", justifyContent: "center" },
   loading: { flexDirection: "row", alignItems: "center", gap: 9, padding: 14 }, muted: { color: COLORS.mutedText, fontSize: 13 }, error: { color: COLORS.red, paddingHorizontal: 20, paddingVertical: 8, fontSize: 13 },
-  notificationList: { flex: 1 }, content: { flexGrow: 1, paddingBottom: 16 }, section: { color: COLORS.green, fontSize: 10, fontWeight: "800", letterSpacing: 1, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 5 },
+  notificationList: { flex: 1 }, content: { flexGrow: 1, paddingBottom: 0 }, section: { color: COLORS.green, fontSize: 10, fontWeight: "800", letterSpacing: 1, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 5 },
   row: { flexDirection: "row", alignItems: "center", gap: 11, paddingHorizontal: 18, paddingVertical: 13, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: COLORS.borderLine },
   rowIcon: { width: 34, height: 34, borderRadius: 17, backgroundColor: "#EAF4EF", alignItems: "center", justifyContent: "center" }, rowText: { flex: 1, gap: 3 },
-  kicker: { color: COLORS.green, fontSize: 10, fontWeight: "700" }, title: { color: COLORS.darkText, fontSize: 13, fontWeight: "700" }, body: { color: COLORS.mutedText, fontSize: 11 }, empty: { color: COLORS.mutedText, textAlign: "center", padding: 32, fontSize: 14 },
+  kicker: { color: COLORS.green, fontSize: 10, fontWeight: "700" }, assignmentTitleRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6 }, title: { color: COLORS.darkText, fontSize: 13, fontWeight: "700", flexShrink: 1 }, assignmentBadge: { minHeight: 24, justifyContent: "center", borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, maxWidth: "100%" }, assignmentPending: { borderColor: "#FDE68A", backgroundColor: "#FFFBEB" }, assignmentTaken: { borderColor: "#BAE6FD", backgroundColor: "#F0F9FF" }, assignmentResolved: { borderColor: "#A7F3D0", backgroundColor: "#ECFDF5" }, assignmentBadgeText: { fontSize: 9, fontWeight: "700" }, assignmentPendingText: { color: "#B45309" }, assignmentTakenText: { color: "#0369A1" }, assignmentResolvedText: { color: "#047857" }, body: { color: COLORS.mutedText, fontSize: 11 }, empty: { color: COLORS.mutedText, textAlign: "center", padding: 32, fontSize: 14 },
   doneButton: { marginHorizontal: 20, marginTop: 10, minHeight: 44, borderRadius: 10, backgroundColor: COLORS.green, alignItems: "center", justifyContent: "center" }, doneText: { color: COLORS.white, fontWeight: "700", fontSize: 14 },
 });
