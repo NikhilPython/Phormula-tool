@@ -11,6 +11,7 @@ import type { MtdDashboardApiResponse, MtdView } from "../../services/dashboard/
 import { mapLast30SalesDashboard, mapMtdDashboard } from "../../services/dashboard/dashboardMapping";
 import { mapPnlDashboard } from "../../services/dashboard/pnlMapping";
 import ActionItems from "./ActionItems";
+import type { Assignment } from "./ActionItems";
 
 type Period = "mtd" | "last30";
 type MetricCard = { key: string; title: string; category: string; value: number; previous?: number; format: "number" | "currency" | "currencyWhole" | "percent"; inverse?: boolean };
@@ -21,6 +22,8 @@ type Props = {
   loading: boolean;
   comparisonPeriod: Period;
   onComparisonPeriodChange: (period: Period) => void;
+  pendingAssignment?: Assignment | null;
+  onAssignmentHandled?: () => void;
 };
 
 const themes = {
@@ -138,7 +141,7 @@ function AnalysisCard({ item, currency }: { item: MetricCard; currency: string }
   );
 }
 
-export default function BusinessAnalysis({ token, view, response, loading, comparisonPeriod, onComparisonPeriodChange }: Props) {
+export default function BusinessAnalysis({ token, view, response, loading, comparisonPeriod, onComparisonPeriodChange, pendingAssignment, onAssignmentHandled }: Props) {
   const scope: MtdView = view;
   const [ageSummary, setAgeSummary] = useState<any[]>([]);
   const [currentInventory, setCurrentInventory] = useState<any>(null);
@@ -374,7 +377,7 @@ export default function BusinessAnalysis({ token, view, response, loading, compa
       <View style={styles.grid}>
         {cardItems.map((item) => <AnalysisCard key={item.key} item={item} currency={currency} />)}
       </View>
-      <ActionItems token={token} country={view} month={month} year={Number(year)} />
+      <ActionItems token={token} country={view} month={month} year={Number(year)} pendingAssignment={pendingAssignment} onAssignmentHandled={onAssignmentHandled} />
     </View>
   );
 }

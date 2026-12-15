@@ -10,8 +10,8 @@ import SegmentedToggle from "../ui/SegmentedToggle";
 import { API_BASE_URL } from "../../constants/config";
 import { COLORS } from "../../constants/colors";
 
-type Item = { id: string; title: string; reason: string; priority: string; action: string; category: string; metrics: { label: string; value: string }[]; status?: string };
-type Assignment = { id: string; item: Item; status: "Pending" | "Action Taken" | "Resolved"; member_name: string; member_id: number; can_act: boolean; can_reassign: boolean; can_comment: boolean; can_retry_email: boolean; email_sent_at: string | null; assigned_at: string; taken_at: string | null; resolved_at: string | null; activity_updated_at: string | null; unread_comment?: { id: string } | null; country: string; month: string; year: number };
+export type Item = { id: string; title: string; reason: string; priority: string; action: string; category: string; metrics: { label: string; value: string }[]; status?: string };
+export type Assignment = { id: string; item: Item; status: "Pending" | "Action Taken" | "Resolved"; member_name: string; member_id: number; can_act: boolean; can_reassign: boolean; can_comment: boolean; can_retry_email: boolean; email_sent_at: string | null; assigned_at: string; taken_at: string | null; resolved_at: string | null; activity_updated_at: string | null; unread_comment?: { id: string } | null; country: string; month: string; year: number };
 type Activity = { id?: string; type: string; at: string; actor_name: string; assignee_name?: string; comment?: string };
 const views = ["Action Items", "Action Taken", "Action Resolved", "Action Assigned"] as const;
 const metricDisplayOrder = new Map([["Products",0],["SKUs",0],["Affected SKUs",0],["New SKUs",0],["Sea dispatch",1],["Air dispatch",2]]);
@@ -75,7 +75,7 @@ const makeId = () => "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (ch
 });
 const textOf = (e: unknown) => e instanceof Error ? e.message : "Something went wrong. Please try again.";
 
-export default function ActionItems({ token, country, month, year }: { token: string | null; country: string; month: string; year: number }) {
+export default function ActionItems({ token, country, month, year, pendingAssignment, onAssignmentHandled }: { token: string | null; country: string; month: string; year: number; pendingAssignment?: Assignment | null; onAssignmentHandled?: () => void }) {
   const router = useRouter();
   const { height: viewportHeight } = useWindowDimensions();
   const sheetTranslateY = useRef(new Animated.Value(viewportHeight)).current;
@@ -101,6 +101,12 @@ export default function ActionItems({ token, country, month, year }: { token: st
   useEffect(() => { if (dialog !== "assign" && dialog !== "create") return; const c = dialog === "create" ? customCountry : (selectedAssignment?.country || country); if (!c || c === "global") return; const ctrl = new AbortController(); void request(`/members?country=${encodeURIComponent(c)}`, { signal: ctrl.signal }).then(d => setMembers(d.members || [])).catch(e => setFeedback(textOf(e))); return () => ctrl.abort(); }, [dialog, customCountry, country, selectedAssignment, request]);
   const send = async () => { if (!token) return; setSaving(true); setFeedback(""); try { let data; if (dialog === "create") { if (!title.trim() || !description.trim() || !memberId || !customCountry) throw new Error("Complete all fields and choose a teammate."); data = await request("/custom", { method: "POST", body: JSON.stringify({ country: customCountry, month: month.toLowerCase(), year, title: title.trim(), description: description.trim(), member_id: Number(memberId), request_id: makeId() }) }); } else { if (!selected || !memberId) throw new Error("Choose a teammate."); data = await request("", { method: "POST", body: JSON.stringify({ country: selectedAssignment?.country || country, month: month.toLowerCase(), year, start_day: 1, end_day: new Date().getDate(), signal_id: selectedAssignment?.item.id || selected.id, member_id: Number(memberId), assignment_id: selectedAssignment?.id, expected_assignee_id: selectedAssignment?.member_id }) }); } saveAssignment(data.assignment); setDialog(null); await load(); } catch (e) { setFeedback(textOf(e)); } finally { setSaving(false); } };
   const openDetails = async (item: Item, assignment?: Assignment) => { setSelected(item); setSelectedAssignment(assignment || null); setDialog("details"); setActivity([]); setFeedback(""); if (assignment) try { const d = await request(`/${assignment.id}/activity`); setActivity(d.activity || []); } catch (e) { setFeedback(textOf(e)); } };
+  useEffect(() => {
+    if (!pendingAssignment) return;
+    setAssignments(current => current.some(row => row.id === pendingAssignment.id) ? current.map(row => row.id === pendingAssignment.id ? pendingAssignment : row) : [...current, pendingAssignment]);
+    void openDetails(pendingAssignment.item, pendingAssignment);
+    onAssignmentHandled?.();
+  }, [pendingAssignment, onAssignmentHandled]);
   const postComment = async () => { if (!selectedAssignment || !comment.trim()) return; setSaving(true); try { const d = await request(`/${selectedAssignment.id}/comments`, { method: "POST", body: JSON.stringify({ comment: comment.trim(), request_id: makeId() }) }); setActivity(d.activity || []); setComment(""); } catch (e) { setFeedback(textOf(e)); } finally { setSaving(false); } };
   const updateAssignment = async (operation: "take" | "resolve" | "email") => { if (!selectedAssignment) return; setSaving(true); try { const d = operation === "take" ? await request(`/${selectedAssignment.id}`, { method: "PATCH", body: JSON.stringify({ operation }) }) : await request(`/${selectedAssignment.id}/${operation}`, { method: "POST" }); saveAssignment(d.assignment); setSelectedAssignment(d.assignment); if (operation === "email") setFeedback(d.assignment.email_sent_at ? "Assignment email sent." : "Email could not be sent. The action remains assigned."); if (operation !== "email") { const a = await request(`/${selectedAssignment.id}/activity`); setActivity(a.activity || []); } } catch (e) { setFeedback(textOf(e)); } finally { setSaving(false); } };
   const toggleTaken = async (item: Item, assignment?: Assignment) => { if (assignment) { setSelectedAssignment(assignment); await updateAssignment("take"); return; } setTaken(p => ({ ...p, [item.id]: !p[item.id] })); };

@@ -6,21 +6,22 @@ import { Text } from "../typography";
 import { COLORS } from "../../constants/colors";
 import { API_BASE_URL } from "../../constants/config";
 import { useAuth } from "../../services/auth/AuthContext";
+import type { Assignment } from "../dashboard/ActionItems";
 
-type Item = { id: string; title: string; reason?: string; priority?: string; status?: string; statusUpdatedAt?: number };
-type Assignment = {
-  id: string; item: Item; status: string; member_name: string; can_act: boolean; seen_at?: string | null;
-  country: string; month: string; year: number; assigned_at: string; assigned_by_name?: string | null;
+type Item = Assignment["item"] & { statusUpdatedAt?: number };
+type NotificationAssignment = Assignment & {
+  seen_at?: string | null;
+  assigned_by_name?: string | null;
   unread_comment?: { id: string; at: string; author_name: string; preview: string; count: number } | null;
 };
 
-export default function NotificationCenter({ visible, country, onClose, onCountChange }: { visible: boolean; country: string; onClose: () => void; onCountChange: (count: number) => void }) {
+export default function NotificationCenter({ visible, country, onClose, onCountChange, onAssignmentOpen }: { visible: boolean; country: string; onClose: () => void; onCountChange: (count: number) => void; onAssignmentOpen?: (assignment: Assignment) => void }) {
   const { token } = useAuth();
   const { height: viewportHeight } = useWindowDimensions();
   const sheetTranslateY = useRef(new Animated.Value(viewportHeight)).current;
   const backdropOpacity = useRef(new Animated.Value(0)).current;
   const [items, setItems] = useState<Item[]>([]);
-  const [assignments, setAssignments] = useState<Assignment[]>([]);
+  const [assignments, setAssignments] = useState<NotificationAssignment[]>([]);
   const [role, setRole] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -39,11 +40,11 @@ export default function NotificationCenter({ visible, country, onClose, onCountC
     return () => { slide.stop(); backdrop.stop(); };
   }, [visible, viewportHeight, sheetTranslateY, backdropOpacity]);
 
-  const dismiss = useCallback(() => {
+  const dismiss = useCallback((afterClose?: () => void) => {
     Animated.parallel([
       Animated.timing(sheetTranslateY, { toValue: viewportHeight, duration: 180, useNativeDriver: true }),
       Animated.timing(backdropOpacity, { toValue: 0, duration: 150, useNativeDriver: true }),
-    ]).start(({ finished }) => { if (finished) onClose(); });
+    ]).start(({ finished }) => { if (finished) { onClose(); afterClose?.(); } });
   }, [onClose, sheetTranslateY, backdropOpacity, viewportHeight]);
   const sheetDragEvent = useMemo(() => Animated.event(
     [{ nativeEvent: { translationY: sheetTranslateY } }],
@@ -77,7 +78,7 @@ export default function NotificationCenter({ visible, country, onClose, onCountC
       if (!assignmentResponse.ok) throw new Error(assignmentData.error || "Could not load team assignments.");
       if (signal?.aborted) return;
       setItems(actionData.items.filter((item: Item) => !["referral-fee-variance", "fee-variance"].includes(item.id)));
-      setAssignments((assignmentData.assignments || []).filter((row: Assignment) => row.month === month && row.year === year && (country === "global" || row.country === country)));
+      setAssignments((assignmentData.assignments || []).filter((row: NotificationAssignment) => row.month === month && row.year === year && (country === "global" || row.country === country)));
       setRole(assignmentData.role || null);
     } catch (cause) {
       if (!signal?.aborted) setError(cause instanceof Error ? cause.message : "Could not load notifications.");
@@ -97,7 +98,7 @@ export default function NotificationCenter({ visible, country, onClose, onCountC
   const count = items.length + memberUnread.length + comments.reduce((sum, row) => sum + (row.unread_comment?.count || 0), 0);
   useEffect(() => { onCountChange(count); }, [count, onCountChange]);
 
-  const markSeen = async (assignment: Assignment, commentId?: string) => {
+  const markSeen = async (assignment: NotificationAssignment, commentId?: string) => {
     if (!token) return;
     try {
       const response = await fetch(`${API_BASE_URL}/dashboard/action-assignments/${assignment.id}${commentId ? "/activity/seen" : ""}`, {
@@ -110,21 +111,21 @@ export default function NotificationCenter({ visible, country, onClose, onCountC
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not update notification status."); }
   };
 
-  return <Modal visible={visible} transparent animationType="none" presentationStyle="overFullScreen" onRequestClose={dismiss}>
+  return <Modal visible={visible} transparent animationType="none" presentationStyle="overFullScreen" onRequestClose={() => dismiss()}>
     <GestureHandlerRootView style={{ flex: 1 }}>
     <View style={styles.scrim}>
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.backdrop, { opacity: backdropOpacity }]} />
-      <Pressable style={StyleSheet.absoluteFill} onPress={dismiss} accessibilityLabel="Close notifications" />
+      <Pressable style={StyleSheet.absoluteFill} onPress={() => dismiss()} accessibilityLabel="Close notifications" />
       <Animated.View style={[styles.sheet, { transform: [{ translateY: sheetTranslateY }] }]}>
         <PanGestureHandler enabled activeOffsetY={8} failOffsetX={[-30, 30]} onGestureEvent={sheetDragEvent} onHandlerStateChange={handleSheetGestureState}>
         <Animated.View>
         <View style={styles.handleWrap}><View style={styles.handle} /></View>
         <View style={styles.header}>
-          <View><Text style={styles.heading}>Notifications</Text><Text style={styles.subheading}>{count} new or active updates</Text></View>
-          <View style={styles.headerActions}>
+          <View><Text style={styles.heading}>Notifications</Text></View>
+          {/* <View style={styles.headerActions}>
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Refresh notifications" onPress={() => void refresh()} style={styles.iconButton}><Ionicons name="refresh" size={20} color={COLORS.charcoal} /></TouchableOpacity>
-            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close notifications" onPress={dismiss} style={styles.iconButton}><Ionicons name="close" size={22} color={COLORS.charcoal} /></TouchableOpacity>
-          </View>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close notifications" onPress={() => dismiss()} style={styles.iconButton}><Ionicons name="close" size={22} color={COLORS.charcoal} /></TouchableOpacity>
+          </View> */}
         </View>
         </Animated.View>
         </PanGestureHandler>
@@ -139,7 +140,10 @@ export default function NotificationCenter({ visible, country, onClose, onCountC
             </View><Ionicons name="chevron-forward" size={17} color={COLORS.mutedText} />
           </TouchableOpacity>)}
           {assignments.length > 0 && <Text style={styles.section}>TEAM ASSIGNMENTS</Text>}
-          {assignments.map(row => <TouchableOpacity key={`assignment-${row.id}`} style={styles.row} onPress={() => void markSeen(row)}>
+          {assignments.map(row => <TouchableOpacity key={`assignment-${row.id}`} style={styles.row} onPress={() => {
+            void markSeen(row);
+            dismiss(() => onAssignmentOpen?.(row));
+          }}>
             <View style={styles.rowIcon}><Ionicons name="people-outline" size={18} color={COLORS.green} /></View><View style={styles.rowText}>
               <Text style={styles.kicker}>{row.status}{role === "member" && row.can_act && !row.seen_at ? " · NEW" : ""}</Text>
               <Text style={styles.title}>{row.item.title}</Text><Text style={styles.body}>{row.country.toUpperCase()} · {row.month} {row.year} · {role === "member" && row.can_act ? "Assigned to you" : row.member_name}</Text>
@@ -153,7 +157,7 @@ export default function NotificationCenter({ visible, country, onClose, onCountC
           </View>)}
           {!loading && !error && !comments.length && !assignments.length && !items.length && <Text style={styles.empty}>No notifications for this period.</Text>}
         </ScrollView>
-        <TouchableOpacity accessibilityRole="button" style={styles.doneButton} onPress={dismiss}><Text style={styles.doneText}>Done</Text></TouchableOpacity>
+        <TouchableOpacity accessibilityRole="button" style={styles.doneButton} onPress={() => dismiss()}><Text style={styles.doneText}>Done</Text></TouchableOpacity>
       </Animated.View>
     </View>
     </GestureHandlerRootView>

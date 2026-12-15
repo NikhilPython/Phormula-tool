@@ -6,6 +6,7 @@ import { COLORS } from "../../constants/colors";
 import AppSidebar from "./AppSidebar";
 import NotificationCenter from "./NotificationCenter";
 import type { MtdView } from "../../services/dashboard/dashboardApi";
+import type { Assignment } from "../dashboard/ActionItems";
 
 type DashboardHeaderProps = {
   selectedCountry: MtdView;
@@ -14,6 +15,7 @@ type DashboardHeaderProps = {
   activeItem?: string;
   activeSection?: string;
   onDashboardTabChange?: (tab: "Business Analysis" | "MTD Sales" | "P&L Breakdown" | "Inventory Insights") => void;
+  onAssignmentOpen?: (assignment: Assignment) => void;
 };
 
 export default function DashboardHeader({
@@ -23,6 +25,7 @@ export default function DashboardHeader({
   activeItem = "MTD Sales",
   activeSection = "LIVE DASHBOARD",
   onDashboardTabChange,
+  onAssignmentOpen,
 }: DashboardHeaderProps) {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notificationCount, setNotificationCount] = useState(0);
@@ -63,7 +66,7 @@ export default function DashboardHeader({
           />
         </View>
       </View>
-      <NotificationCenter visible={notificationsOpen} country={selectedCountry} onClose={() => setNotificationsOpen(false)} onCountChange={updateNotificationCount} />
+      <NotificationCenter visible={notificationsOpen} country={selectedCountry} onClose={() => setNotificationsOpen(false)} onCountChange={updateNotificationCount} onAssignmentOpen={onAssignmentOpen} />
     </View>
   );
 }

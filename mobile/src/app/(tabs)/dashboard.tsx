@@ -18,6 +18,7 @@ import AmazonStatCard from "../../components/dashboard/AmazonStatCard";
 import PnlBreakdown from "../../components/dashboard/PnlBreakdown";
 import InventoryInsights from "../../components/dashboard/InventoryInsights";
 import BusinessAnalysis from "../../components/dashboard/BusinessAnalysis";
+import type { Assignment } from "../../components/dashboard/ActionItems";
 import SegmentedToggle from "../../components/ui/SegmentedToggle";
 import { Ionicons } from "@expo/vector-icons";
 import DashboardHeader from "../../components/navigation/DashboardHeader";
@@ -801,6 +802,12 @@ export default function DashboardScreen() {
     const [selectedEndDay, setSelectedEndDay] = useState<number | null>(null);
     const [globalMtdView, setGlobalMtdView] = useState<"global" | "uk" | "us">("global");
     const [activeDashboardTab, setActiveDashboardTab] = useState<"Business Analysis" | "MTD Sales" | "P&L Breakdown" | "Inventory Insights">("Business Analysis");
+    const [pendingAssignment, setPendingAssignment] = useState<Assignment | null>(null);
+    const handleNotificationAssignment = useCallback((assignment: Assignment) => {
+        setPendingAssignment(assignment);
+        setActiveDashboardTab("Business Analysis");
+    }, []);
+    const handleAssignmentHandled = useCallback(() => setPendingAssignment(null), []);
     const activeDashboardTabRef = useRef(activeDashboardTab);
     activeDashboardTabRef.current = activeDashboardTab;
     const dashboardPageTranslateX = useRef(new Animated.Value(0)).current;
@@ -1047,6 +1054,7 @@ export default function DashboardScreen() {
                     activeItem={activeDashboardTab === "Business Analysis" ? "Business Scenario" : activeDashboardTab}
                     activeSection="LIVE DASHBOARD"
                     onDashboardTabChange={setActiveDashboardTab}
+                    onAssignmentOpen={handleNotificationAssignment}
                 />
 
                 {/* ---------- Dashboard title and refresh ---------- */}
@@ -1115,6 +1123,8 @@ export default function DashboardScreen() {
                         onComparisonPeriodChange={(period) => {
                             if (period === "mtd" || savedResponse?.last30Bi) setBusinessAnalysisPeriod(period);
                         }}
+                        pendingAssignment={pendingAssignment}
+                        onAssignmentHandled={handleAssignmentHandled}
                     />
                 ) : activeDashboardTab === "MTD Sales" ? (
                     <>
