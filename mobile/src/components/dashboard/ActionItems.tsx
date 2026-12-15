@@ -104,9 +104,9 @@ export default function ActionItems({ token, country, month, year }: { token: st
   const postComment = async () => { if (!selectedAssignment || !comment.trim()) return; setSaving(true); try { const d = await request(`/${selectedAssignment.id}/comments`, { method: "POST", body: JSON.stringify({ comment: comment.trim(), request_id: makeId() }) }); setActivity(d.activity || []); setComment(""); } catch (e) { setFeedback(textOf(e)); } finally { setSaving(false); } };
   const updateAssignment = async (operation: "take" | "resolve" | "email") => { if (!selectedAssignment) return; setSaving(true); try { const d = operation === "take" ? await request(`/${selectedAssignment.id}`, { method: "PATCH", body: JSON.stringify({ operation }) }) : await request(`/${selectedAssignment.id}/${operation}`, { method: "POST" }); saveAssignment(d.assignment); setSelectedAssignment(d.assignment); if (operation === "email") setFeedback(d.assignment.email_sent_at ? "Assignment email sent." : "Email could not be sent. The action remains assigned."); if (operation !== "email") { const a = await request(`/${selectedAssignment.id}/activity`); setActivity(a.activity || []); } } catch (e) { setFeedback(textOf(e)); } finally { setSaving(false); } };
   const toggleTaken = async (item: Item, assignment?: Assignment) => { if (assignment) { setSelectedAssignment(assignment); await updateAssignment("take"); return; } setTaken(p => ({ ...p, [item.id]: !p[item.id] })); };
-  const assignmentSheet = dialog === "assign" || dialog === "create";
+  const isBottomSheet = Boolean(dialog);
   useEffect(() => {
-    if (!assignmentSheet) {
+    if (!isBottomSheet) {
       sheetTranslateY.setValue(viewportHeight);
       backdropOpacity.setValue(0);
       return;
@@ -121,7 +121,7 @@ export default function ActionItems({ token, country, month, year }: { token: st
     slide.start();
     shade.start();
     return () => { slide.stop(); shade.stop(); };
-  }, [assignmentSheet, viewportHeight, sheetTranslateY, backdropOpacity]);
+  }, [isBottomSheet, viewportHeight, sheetTranslateY, backdropOpacity]);
   const sheetDragEvent = useMemo(() => Animated.event(
     [{ nativeEvent: { translationY: sheetTranslateY } }],
     { useNativeDriver: true }
@@ -153,16 +153,16 @@ export default function ActionItems({ token, country, month, year }: { token: st
       <View style={s.row}><View style={[priorityStyles.badge, item.category === "Custom" ? priorityStyles.custom : item.priority === "Critical" ? priorityStyles.critical : item.priority === "High" ? priorityStyles.high : item.priority === "Medium" ? priorityStyles.medium : item.priority === "Opportunity" ? priorityStyles.opportunity : priorityStyles.custom]}><Text style={item.category === "Custom" ? priorityStyles.customText : item.priority === "Critical" ? priorityStyles.criticalText : item.priority === "High" ? priorityStyles.highText : item.priority === "Medium" ? priorityStyles.mediumText : item.priority === "Opportunity" ? priorityStyles.opportunityText : priorityStyles.customText}>{item.category === "Custom" ? "Custom" : item.priority || "Custom"}</Text></View><View style={s.actions}>{!assignment && role === "owner" && country !== "global" && status !== "Resolved" && <TouchableOpacity style={actionButtonStyles.assign} onPress={() => startAssign(item)}><Text style={actionButtonStyles.assignText}>Assign</Text></TouchableOpacity>}{status !== "Resolved" && (assignment?.can_act || !assignment) && <TouchableOpacity style={status === "Action Taken" ? s.outline : actionButtonStyles.markTaken} onPress={() => void toggleTaken(item, assignment)}><Text style={status === "Action Taken" ? s.buttonText : actionButtonStyles.markTakenText}>{status === "Action Taken" ? "Undo taken" : "Mark as taken"}</Text></TouchableOpacity>}</View></View>
     </View>)}
 
-    <Modal visible={Boolean(dialog)} transparent={assignmentSheet} animationType={assignmentSheet ? "none" : "slide"} presentationStyle={assignmentSheet ? "overFullScreen" : "pageSheet"} onRequestClose={() => { if (!saving) setDialog(null); }}>
+    <Modal key="action-item-bottom-sheet" visible={Boolean(dialog)} transparent={isBottomSheet} animationType="none" presentationStyle="overFullScreen" onRequestClose={() => { if (!saving) setDialog(null); }}>
       <GestureHandlerRootView style={{ flex: 1 }}>
-      <View style={assignmentSheet ? modalSheetStyles.overlay : s.modal}>
-        {assignmentSheet ? <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, modalSheetStyles.backdrop, { opacity: backdropOpacity }]} /> : null}
-        {assignmentSheet ? <Pressable accessibilityRole="button" accessibilityLabel="Dismiss assignment form" onPress={() => { if (!saving) setDialog(null); }} style={StyleSheet.absoluteFill} /> : null}
-        <Animated.View style={[modalSheetStyles.content, assignmentSheet && modalSheetStyles.bottom, assignmentSheet && { transform: [{ translateY: sheetTranslateY }] }]}>
-        {assignmentSheet ? <PanGestureHandler enabled activeOffsetY={8} failOffsetX={[-30, 30]} onGestureEvent={sheetDragEvent} onHandlerStateChange={handleSheetGestureState}><Animated.View>
+      <View style={modalSheetStyles.overlay}>
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, modalSheetStyles.backdrop, { opacity: backdropOpacity }]} />
+        <Pressable accessibilityRole="button" accessibilityLabel="Dismiss action item sheet" onPress={() => { if (!saving) setDialog(null); }} style={StyleSheet.absoluteFill} />
+        <Animated.View style={[modalSheetStyles.content, modalSheetStyles.bottom, { transform: [{ translateY: sheetTranslateY }] }]}>
+        <PanGestureHandler enabled activeOffsetY={8} failOffsetX={[-30, 30]} onGestureEvent={sheetDragEvent} onHandlerStateChange={handleSheetGestureState}><Animated.View>
           <View style={modalSheetStyles.handleWrap}><View style={modalSheetStyles.handle} /></View>
           <View style={s.modalHead}><Text style={s.modalTitle}>{dialog === "create" ? "New Action Item" : dialog === "assign" ? selectedAssignment ? "Reassign Action Item" : "Assign Action Item" : selected?.title || "Action Details"}</Text><TouchableOpacity onPress={() => setDialog(null)}><Text style={s.link}>Close</Text></TouchableOpacity></View>
-        </Animated.View></PanGestureHandler> : <View style={s.modalHead}><Text style={s.modalTitle}>{selected?.title || "Action details"}</Text><TouchableOpacity onPress={() => setDialog(null)}><Text style={s.link}>Close</Text></TouchableOpacity></View>}
+        </Animated.View></PanGestureHandler>
         <ScrollView contentContainerStyle={s.modalBody} keyboardShouldPersistTaps="handled">
           {(dialog === "create" || dialog === "assign") ? <>
             {selected ? <><View style={modalStatusStyles.row}><Text style={[s.title,modalStatusStyles.title]}>{selected.title}</Text>{(() => { const currentStatus = selectedAssignment?.status || "Pending"; const statusStyle = currentStatus === "Pending" ? modalStatusStyles.pending : currentStatus === "Action Taken" ? modalStatusStyles.taken : modalStatusStyles.resolved; const statusTextStyle = currentStatus === "Pending" ? modalStatusStyles.pendingText : currentStatus === "Action Taken" ? modalStatusStyles.takenText : modalStatusStyles.resolvedText; return <View style={[modalStatusStyles.badge,statusStyle]}><Text style={statusTextStyle}>{currentStatus}</Text></View>; })()}</View><Text style={s.reason}>{selected.reason}</Text></> : <>

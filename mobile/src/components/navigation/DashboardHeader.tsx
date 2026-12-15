@@ -1,9 +1,10 @@
-import React from "react";
-import { StyleSheet, View } from "react-native";
+import React, { useCallback, useState } from "react";
+import { StyleSheet, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { Text } from "../typography";
 import { COLORS } from "../../constants/colors";
 import AppSidebar from "./AppSidebar";
+import NotificationCenter from "./NotificationCenter";
 import type { MtdView } from "../../services/dashboard/dashboardApi";
 
 type DashboardHeaderProps = {
@@ -23,6 +24,9 @@ export default function DashboardHeader({
   activeSection = "LIVE DASHBOARD",
   onDashboardTabChange,
 }: DashboardHeaderProps) {
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notificationCount, setNotificationCount] = useState(0);
+  const updateNotificationCount = useCallback((count: number) => setNotificationCount(count), []);
   const displayName = userName.trim() || "there";
   const initials = displayName
     .split(/\s+/)
@@ -46,10 +50,10 @@ export default function DashboardHeader({
         </View>
 
         <View style={styles.actions}>
-          <View accessibilityRole="image" accessibilityLabel="Notifications" style={styles.notificationButton}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Notifications${notificationCount ? `, ${notificationCount} updates` : ""}`} onPress={() => setNotificationsOpen(true)} style={styles.notificationButton}>
             <Ionicons name="notifications" size={18} color={COLORS.lightYellow} />
-            <View style={styles.notificationDot} />
-          </View>
+            {notificationCount > 0 && <View style={styles.notificationBadge}><Text style={styles.notificationBadgeText}>{notificationCount > 99 ? "99+" : notificationCount}</Text></View>}
+          </TouchableOpacity>
           <AppSidebar
             selectedCountry={selectedCountry}
             onCountryChange={onCountryChange}
@@ -59,7 +63,7 @@ export default function DashboardHeader({
           />
         </View>
       </View>
-
+      <NotificationCenter visible={notificationsOpen} country={selectedCountry} onClose={() => setNotificationsOpen(false)} onCountChange={updateNotificationCount} />
     </View>
   );
 }
@@ -91,5 +95,6 @@ const styles = StyleSheet.create({
     borderRadius: 17,
     backgroundColor: "#37455F",
   },
-  notificationDot: { position: "absolute", top: 3, right: 3, width: 8, height: 8, borderRadius: 4, backgroundColor: COLORS.red, borderWidth: 1, borderColor: COLORS.white },
+  notificationBadge: { position: "absolute", top: -5, right: -6, minWidth: 17, height: 17, paddingHorizontal: 3, borderRadius: 9, backgroundColor: COLORS.red, borderWidth: 1, borderColor: COLORS.white, alignItems: "center", justifyContent: "center" },
+  notificationBadgeText: { color: COLORS.white, fontSize: 9, fontWeight: "800" },
 });
