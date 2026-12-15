@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Animated, Modal, Pressable, ScrollView, StyleSheet, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { GestureHandlerRootView, PanGestureHandler, State as GestureState, type PanGestureHandlerStateChangeEvent } from "react-native-gesture-handler";
 import { Text } from "../typography";
 import { COLORS } from "../../constants/colors";
 import { API_BASE_URL } from "../../constants/config";
@@ -15,11 +16,48 @@ type Assignment = {
 
 export default function NotificationCenter({ visible, country, onClose, onCountChange }: { visible: boolean; country: string; onClose: () => void; onCountChange: (count: number) => void }) {
   const { token } = useAuth();
+  const { height: viewportHeight } = useWindowDimensions();
+  const sheetTranslateY = useRef(new Animated.Value(viewportHeight)).current;
+  const backdropOpacity = useRef(new Animated.Value(0)).current;
   const [items, setItems] = useState<Item[]>([]);
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [role, setRole] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!visible) return;
+    sheetTranslateY.setValue(viewportHeight);
+    backdropOpacity.setValue(0);
+    const slide = Animated.timing(sheetTranslateY, { toValue: 0, duration: 260, useNativeDriver: true });
+    const backdrop = Animated.sequence([
+      Animated.delay(260),
+      Animated.timing(backdropOpacity, { toValue: 1, duration: 1, useNativeDriver: true }),
+    ]);
+    slide.start();
+    backdrop.start();
+    return () => { slide.stop(); backdrop.stop(); };
+  }, [visible, viewportHeight, sheetTranslateY, backdropOpacity]);
+
+  const dismiss = useCallback(() => {
+    Animated.parallel([
+      Animated.timing(sheetTranslateY, { toValue: viewportHeight, duration: 180, useNativeDriver: true }),
+      Animated.timing(backdropOpacity, { toValue: 0, duration: 150, useNativeDriver: true }),
+    ]).start(({ finished }) => { if (finished) onClose(); });
+  }, [onClose, sheetTranslateY, backdropOpacity, viewportHeight]);
+  const sheetDragEvent = useMemo(() => Animated.event(
+    [{ nativeEvent: { translationY: sheetTranslateY } }],
+    { useNativeDriver: true }
+  ), [sheetTranslateY]);
+  const handleSheetGestureState = useCallback((event: PanGestureHandlerStateChangeEvent) => {
+    const { state, translationY, velocityY } = event.nativeEvent;
+    if (state === GestureState.END) {
+      if (translationY > 100 || velocityY > 700) dismiss();
+      else Animated.spring(sheetTranslateY, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start();
+    } else if (state === GestureState.CANCELLED || state === GestureState.FAILED) {
+      Animated.spring(sheetTranslateY, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start();
+    }
+  }, [dismiss, sheetTranslateY]);
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     if (!token) return;
@@ -72,20 +110,27 @@ export default function NotificationCenter({ visible, country, onClose, onCountC
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not update notification status."); }
   };
 
-  return <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+  return <Modal visible={visible} transparent animationType="none" presentationStyle="overFullScreen" onRequestClose={dismiss}>
+    <GestureHandlerRootView style={{ flex: 1 }}>
     <View style={styles.scrim}>
-      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close notifications" />
-      <View style={styles.sheet}>
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.backdrop, { opacity: backdropOpacity }]} />
+      <Pressable style={StyleSheet.absoluteFill} onPress={dismiss} accessibilityLabel="Close notifications" />
+      <Animated.View style={[styles.sheet, { transform: [{ translateY: sheetTranslateY }] }]}>
+        <PanGestureHandler enabled activeOffsetY={8} failOffsetX={[-30, 30]} onGestureEvent={sheetDragEvent} onHandlerStateChange={handleSheetGestureState}>
+        <Animated.View>
+        <View style={styles.handleWrap}><View style={styles.handle} /></View>
         <View style={styles.header}>
           <View><Text style={styles.heading}>Notifications</Text><Text style={styles.subheading}>{count} new or active updates</Text></View>
           <View style={styles.headerActions}>
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Refresh notifications" onPress={() => void refresh()} style={styles.iconButton}><Ionicons name="refresh" size={20} color={COLORS.charcoal} /></TouchableOpacity>
-            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close notifications" onPress={onClose} style={styles.iconButton}><Ionicons name="close" size={22} color={COLORS.charcoal} /></TouchableOpacity>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close notifications" onPress={dismiss} style={styles.iconButton}><Ionicons name="close" size={22} color={COLORS.charcoal} /></TouchableOpacity>
           </View>
         </View>
+        </Animated.View>
+        </PanGestureHandler>
         {loading && <View style={styles.loading}><ActivityIndicator color={COLORS.green} /><Text style={styles.muted}>Loading notifications…</Text></View>}
         {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
-        <ScrollView contentContainerStyle={styles.content}>
+        <ScrollView style={styles.notificationList} contentContainerStyle={styles.content}>
           {comments.length > 0 && <Text style={styles.section}>NEW COMMENTS</Text>}
           {comments.map(row => <TouchableOpacity key={`comment-${row.id}`} style={styles.row} onPress={() => row.unread_comment && void markSeen(row, row.unread_comment.id)}>
             <View style={styles.rowIcon}><Ionicons name="chatbubble-ellipses-outline" size={18} color={COLORS.green} /></View><View style={styles.rowText}>
@@ -108,20 +153,22 @@ export default function NotificationCenter({ visible, country, onClose, onCountC
           </View>)}
           {!loading && !error && !comments.length && !assignments.length && !items.length && <Text style={styles.empty}>No notifications for this period.</Text>}
         </ScrollView>
-        <TouchableOpacity accessibilityRole="button" style={styles.doneButton} onPress={onClose}><Text style={styles.doneText}>Done</Text></TouchableOpacity>
-      </View>
+        <TouchableOpacity accessibilityRole="button" style={styles.doneButton} onPress={dismiss}><Text style={styles.doneText}>Done</Text></TouchableOpacity>
+      </Animated.View>
     </View>
+    </GestureHandlerRootView>
   </Modal>;
 }
 
 const styles = StyleSheet.create({
-  scrim: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(16,24,20,0.42)" },
-  sheet: { maxHeight: "88%", minHeight: "55%", backgroundColor: COLORS.bgCard, borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingTop: 20, paddingBottom: 20 },
+  scrim: { flex: 1, justifyContent: "flex-end" }, backdrop: { backgroundColor: "rgba(16,24,20,0.42)" },
+  sheet: { height: "80%", maxHeight: "88%", minHeight: "55%", backgroundColor: COLORS.bgCard, borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingBottom: 20, overflow: "hidden" },
+  handleWrap: { alignItems: "center", paddingTop: 10, paddingBottom: 6 }, handle: { width: 42, height: 4, borderRadius: 3, backgroundColor: "#C7CDD4" },
   header: { paddingHorizontal: 20, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   heading: { color: COLORS.darkText, fontSize: 20, fontWeight: "700" }, subheading: { marginTop: 3, color: COLORS.mutedText, fontSize: 12 },
   headerActions: { flexDirection: "row", gap: 8 }, iconButton: { width: 36, height: 36, borderRadius: 18, backgroundColor: COLORS.bgPill, alignItems: "center", justifyContent: "center" },
   loading: { flexDirection: "row", alignItems: "center", gap: 9, padding: 14 }, muted: { color: COLORS.mutedText, fontSize: 13 }, error: { color: COLORS.red, paddingHorizontal: 20, paddingVertical: 8, fontSize: 13 },
-  content: { paddingBottom: 16 }, section: { color: COLORS.green, fontSize: 10, fontWeight: "800", letterSpacing: 1, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 5 },
+  notificationList: { flex: 1 }, content: { flexGrow: 1, paddingBottom: 16 }, section: { color: COLORS.green, fontSize: 10, fontWeight: "800", letterSpacing: 1, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 5 },
   row: { flexDirection: "row", alignItems: "center", gap: 11, paddingHorizontal: 18, paddingVertical: 13, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: COLORS.borderLine },
   rowIcon: { width: 34, height: 34, borderRadius: 17, backgroundColor: "#EAF4EF", alignItems: "center", justifyContent: "center" }, rowText: { flex: 1, gap: 3 },
   kicker: { color: COLORS.green, fontSize: 10, fontWeight: "700" }, title: { color: COLORS.darkText, fontSize: 13, fontWeight: "700" }, body: { color: COLORS.mutedText, fontSize: 11 }, empty: { color: COLORS.mutedText, textAlign: "center", padding: 32, fontSize: 14 },
