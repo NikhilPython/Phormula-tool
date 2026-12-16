@@ -23,7 +23,9 @@ export default function SignInScreen() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [keepLoggedIn, setKeepLoggedIn] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const isSignInDisabled = !email.trim() || !password || submitting;
 
   const handleSignIn = async () => {
     if (!email.trim() || !password) {
@@ -33,7 +35,7 @@ export default function SignInScreen() {
 
     try {
       setSubmitting(true);
-      await signIn(email.trim(), password);
+      await signIn(email.trim(), password, keepLoggedIn);
       router.replace("/(tabs)/dashboard");
     } catch (error) {
       Alert.alert(
@@ -51,12 +53,15 @@ export default function SignInScreen() {
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <View style={styles.content}>
+        <View style={styles.logoContainer}>
         <Image
           source={require("../../../assets/images/phormula-logo.png")}
           style={styles.brandLogo}
           resizeMode="contain"
           accessibilityLabel="Phormula logo"
         />
+        </View>
+        <View style={styles.formContent}>
         <Heading variant="auth" style={styles.heading}>
           Welcome!
         </Heading>
@@ -100,10 +105,35 @@ export default function SignInScreen() {
           </TouchableOpacity>
         </View>
 
+        <View style={styles.optionsRow}>
+          <TouchableOpacity
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: keepLoggedIn }}
+            onPress={() => setKeepLoggedIn((checked) => !checked)}
+            style={styles.rememberOption}
+          >
+            <Ionicons
+              name={keepLoggedIn ? "checkbox" : "square-outline"}
+              size={19}
+              color={keepLoggedIn ? COLORS.darkBlue : "#7B8580"}
+            />
+            <Text style={styles.rememberText}>Keep me logged in</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            accessibilityRole="link"
+            onPress={() => router.push({
+              pathname: "/(auth)/forgot-password",
+              params: { email: email.trim() },
+            })}
+          >
+            <Text style={styles.forgotLink}>Forgot password?</Text>
+          </TouchableOpacity>
+        </View>
+
         <TouchableOpacity
-          style={[styles.button, submitting && styles.buttonDisabled]}
+          style={[styles.button, isSignInDisabled && styles.buttonDisabled]}
           onPress={handleSignIn}
-          disabled={submitting}
+          disabled={isSignInDisabled}
         >
           {submitting ? (
             <ActivityIndicator color="#FFFFFF" />
@@ -111,6 +141,7 @@ export default function SignInScreen() {
             <Text style={styles.buttonText}>Sign In</Text>
           )}
         </TouchableOpacity>
+        </View>
 
         <View style={styles.footer}>
           <Text style={styles.footerText}>Don't have an account? </Text>
@@ -131,14 +162,27 @@ const styles = StyleSheet.create({
     padding: 24,
   },
   content: {
+    position: "relative",
+    flex: 1,
     width: "100%",
     maxWidth: 440,
     alignSelf: "center",
+    justifyContent: "space-between",
+  },
+  logoContainer: {
+    position: "absolute",
+    top: 100,
+    left: 0,
+    right: 0,
+    alignItems: "center",
+  },
+  formContent: {
+    flex: 1,
+    justifyContent: "center",
   },
   brandLogo: {
     width: 190,
     height: 42,
-    marginBottom: 36,
   },
   heading: {
     color: COLORS.green,
@@ -183,6 +227,27 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  optionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: -8,
+    marginBottom: 16,
+  },
+  rememberOption: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    minHeight: 36,
+  },
+  rememberText: {
+    color: COLORS.darkText,
+    fontSize: 12,
+  },
+  forgotLink: {
+    color: COLORS.darkBlue,
+    fontSize: 12,
+  },
   button: {
     height: 52,
     backgroundColor: COLORS.darkBlue,
@@ -202,7 +267,7 @@ const styles = StyleSheet.create({
   footer: {
     flexDirection: "row",
     justifyContent: "center",
-    marginTop: 26,
+    paddingBottom: 12,
   },
   footerText: {
     color: "#7B8580",

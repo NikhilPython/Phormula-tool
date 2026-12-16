@@ -26,7 +26,7 @@ type AuthContextType = {
   token: string | null;
   user: User | null;
   loading: boolean;
-  signIn: (email: string, password: string) => Promise<void>;
+  signIn: (email: string, password: string, keepLoggedIn?: boolean) => Promise<void>;
   signOut: () => Promise<void>;
 };
 
@@ -58,7 +58,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     restoreSession();
   }, []);
 
-  const signIn = async (email: string, password: string) => {
+  const signIn = async (email: string, password: string, keepLoggedIn = true) => {
     const response = await fetch(`${API_BASE_URL}/login`, {
       method: "POST",
       headers: {
@@ -73,8 +73,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       throw new Error(data.message || data.error || "Invalid login credentials.");
     }
 
-    await authStorage.setItemAsync(TOKEN_KEY, data.token);
-    await authStorage.setItemAsync(USER_KEY, JSON.stringify(data));
+    if (keepLoggedIn) {
+      await authStorage.setItemAsync(TOKEN_KEY, data.token);
+      await authStorage.setItemAsync(USER_KEY, JSON.stringify(data));
+    } else {
+      await authStorage.deleteItemAsync(TOKEN_KEY);
+      await authStorage.deleteItemAsync(USER_KEY);
+    }
 
     setToken(data.token);
     setUser(data);
