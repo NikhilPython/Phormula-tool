@@ -614,13 +614,13 @@ def table_exists(engine, table_name, schema='public'):
 
 
 # ------------------------------------------------- Helpers -------------------------------------------------
-def _apply_region_and_marketplace_from_request():
+def _apply_region_and_marketplace_from_request(client=amazon_client):
     mkt = request.args.get("marketplace_id")
     if mkt:
-        amazon_client.set_marketplace(mkt)
+        client.set_marketplace(mkt)
     region = request.args.get("region")
     if region:
-        amazon_client.set_region(region)
+        client.set_region(region)
 
 
 def _parse_settlement_tsv(tsv_bytes: bytes) -> list[dict]:

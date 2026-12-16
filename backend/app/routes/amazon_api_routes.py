@@ -2986,11 +2986,12 @@ def finances_mtd_transactions():
     )
 
     # ---------------- Region + marketplace ----------------
-    _apply_region_and_marketplace_from_request()
+    client = AmazonSPAPIClient()
+    _apply_region_and_marketplace_from_request(client)
 
     au = amazon_user.query.filter_by(
         user_id=user_id,
-        marketplace_id=amazon_client.marketplace_id
+        marketplace_id=client.marketplace_id
     ).first()
     if not au or not au.refresh_token:
         return (
@@ -3004,7 +3005,7 @@ def finances_mtd_transactions():
             400,
         )
 
-    amazon_client.set_refresh_token(au.refresh_token)
+    client.set_refresh_token(au.refresh_token)
 
     now_utc = datetime.now(timezone.utc)
     posted_after, posted_before = _month_to_date_range_utc_safe(now_utc, safety_minutes=10)
@@ -3029,7 +3030,7 @@ def finances_mtd_transactions():
     params = {
         "postedAfter": posted_after,
         "postedBefore": posted_before,
-        "marketplaceId": marketplace_id or amazon_client.marketplace_id,
+        "marketplaceId": marketplace_id or client.marketplace_id,
     }
     if transaction_status and transaction_status.lower() not in ("all", ""):
         params["transactionStatus"] = transaction_status
@@ -3037,7 +3038,7 @@ def finances_mtd_transactions():
     all_rows = []
 
     while True:
-        res = amazon_client.make_api_call(
+        res = client.make_api_call(
             "/finances/2024-06-19/transactions",
             method="GET",
             params=params,

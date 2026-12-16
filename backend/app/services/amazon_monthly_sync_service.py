@@ -15,7 +15,7 @@ from app.utils.amazon_utils import (
     _flatten_transaction_to_rows,
     run_upload_pipeline_from_df,
     dedupe_rows_by_order_id,
-    amazon_client,
+    AmazonSPAPIClient,
 )
 
 
@@ -376,19 +376,20 @@ def sync_monthly_transactions_for_user(
             "marketplace_id": marketplace_id,
         }
 
-    amazon_client.refresh_token = au.refresh_token
+    client = AmazonSPAPIClient()
+    client.set_refresh_token(au.refresh_token)
 
     if marketplace_id:
-        amazon_client.set_marketplace(marketplace_id)
+        client.set_marketplace(marketplace_id)
     elif au.marketplace_id:
-        amazon_client.set_marketplace(au.marketplace_id)
+        client.set_marketplace(au.marketplace_id)
     elif au.region:
-        amazon_client.set_region(au.region)
+        client.set_region(au.region)
 
     is_us_marketplace = (
         (country or "").strip().lower()
         in {"us", "usa", "united_states"}
-        or amazon_client.marketplace_id == "ATVPDKIKX0DER"
+        or client.marketplace_id == "ATVPDKIKX0DER"
     )
 
     if is_us_marketplace:
@@ -399,7 +400,7 @@ def sync_monthly_transactions_for_user(
     else:
         is_uk_marketplace = (
             (country or "").strip().lower() in {"uk", "gb", "united_kingdom"}
-            or amazon_client.marketplace_id == "A1F83G8C2ARO7P"
+            or client.marketplace_id == "A1F83G8C2ARO7P"
         )
         posted_after, posted_before = _month_date_range_utc(
             year, month, "Europe/London" if is_uk_marketplace else "UTC"
@@ -426,14 +427,14 @@ def sync_monthly_transactions_for_user(
         params: Dict[str, Any] = {
             "postedAfter": posted_after,
             "postedBefore": posted_before,
-            "marketplaceId": amazon_client.marketplace_id,
+            "marketplaceId": client.marketplace_id,
         }
 
         if status:
             params["transactionStatus"] = status
 
         while True:
-            response = amazon_client.make_api_call(
+            response = client.make_api_call(
                 "/finances/2024-06-19/transactions",
                 method="GET",
                 params=params,
@@ -445,7 +446,7 @@ def sync_monthly_transactions_for_user(
                     "error": response
                     or {"error": "Unknown SP-API error"},
                     "failed_status": status,
-                    "marketplace_id": amazon_client.marketplace_id,
+                    "marketplace_id": client.marketplace_id,
                 }
 
             payload = response.get("payload") or response
@@ -604,6 +605,6 @@ def sync_monthly_transactions_for_user(
         "store_in_db": store_in_db,
         "run_upload_pipeline": run_upload,
         "pipeline_result": pipeline_result,
-        "marketplace_id": amazon_client.marketplace_id,
+        "marketplace_id": client.marketplace_id,
         "transaction_statuses_fetched": statuses_to_fetch,
     }
