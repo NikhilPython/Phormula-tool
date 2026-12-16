@@ -1143,6 +1143,7 @@ export default function DashboardScreen() {
                     selectedCountry={view}
                     onCountryChange={previewMode ? () => setView("global") : setView}
                     userName={userName}
+                    onAvatarPress={() => router.push("/account-settings" as any)}
                     activeItem={activeDashboardTab === "Business Analysis" ? "Business Scenario" : activeDashboardTab}
                     activeSection="LIVE DASHBOARD"
                     onDashboardTabChange={setActiveDashboardTab}
@@ -1153,9 +1154,12 @@ export default function DashboardScreen() {
                 {/* ---------- Dashboard title and refresh ---------- */}
                 <View style={styles.pageHeading}>
                     <View style={styles.pageHeadingCopy}>
-                        <Text style={styles.brandGreeting} numberOfLines={1}>
-                            Let’s get started, <Text style={styles.brandName}>{brandName}!</Text>
-                        </Text>
+                        <View style={styles.brandGreetingRow}>
+                            <Text style={styles.brandGreeting} numberOfLines={1}>Let’s get started,</Text>
+                            <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Open Business Overview for ${brandName}`} onPress={() => router.push("/business-overview" as any)}>
+                                <Text style={styles.brandName} numberOfLines={1}>{brandName}!</Text>
+                            </TouchableOpacity>
+                        </View>
                         <Heading variant="dashboard" numberOfLines={2}>
                             Sales Dashboard - Amazon <Text style={styles.dashboardTitleAccent}>{countryTitle}</Text>
                             {" - "}<Text style={styles.dashboardTitleAccent}>{periodTitle}</Text>
@@ -1422,6 +1426,7 @@ const styles = StyleSheet.create({
     /* header */
     pageHeading: { marginBottom: 16, gap: 8 },
     pageHeadingCopy: { flex: 1, minWidth: 0 },
+    brandGreetingRow: { flexDirection: "row", alignItems: "center", gap: 4 },
     brandGreeting: { color: COLORS.charcoal, fontSize: 14 },
     brandName: { color: COLORS.green, fontSize: 14, fontWeight: "700" },
     dashboardTitleAccent: { color: COLORS.green },

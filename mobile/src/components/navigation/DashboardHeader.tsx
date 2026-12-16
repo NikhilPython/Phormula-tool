@@ -12,6 +12,7 @@ type DashboardHeaderProps = {
   selectedCountry: MtdView;
   onCountryChange: (country: MtdView) => void;
   userName: string;
+  onAvatarPress?: () => void;
   activeItem?: string;
   activeSection?: string;
   onDashboardTabChange?: (tab: "Business Analysis" | "MTD Sales" | "P&L Breakdown" | "Inventory Insights") => void;
@@ -23,6 +24,7 @@ export default function DashboardHeader({
   selectedCountry,
   onCountryChange,
   userName,
+  onAvatarPress,
   activeItem = "MTD Sales",
   activeSection = "LIVE DASHBOARD",
   onDashboardTabChange,
@@ -44,9 +46,9 @@ export default function DashboardHeader({
     <View style={styles.container}>
       <View style={styles.topRow}>
         <View style={styles.welcomeGroup}>
-          <View style={styles.avatar}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Open Account Settings" onPress={onAvatarPress} style={styles.avatar}>
             <Text style={styles.avatarText}>{initials}</Text>
-          </View>
+          </TouchableOpacity>
           <View style={styles.welcomeTextGroup}>
             <Text style={styles.welcomeText} numberOfLines={1}>
               Welcome, <Text style={styles.userName}>{displayName}</Text>

@@ -99,7 +99,7 @@ export default function TeamMembersScreen() {
                                     </Text>
                                   </View>
                                 );
-                              }) : <Text style={styles.noAccess}>No sections selected</Text>}borderColor={COLORS.green}
+                              }) : <Text style={styles.noAccess}>No sections selected</Text>}
                             </View>
                           )}
                           compact
