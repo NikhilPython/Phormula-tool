@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
     View,
     TouchableOpacity,
@@ -8,26 +8,76 @@ import {
     Alert,
     ScrollView,
     ActivityIndicator,
+    Image,
+    Modal,
+    Pressable,
+    TextInput as NativeTextInput,
 } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { Text, TextInput } from "../../components/typography";
 import Heading from "../../components/ui/Heading";
 import { Link, useRouter } from "expo-router";
 import { API_BASE_URL } from "../../constants/config";
 import { useAuth } from "../../services/auth/AuthContext";
+import { COLORS } from "../../constants/colors";
+
+const PHONE_COUNTRIES = [
+    { name: "United States", flag: "🇺🇸", dialCode: "+1" },
+    { name: "Canada", flag: "🇨🇦", dialCode: "+1" },
+    { name: "United Kingdom", flag: "🇬🇧", dialCode: "+44" },
+    { name: "India", flag: "🇮🇳", dialCode: "+91" },
+    { name: "Australia", flag: "🇦🇺", dialCode: "+61" },
+];
 
 export default function SignUpScreen() {
     const router = useRouter();
     const { signIn } = useAuth();
     const [name, setName] = useState("");
     const [phone, setPhone] = useState("");
+    const [phoneCountry, setPhoneCountry] = useState(PHONE_COUNTRIES[0]);
+    const [showCountryPicker, setShowCountryPicker] = useState(false);
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [confirmPassword, setConfirmPassword] = useState("");
+    const [acceptedTerms, setAcceptedTerms] = useState(false);
+    const [showPassword, setShowPassword] = useState(false);
+    const [showConfirmPassword, setShowConfirmPassword] = useState(false);
     const [otp, setOtp] = useState("");
     const [awaitingVerification, setAwaitingVerification] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [resending, setResending] = useState(false);
     const [resendSeconds, setResendSeconds] = useState(60);
+    const otpInputs = useRef<Array<React.ElementRef<typeof NativeTextInput> | null>>([]);
+    const isSignUpDisabled = !name.trim() || !phone.trim() || !email.trim() || !password || !confirmPassword || !acceptedTerms || submitting;
+    const isVerifyDisabled = otp.length !== 6 || submitting;
+
+    const updateOtpDigit = (value: string, index: number) => {
+        const digits = value.replace(/\D/g, "");
+        if (!digits) {
+            setOtp((current) => {
+                const next = current.padEnd(6, " ").split("");
+                next[index] = " ";
+                return next.join("").trimEnd();
+            });
+            return;
+        }
+        if (digits.length > 1) {
+            const pastedCode = digits.slice(0, 6);
+            setOtp(pastedCode);
+            otpInputs.current[Math.min(pastedCode.length, 5)]?.focus();
+            return;
+        }
+        setOtp((current) => {
+            const next = current.padEnd(6, " ").split("");
+            next[index] = digits;
+            return next.join("").trimEnd();
+        });
+        if (index < 5) otpInputs.current[index + 1]?.focus();
+    };
+
+    const choosePhoneCountry = () => {
+        setShowCountryPicker(true);
+    };
 
     useEffect(() => {
         if (!awaitingVerification || resendSeconds <= 0) return;
@@ -71,7 +121,7 @@ export default function SignUpScreen() {
             setSubmitting(true);
             const result = await postAuth("/register", {
                 name: name.trim(), email: email.trim().toLowerCase(), password,
-                phone_number: phone.trim(),
+                phone_number: `${phoneCountry.dialCode}${phone.trim()}`,
             });
             if (result?.requires_verification) {
                 setAwaitingVerification(true);
@@ -95,7 +145,7 @@ export default function SignUpScreen() {
         try {
             setSubmitting(true);
             await postAuth("/verify-email-otp", { email: email.trim().toLowerCase(), otp });
-            await signIn(email.trim().toLowerCase(), password);
+            await signIn(email.trim().toLowerCase(), password, true);
             router.replace("/(tabs)/dashboard");
         } catch (error) {
             Alert.alert("Verification Failed", error instanceof Error ? error.message : "Unable to verify your email.");
@@ -126,68 +176,162 @@ export default function SignUpScreen() {
                 contentContainerStyle={styles.content}
                 keyboardShouldPersistTaps="handled"
             >
-                <Text style={styles.brand}>PHORMULA</Text>
-                <Heading variant="auth">{awaitingVerification ? "Verify Your Email" : "Create Account"}</Heading>
+                <Image
+                    source={require("../../../assets/images/phormula-logo.png")}
+                    style={styles.brandLogo}
+                    resizeMode="contain"
+                    accessibilityLabel="Phormula logo"
+                />
+                <Heading variant="auth" style={styles.heading}>
+                    {awaitingVerification ? "Verify Your Email" : "Create Account"}
+                </Heading>
                 <Text style={styles.subtitle}>
-                    {awaitingVerification ? `Enter the 6-digit code sent to ${email.trim().toLowerCase()}.` : "Get started with your Phormula business dashboard."}
+                    {awaitingVerification ? `Enter the 6-digit code sent to ${email.trim().toLowerCase()}.` : "Get started with your account."}
                 </Text>
 
                 {awaitingVerification ? <>
                     <Text style={styles.label}>Verification Code</Text>
-                    <TextInput style={styles.input} placeholder="6-digit code" placeholderTextColor="#999" value={otp} onChangeText={(value) => setOtp(value.replace(/\D/g, "").slice(0, 6))} keyboardType="number-pad" maxLength={6} autoComplete="one-time-code" />
-                    <TouchableOpacity style={[styles.button, submitting && styles.buttonDisabled]} onPress={handleVerify} disabled={submitting}>
+                    <View style={styles.otpRow}>
+                        {Array.from({ length: 6 }, (_, index) => (
+                            <NativeTextInput
+                                key={index}
+                                ref={(input) => { otpInputs.current[index] = input; }}
+                                style={styles.otpBox}
+                                value={otp[index]?.trim() || ""}
+                                onChangeText={(value) => updateOtpDigit(value, index)}
+                                onKeyPress={({ nativeEvent }) => {
+                                    if (nativeEvent.key === "Backspace" && !otp[index]?.trim() && index > 0) {
+                                        otpInputs.current[index - 1]?.focus();
+                                    }
+                                }}
+                                keyboardType="number-pad"
+                                maxLength={6}
+                                textContentType={index === 0 ? "oneTimeCode" : "none"}
+                                accessibilityLabel={`Verification code digit ${index + 1}`}
+                                selectTextOnFocus
+                            />
+                        ))}
+                    </View>
+                    <TouchableOpacity style={[styles.button, isVerifyDisabled && styles.buttonDisabled]} onPress={handleVerify} disabled={isVerifyDisabled}>
                         {submitting ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.buttonText}>Verify Email</Text>}
                     </TouchableOpacity>
-                    <TouchableOpacity disabled={resendSeconds > 0 || resending} onPress={handleResend} style={styles.resendButton}>
+                    <TouchableOpacity disabled={resendSeconds > 0 || resending || submitting} onPress={handleResend} style={styles.resendButton}>
                         <Text style={styles.link}>{resending ? "Sending…" : resendSeconds > 0 ? `Resend code in ${resendSeconds}s` : "Resend code"}</Text>
                     </TouchableOpacity>
                 </> : <>
 
-                <Text style={styles.label}>Full Name</Text>
-                <TextInput
-                    style={styles.input}
-                    placeholder="Enter your full name"
-                    placeholderTextColor="#999"
-                    value={name}
-                    onChangeText={setName}
-                />
-
-                <Text style={styles.label}>Email Address</Text>
-                <TextInput
-                    style={styles.input}
-                    placeholder="Enter your email"
-                    placeholderTextColor="#999"
-                    value={email}
-                    onChangeText={setEmail}
-                    keyboardType="email-address"
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                />
+                <View style={styles.fieldRow}>
+                    <View style={styles.halfField}>
+                        <Text style={styles.label}>Full Name</Text>
+                        <TextInput
+                            style={styles.input}
+                            placeholder="Enter your Full Name"
+                            placeholderTextColor="#999"
+                            value={name}
+                            onChangeText={setName}
+                            autoCapitalize="words"
+                        />
+                    </View>
+                    <View style={styles.halfField}>
+                        <Text style={styles.label}>Email</Text>
+                        <TextInput
+                            style={styles.input}
+                            placeholder="Enter your Email"
+                            placeholderTextColor="#999"
+                            value={email}
+                            onChangeText={setEmail}
+                            keyboardType="email-address"
+                            autoCapitalize="none"
+                            autoCorrect={false}
+                        />
+                    </View>
+                </View>
 
                 <Text style={styles.label}>Phone Number</Text>
-                <TextInput style={styles.input} placeholder="Enter your phone number" placeholderTextColor="#999" value={phone} onChangeText={setPhone} keyboardType="phone-pad" />
+                <View style={styles.phoneInputRow}>
+                    <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel={`Country code ${phoneCountry.dialCode}; change country`}
+                        onPress={choosePhoneCountry}
+                        style={styles.countryCodeButton}
+                    >
+                        <Text style={styles.countryFlag}>{phoneCountry.flag}</Text>
+                        <Text style={styles.countryDialCode}>{phoneCountry.dialCode}</Text>
+                        <Ionicons name="chevron-down" size={15} color="#526179" />
+                    </TouchableOpacity>
+                    <View style={styles.phoneDivider} />
+                    <TextInput
+                        style={styles.phoneInput}
+                        placeholder="Enter Phone Number"
+                        placeholderTextColor="#999"
+                        value={phone}
+                        onChangeText={setPhone}
+                        keyboardType="phone-pad"
+                    />
+                </View>
 
-                <Text style={styles.label}>Password</Text>
-                <TextInput
-                    style={styles.input}
-                    placeholder="Create a password"
-                    placeholderTextColor="#999"
-                    value={password}
-                    onChangeText={setPassword}
-                    secureTextEntry
-                />
+                <View style={styles.fieldRow}>
+                    <View style={styles.halfField}>
+                        <Text style={styles.label}>Password</Text>
+                        <View style={styles.passwordInputContainer}>
+                            <TextInput
+                                style={[styles.input, styles.passwordInput]}
+                                placeholder="Password"
+                                placeholderTextColor="#999"
+                                value={password}
+                                onChangeText={setPassword}
+                                secureTextEntry={!showPassword}
+                            />
+                            <TouchableOpacity
+                                accessibilityRole="button"
+                                accessibilityLabel={showPassword ? "Hide password" : "Show password"}
+                                onPress={() => setShowPassword((visible) => !visible)}
+                                style={styles.passwordVisibilityButton}
+                            >
+                                <Ionicons name={showPassword ? "eye-off-outline" : "eye-outline"} size={20} color="#667085" />
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                    <View style={styles.halfField}>
+                        <Text style={styles.label}>Confirm Password</Text>
+                        <View style={styles.passwordInputContainer}>
+                            <TextInput
+                                style={[styles.input, styles.passwordInput]}
+                                placeholder="Confirm"
+                                placeholderTextColor="#999"
+                                value={confirmPassword}
+                                onChangeText={setConfirmPassword}
+                                secureTextEntry={!showConfirmPassword}
+                            />
+                            <TouchableOpacity
+                                accessibilityRole="button"
+                                accessibilityLabel={showConfirmPassword ? "Hide confirmed password" : "Show confirmed password"}
+                                onPress={() => setShowConfirmPassword((visible) => !visible)}
+                                style={styles.passwordVisibilityButton}
+                            >
+                                <Ionicons name={showConfirmPassword ? "eye-off-outline" : "eye-outline"} size={20} color="#667085" />
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
 
-                <Text style={styles.label}>Confirm Password</Text>
-                <TextInput
-                    style={styles.input}
-                    placeholder="Confirm your password"
-                    placeholderTextColor="#999"
-                    value={confirmPassword}
-                    onChangeText={setConfirmPassword}
-                    secureTextEntry
-                />
+                <TouchableOpacity
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: acceptedTerms }}
+                    onPress={() => setAcceptedTerms((accepted) => !accepted)}
+                    style={styles.termsRow}
+                >
+                    <Ionicons
+                        name={acceptedTerms ? "checkbox" : "square-outline"}
+                        size={19}
+                        color={acceptedTerms ? COLORS.darkBlue : "#98A2B3"}
+                    />
+                    <Text style={styles.termsText}>
+                        By creating an account you agree to the <Text style={styles.termsEmphasis}>Terms and Conditions</Text>, and our <Text style={styles.termsEmphasis}>Privacy Policy</Text>.
+                    </Text>
+                </TouchableOpacity>
 
-                <TouchableOpacity style={[styles.button, submitting && styles.buttonDisabled]} onPress={handleSignUp} disabled={submitting}>
+                <TouchableOpacity style={[styles.button, isSignUpDisabled && styles.buttonDisabled]} onPress={handleSignUp} disabled={isSignUpDisabled}>
                     {submitting ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.buttonText}>Create Account</Text>}
                 </TouchableOpacity>
 
@@ -200,6 +344,31 @@ export default function SignUpScreen() {
                     </Link>
                 </View>
             </ScrollView>
+            <Modal
+                visible={showCountryPicker}
+                transparent
+                animationType="fade"
+                onRequestClose={() => setShowCountryPicker(false)}
+            >
+                <Pressable style={styles.countryPickerBackdrop} onPress={() => setShowCountryPicker(false)}>
+                    <Pressable style={styles.countryPickerCard} onPress={(event) => event.stopPropagation()}>
+                        <Text style={styles.countryPickerTitle}>Choose country code</Text>
+                        {PHONE_COUNTRIES.map((country) => (
+                            <TouchableOpacity
+                                key={country.name}
+                                style={styles.countryPickerOption}
+                                onPress={() => {
+                                    setPhoneCountry(country);
+                                    setShowCountryPicker(false);
+                                }}
+                            >
+                                <Text style={styles.countryPickerLabel}>{country.flag}  {country.name}</Text>
+                                <Text style={styles.countryPickerDialCode}>{country.dialCode}</Text>
+                            </TouchableOpacity>
+                        ))}
+                    </Pressable>
+                </Pressable>
+            </Modal>
         </KeyboardAvoidingView>
     );
 }
@@ -210,69 +379,215 @@ const styles = StyleSheet.create({
         backgroundColor: "#F7F9F8",
     },
     content: {
+        position: "relative",
         flexGrow: 1,
         justifyContent: "center",
         padding: 24,
+        paddingBottom: 84,
         width: "100%",
-        maxWidth: 488,
+        maxWidth: 440,
         alignSelf: "center",
     },
-    brand: {
-        color: "#5EA68E",
-        fontSize: 24,
-        fontWeight: "800",
-        letterSpacing: 2,
-        marginBottom: 28,
+    brandLogo: {
+        width: 190,
+        height: 42,
+        alignSelf: "center",
+        marginBottom: 32,
+        transform: [{ translateY: -18 }],
+    },
+    heading: {
+        color: COLORS.green,
+        fontWeight: "500",
     },
     subtitle: {
         color: "#7B8580",
         fontSize: 14,
         marginTop: 8,
-        marginBottom: 25,
+        marginBottom: 28,
+        lineHeight: 21,
     },
     label: {
-        color: "#34423C",
+        color: COLORS.darkText,
         fontSize: 13,
         fontWeight: "600",
         marginBottom: 8,
     },
+    required: {
+        color: "#E5484D",
+    },
+    fieldRow: {
+        flexDirection: "row",
+        gap: 12,
+    },
+    halfField: {
+        flex: 1,
+        minWidth: 0,
+    },
     input: {
-        height: 50,
+        width: "100%",
+        height: 52,
         borderWidth: 1,
         borderColor: "#DDE5E0",
         borderRadius: 10,
         paddingHorizontal: 14,
         backgroundColor: "#FFFFFF",
         color: "#26352E",
-        marginBottom: 17,
+        marginBottom: 20,
         fontSize: 14,
+    },
+    phoneInputRow: {
+        height: 52,
+        flexDirection: "row",
+        alignItems: "center",
+        borderWidth: 1,
+        borderColor: "#DDE5E0",
+        borderRadius: 10,
+        backgroundColor: "#FFFFFF",
+        marginBottom: 20,
+    },
+    countryCodeButton: {
+        height: "100%",
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingHorizontal: 10,
+    },
+    countryFlag: {
+        fontSize: 16,
+    },
+    countryDialCode: {
+        color: "#344054",
+        fontSize: 13,
+    },
+    countryPickerBackdrop: {
+        flex: 1,
+        justifyContent: "center",
+        padding: 24,
+        backgroundColor: "rgba(16, 24, 40, 0.4)",
+    },
+    countryPickerCard: {
+        width: "100%",
+        maxWidth: 360,
+        alignSelf: "center",
+        padding: 16,
+        borderRadius: 16,
+        backgroundColor: "#FFFFFF",
+    },
+    countryPickerTitle: {
+        color: COLORS.darkText,
+        fontSize: 17,
+        fontWeight: "700",
+        marginBottom: 8,
+    },
+    countryPickerOption: {
+        minHeight: 48,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        borderBottomWidth: 1,
+        borderBottomColor: "#EEF1EF",
+        paddingHorizontal: 4,
+    },
+    countryPickerLabel: {
+        color: COLORS.darkText,
+        fontSize: 14,
+    },
+    countryPickerDialCode: {
+        color: COLORS.mutedText,
+        fontSize: 14,
+    },
+    phoneDivider: {
+        height: 28,
+        width: 1,
+        backgroundColor: "#DDE5E0",
+    },
+    phoneInput: {
+        flex: 1,
+        height: "100%",
+        color: "#26352E",
+        fontSize: 14,
+        paddingHorizontal: 12,
+    },
+    passwordInputContainer: {
+        position: "relative",
+    },
+    passwordInput: {
+        paddingRight: 48,
+        fontSize: 13,
+    },
+    passwordVisibilityButton: {
+        position: "absolute",
+        right: 14,
+        top: 0,
+        height: 52,
+        width: 28,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    otpRow: {
+        flexDirection: "row",
+        gap: 8,
+        marginBottom: 22,
+    },
+    otpBox: {
+        flex: 1,
+        height: 56,
+        borderWidth: 1,
+        borderColor: "#D0D5DD",
+        borderRadius: 12,
+        backgroundColor: "#FFFFFF",
+        color: COLORS.darkText,
+        fontSize: 20,
+        fontWeight: "600",
+        textAlign: "center",
+        padding: 0,
+    },
+    termsRow: {
+        flexDirection: "row",
+        alignItems: "flex-start",
+        gap: 8,
+        marginTop: -2,
+        marginBottom: 14,
+    },
+    termsText: {
+        flex: 1,
+        color: "#667085",
+        fontSize: 11,
+        lineHeight: 17,
+    },
+    termsEmphasis: {
+        color: COLORS.darkText,
+        fontWeight: "600",
     },
     button: {
         height: 52,
-        backgroundColor: "#5EA68E",
+        backgroundColor: COLORS.darkBlue,
         borderRadius: 10,
         alignItems: "center",
         justifyContent: "center",
         marginTop: 8,
     },
     buttonText: {
-        color: "#FFFFFF",
+        color: COLORS.lightYellow,
         fontSize: 15,
         fontWeight: "700",
     },
-    buttonDisabled: { opacity: 0.7 },
+    buttonDisabled: { opacity: 0.55 },
     resendButton: { alignItems: "center", padding: 14 },
     footer: {
+        position: "absolute",
+        bottom: 36,
+        left: 24,
+        right: 24,
         flexDirection: "row",
         justifyContent: "center",
-        marginTop: 24,
     },
     footerText: {
         color: "#7B8580",
         fontSize: 14,
     },
     link: {
-        color: "#5EA68E",
+        color: COLORS.green,
         fontWeight: "700",
         fontSize: 14,
     },
