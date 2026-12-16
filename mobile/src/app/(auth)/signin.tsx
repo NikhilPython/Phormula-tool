@@ -7,11 +7,14 @@ import {
   Platform,
   Alert,
   ActivityIndicator,
+  Image,
 } from "react-native";
 import { Text, TextInput } from "../../components/typography";
+import { Ionicons } from "@expo/vector-icons";
 import Heading from "../../components/ui/Heading";
 import { Link, useRouter } from "expo-router";
 import { useAuth } from "../../services/auth/AuthContext";
+import { COLORS } from "@/constants/colors";
 
 export default function SignInScreen() {
   const router = useRouter();
@@ -19,6 +22,7 @@ export default function SignInScreen() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const handleSignIn = async () => {
@@ -47,13 +51,20 @@ export default function SignInScreen() {
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <View style={styles.content}>
-        <Text style={styles.brand}>PHORMULA</Text>
-        <Heading variant="auth">Welcome Back</Heading>
+        <Image
+          source={require("../../../assets/images/phormula-logo.png")}
+          style={styles.brandLogo}
+          resizeMode="contain"
+          accessibilityLabel="Phormula logo"
+        />
+        <Heading variant="auth" style={styles.heading}>
+          Welcome!
+        </Heading>
         <Text style={styles.subtitle}>
           Sign in to continue to your business dashboard.
         </Text>
 
-        <Text style={styles.label}>Email Address</Text>
+        <Text style={styles.label}>Email</Text>
         <TextInput
           style={styles.input}
           placeholder="Enter your email"
@@ -66,14 +77,28 @@ export default function SignInScreen() {
         />
 
         <Text style={styles.label}>Password</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="Enter your password"
-          placeholderTextColor="#999"
-          value={password}
-          onChangeText={setPassword}
-          secureTextEntry
-        />
+        <View style={styles.passwordInputContainer}>
+          <TextInput
+            style={[styles.input, styles.passwordInput]}
+            placeholder="Enter your password"
+            placeholderTextColor="#999"
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry={!showPassword}
+          />
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={showPassword ? "Hide password" : "Show password"}
+            onPress={() => setShowPassword((visible) => !visible)}
+            style={styles.passwordVisibilityButton}
+          >
+            <Ionicons
+              name={showPassword ? "eye-off-outline" : "eye-outline"}
+              size={20}
+              color="#7B8580"
+            />
+          </TouchableOpacity>
+        </View>
 
         <TouchableOpacity
           style={[styles.button, submitting && styles.buttonDisabled]}
@@ -110,12 +135,14 @@ const styles = StyleSheet.create({
     maxWidth: 440,
     alignSelf: "center",
   },
-  brand: {
-    color: "#5EA68E",
-    fontSize: 24,
-    fontWeight: "800",
-    letterSpacing: 2,
+  brandLogo: {
+    width: 190,
+    height: 42,
     marginBottom: 36,
+  },
+  heading: {
+    color: COLORS.green,
+    fontWeight: "500",
   },
   subtitle: {
     color: "#7B8580",
@@ -125,7 +152,7 @@ const styles = StyleSheet.create({
     lineHeight: 21,
   },
   label: {
-    color: "#34423C",
+    color: COLORS.darkText,
     fontSize: 13,
     fontWeight: "600",
     marginBottom: 8,
@@ -141,9 +168,24 @@ const styles = StyleSheet.create({
     marginBottom: 20,
     fontSize: 14,
   },
+  passwordInputContainer: {
+    position: "relative",
+  },
+  passwordInput: {
+    paddingRight: 48,
+  },
+  passwordVisibilityButton: {
+    position: "absolute",
+    right: 14,
+    top: 0,
+    height: 52,
+    width: 28,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   button: {
     height: 52,
-    backgroundColor: "#5EA68E",
+    backgroundColor: COLORS.darkBlue,
     borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
@@ -153,7 +195,7 @@ const styles = StyleSheet.create({
     opacity: 0.7,
   },
   buttonText: {
-    color: "#FFFFFF",
+    color: COLORS.lightYellow,
     fontSize: 15,
     fontWeight: "700",
   },
