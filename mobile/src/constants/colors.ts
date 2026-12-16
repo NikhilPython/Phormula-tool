@@ -13,6 +13,7 @@ export const COLORS = {
   lightGreen: "#B8C78C", // Used for positive deltas/alerts
   darkGreen: "#7B9A6D", // Used for headings and primary text
   lightYellow: "#F8EDCE", // Used in text when you have bg
+  darkBlue: "#37455F", // Used for headings and primary text
 
   // UI Specific Colors (mapped to your previous semantic names)
   charcoal: "#414042", // For icon strokes/borders as requested

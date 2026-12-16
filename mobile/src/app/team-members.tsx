@@ -19,6 +19,11 @@ const SECTION_BADGE_COLORS: Record<string, { backgroundColor: string; color: str
   INVENTORY_PLANNING: { backgroundColor: "#3A8EA426", color: "#3A8EA4", borderColor: "#3A8EA4" },
 };
 
+const COUNTRY_CARD_BORDER_COLORS: Record<string, string> = {
+  UK: COLORS.green,
+  US: COLORS.green,
+};
+
 function getSectionBadgePalette(section: string) {
   const key = section.trim().replace(/[\s-]+/g, "_").toUpperCase();
   return SECTION_BADGE_COLORS[key] ?? { backgroundColor: "#F3F6F4", color: COLORS.mutedText, borderColor: COLORS.lightGray };
@@ -69,12 +74,12 @@ export default function TeamMembersScreen() {
                 <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpandedMemberId(expanded ? null : memberId)} style={[styles.memberRow, expanded && styles.memberRowExpanded]}>
                   <View style={styles.avatar}><Text style={styles.avatarText}>{String(member.member_name || member.name || "T").slice(0, 1).toUpperCase()}</Text></View>
                   <View style={styles.memberInfo}><Text style={styles.memberName}>{member.member_name || member.name || "Team member"}</Text><Text style={styles.memberEmail}>{member.email || ""}</Text></View>
-                  <View style={styles.rowActions}><Text style={styles.role}>{member.role || member.member_role || "Member"}</Text><View style={[styles.chevron, expanded && styles.chevronExpanded]}><Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={15} color={expanded ? COLORS.green : COLORS.mutedText} /></View></View>
+                  <View style={styles.rowActions}><View style={[styles.chevron, expanded && styles.chevronExpanded]}><Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={15} color={expanded ? COLORS.green : COLORS.mutedText} /></View></View>
                 </TouchableOpacity>
                 {expanded ? <View style={styles.memberDetails}>
-                  <View style={styles.detailsHeading}><View><Text style={styles.detailsTitle}>Workspace access</Text><Text style={styles.detailsHint}>Permissions assigned to this member</Text></View></View>
+                  <View style={styles.detailsHeading}><View><Text style={styles.detailsTitle}>Workspace access</Text></View></View>
 
-                  <AmazonStatCard label="Role" current={0} displayValue={member.role || member.member_role || "Member"} compact previous={null} loading={false} formatter={(value) => value} bottomLabel="Previous" deltaPct={null} hidePrevious borderColor={COLORS.green} style={styles.roleStat} />
+                  <AmazonStatCard label="Role" current={0} displayValue={member.role || member.member_role || "Member"} compact previous={null} loading={false} formatter={(value) => value} bottomLabel="Previous" deltaPct={null} hidePrevious borderColor={COLORS.yellow} style={styles.roleStat} />
                   <View style={styles.accessSection}>
                     <Text style={styles.sectionLabel}>COUNTRY PERMISSIONS</Text>
                     <View style={styles.countryGrid}>
@@ -94,7 +99,7 @@ export default function TeamMembersScreen() {
                                     </Text>
                                   </View>
                                 );
-                              }) : <Text style={styles.noAccess}>No sections selected</Text>}
+                              }) : <Text style={styles.noAccess}>No sections selected</Text>}borderColor={COLORS.green}
                             </View>
                           )}
                           compact
@@ -105,7 +110,7 @@ export default function TeamMembersScreen() {
                           bottomLabel="Previous"
                           deltaPct={null}
                           hidePrevious
-                          borderColor={COLORS.green}
+                          borderColor={COUNTRY_CARD_BORDER_COLORS[country.trim().toUpperCase()] ?? COLORS.green}
                           style={styles.countryStat}
                         />
                       ))}
@@ -127,8 +132,8 @@ const styles = StyleSheet.create({
   memberCard: { overflow: "hidden", borderRadius: 14, borderWidth: 1, borderColor: COLORS.borderLine, backgroundColor: COLORS.bgCard },
   memberRow: { minHeight: 72, flexDirection: "row", alignItems: "center", gap: 10, padding: 12 },
   memberRowExpanded: { backgroundColor: "#FBFDFC" },
-  avatar: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: "#EAF7F1" },
-  avatarText: { color: COLORS.green, fontWeight: "700" },
+  avatar: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: COLORS.darkBlue },
+  avatarText: { color: COLORS.lightYellow, fontWeight: "700" },
   memberInfo: { flex: 1, minWidth: 0 },
   memberName: { color: COLORS.darkText, fontSize: 14, fontWeight: "700" },
   memberEmail: { color: COLORS.mutedText, fontSize: 12, marginTop: 3 },
