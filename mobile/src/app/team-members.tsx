@@ -4,11 +4,25 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Text } from "../components/typography";
 import Heading from "../components/ui/Heading";
+import AmazonStatCard from "../components/dashboard/AmazonStatCard";
 import { COLORS } from "../constants/colors";
 import { API_BASE_URL } from "../constants/config";
 import { useAuth } from "../services/auth/AuthContext";
 
 type Member = Record<string, any>;
+
+// Edit these color values to customize each section badge.
+const SECTION_BADGE_COLORS: Record<string, { backgroundColor: string; color: string; borderColor: string }> = {
+  LIVE_DASHBOARD: { backgroundColor: "##5EA68E26", color: "#5EA68E", borderColor: "#5EA68E" },
+  FINANCE_DASHBOARDS: { backgroundColor: "#B75A5A26", color: "#B75A5A", borderColor: "#B75A5A" },
+  BUSINESS_INTELLIGENCE: { backgroundColor: "#ED9F5026", color: "#ED9F50", borderColor: "#ED9F50" },
+  INVENTORY_PLANNING: { backgroundColor: "#3A8EA426", color: "#3A8EA4", borderColor: "#3A8EA4" },
+};
+
+function getSectionBadgePalette(section: string) {
+  const key = section.trim().replace(/[\s-]+/g, "_").toUpperCase();
+  return SECTION_BADGE_COLORS[key] ?? { backgroundColor: "#F3F6F4", color: COLORS.mutedText, borderColor: COLORS.lightGray };
+}
 
 export default function TeamMembersScreen() {
   const insets = useSafeAreaInsets();
@@ -47,20 +61,56 @@ export default function TeamMembersScreen() {
               const countryAccess: Record<string, string[]> = member.country_access && typeof member.country_access === "object" ? member.country_access : {};
               const memberCountries = Object.keys(countryAccess).length ? Object.keys(countryAccess) : (Array.isArray(member.countries) ? member.countries.map(String) : []);
               const memberModules = Array.isArray(member.modules) ? member.modules.map(String) : [];
-              const addedOn = member.created_at ? new Date(member.created_at).toLocaleDateString() : "—";
+              const countryEntries: [string, string[]][] = Object.keys(countryAccess).length
+                ? Object.entries(countryAccess)
+                : memberCountries.map((country) => [country, memberModules]);
+              const singleCountry = countryEntries.length === 1;
               return <View key={memberId} style={styles.memberCard}>
-                <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpandedMemberId(expanded ? null : memberId)} style={styles.memberRow}>
+                <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpandedMemberId(expanded ? null : memberId)} style={[styles.memberRow, expanded && styles.memberRowExpanded]}>
                   <View style={styles.avatar}><Text style={styles.avatarText}>{String(member.member_name || member.name || "T").slice(0, 1).toUpperCase()}</Text></View>
                   <View style={styles.memberInfo}><Text style={styles.memberName}>{member.member_name || member.name || "Team member"}</Text><Text style={styles.memberEmail}>{member.email || ""}</Text></View>
-                  <Text style={styles.role}>{member.role || member.member_role || "Member"}</Text>
-                  <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={18} color={COLORS.mutedText} />
+                  <View style={styles.rowActions}><Text style={styles.role}>{member.role || member.member_role || "Member"}</Text><View style={[styles.chevron, expanded && styles.chevronExpanded]}><Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={15} color={expanded ? COLORS.green : COLORS.mutedText} /></View></View>
                 </TouchableOpacity>
                 {expanded ? <View style={styles.memberDetails}>
-                  <Detail label="Role" value={member.role || member.member_role || "Member"} />
-                  <Detail label="Countries" value={memberCountries.length ? memberCountries.join(", ") : "—"} />
-                  {Object.keys(countryAccess).length ? Object.entries(countryAccess).map(([country, modules]) => <Detail key={country} label={`${country} access`} value={modules.map((module) => module.toLowerCase().replace(/_/g, " ")).join(", ") || "No sections selected"} />)
-                    : <Detail label="Sections" value={memberModules.length ? memberModules.map((module) => module.toLowerCase().replace(/_/g, " ")).join(", ") : "—"} />}
-                  <Detail label="Added on" value={addedOn} />
+                  <View style={styles.detailsHeading}><View><Text style={styles.detailsTitle}>Workspace access</Text><Text style={styles.detailsHint}>Permissions assigned to this member</Text></View></View>
+
+                  <AmazonStatCard label="Role" current={0} displayValue={member.role || member.member_role || "Member"} compact previous={null} loading={false} formatter={(value) => value} bottomLabel="Previous" deltaPct={null} hidePrevious borderColor={COLORS.green} style={styles.roleStat} />
+                  <View style={styles.accessSection}>
+                    <Text style={styles.sectionLabel}>COUNTRY PERMISSIONS</Text>
+                    <View style={styles.countryGrid}>
+                      {countryEntries.map(([country, modules]) => (
+                        <AmazonStatCard
+                          key={country}
+                          label={country}
+                          current={modules.length}
+                          displayValue={(
+                            <View style={[styles.sectionBadges, singleCountry && styles.sectionBadgesGrid]}>
+                              {modules.length ? modules.map((module) => {
+                                const palette = getSectionBadgePalette(module);
+                                return (
+                                  <View key={module} style={[styles.sectionBadge, singleCountry && styles.sectionBadgeGrid, { backgroundColor: palette.backgroundColor }]}>
+                                    <Text style={[styles.sectionBadgeText, { color: palette.color }]}>
+                                      {module.toLowerCase().replace(/_/g, " ")}
+                                    </Text>
+                                  </View>
+                                );
+                              }) : <Text style={styles.noAccess}>No sections selected</Text>}
+                            </View>
+                          )}
+                          compact
+                          labelColor={COLORS.green}
+                          previous={null}
+                          loading={false}
+                          formatter={(value) => value}
+                          bottomLabel="Previous"
+                          deltaPct={null}
+                          hidePrevious
+                          borderColor={COLORS.green}
+                          style={styles.countryStat}
+                        />
+                      ))}
+                    </View>
+                  </View>
                 </View> : null}
               </View>;
             })}</View>}
@@ -69,27 +119,38 @@ export default function TeamMembersScreen() {
   </View>;
 }
 
-function Detail({ label, value }: { label: string; value: string }) {
-  return <View style={styles.detailRow}><Text style={styles.detailLabel}>{label}</Text><Text style={styles.detailValue}>{value}</Text></View>;
-}
-
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: COLORS.bgApp },
   content: { padding: 16, paddingBottom: 20 },
   subtitle: { color: COLORS.mutedText, fontSize: 14, lineHeight: 20, marginTop: 5, marginBottom: 18 },
   list: { gap: 12 },
   memberCard: { overflow: "hidden", borderRadius: 14, borderWidth: 1, borderColor: COLORS.borderLine, backgroundColor: COLORS.bgCard },
-  memberRow: { minHeight: 66, flexDirection: "row", alignItems: "center", gap: 10, padding: 12 },
+  memberRow: { minHeight: 72, flexDirection: "row", alignItems: "center", gap: 10, padding: 12 },
+  memberRowExpanded: { backgroundColor: "#FBFDFC" },
   avatar: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: "#EAF7F1" },
   avatarText: { color: COLORS.green, fontWeight: "700" },
   memberInfo: { flex: 1, minWidth: 0 },
   memberName: { color: COLORS.darkText, fontSize: 14, fontWeight: "700" },
   memberEmail: { color: COLORS.mutedText, fontSize: 12, marginTop: 3 },
-  role: { color: COLORS.mutedText, fontSize: 11 },
-  memberDetails: { gap: 10, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 14, borderTopWidth: 1, borderTopColor: COLORS.borderLine, backgroundColor: "#FBFDFC" },
-  detailRow: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
-  detailLabel: { width: 94, color: COLORS.mutedText, fontSize: 11, fontWeight: "700" },
-  detailValue: { flex: 1, color: COLORS.darkText, fontSize: 12, lineHeight: 17, textTransform: "capitalize" },
+  rowActions: { alignItems: "flex-end", gap: 6 },
+  role: { color: COLORS.green, fontSize: 10, fontWeight: "700", textTransform: "capitalize" },
+  chevron: { width: 26, height: 26, borderRadius: 13, alignItems: "center", justifyContent: "center", backgroundColor: "#F3F6F4" },
+  chevronExpanded: { backgroundColor: "#EAF7F1" },
+  memberDetails: { gap: 14, paddingHorizontal: 14, paddingTop: 15, paddingBottom: 16, borderTopWidth: 1, borderTopColor: COLORS.borderLine, backgroundColor: "#FBFDFC" },
+  detailsHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  detailsTitle: { color: COLORS.darkText, fontSize: 12, fontWeight: "700" },
+  detailsHint: { color: COLORS.mutedText, fontSize: 10, marginTop: 3 },
+  roleStat: { width: "100%" },
+  accessSection: { gap: 8 },
+  sectionLabel: { color: COLORS.mutedText, fontSize: 9, fontWeight: "700", letterSpacing: 0.7, marginTop: 2 },
+  countryGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  countryStat: { flexBasis: "48%", flexGrow: 1, minWidth: 0, paddingHorizontal: 9, paddingVertical: 9 },
+  sectionBadges: { alignItems: "flex-start", gap: 5, marginTop: 2 },
+  sectionBadgesGrid: { width: "100%", flexDirection: "row", flexWrap: "wrap", alignItems: "stretch" },
+  sectionBadge: { alignSelf: "flex-start", alignItems: "center", justifyContent: "center", maxWidth: "100%", paddingHorizontal: 7, paddingVertical: 4, borderRadius: 12, backgroundColor: "#EAF7F1" },
+  sectionBadgeGrid: { width: "48%", alignSelf: "auto" },
+  sectionBadgeText: { color: COLORS.green, fontSize: 9, lineHeight: 12, fontWeight: "600", textAlign: "center", textTransform: "capitalize" },
+  noAccess: { color: COLORS.mutedText, fontSize: 9, fontStyle: "italic" },
   center: { padding: 40, alignItems: "center", gap: 12 },
   helper: { color: COLORS.mutedText, fontSize: 13, lineHeight: 19 },
   messageBox: { padding: 16, gap: 12, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 14, backgroundColor: COLORS.bgCard },

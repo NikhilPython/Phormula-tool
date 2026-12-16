@@ -6,6 +6,9 @@ import { COLORS } from "../../constants/colors";
 export type AmazonStatCardProps = {
   label: string;
   current: number | null | undefined;
+  displayValue?: React.ReactNode;
+  compact?: boolean;
+  labelColor?: string;
   previous: number | null | undefined;
   loading: boolean;
   formatter: (value: number) => React.ReactNode;
@@ -33,6 +36,9 @@ function safeNumber(value: number | null | undefined) {
 export default function AmazonStatCard({
   label,
   current,
+  displayValue,
+  compact = false,
+  labelColor,
   previous,
   loading,
   formatter,
@@ -70,15 +76,21 @@ export default function AmazonStatCard({
   const showInlineDelta = !hidePrevious && hidePreviousValue;
 
   return (
-    <View style={[styles.card, { borderColor, borderTopColor: borderColor }, style]}>
-      <Text style={styles.label} numberOfLines={1}>{label}</Text>
+    <View style={[styles.card, compact && styles.compactCard, { borderColor, borderTopColor: borderColor }, style]}>
+      <Text style={[styles.label, compact && styles.compactLabel, labelColor ? { color: labelColor } : null]} numberOfLines={1}>{label}</Text>
 
-      <View style={styles.currentRow}>
+      <View style={[styles.currentRow, compact && styles.compactCurrentRow]}>
         {loading ? (
           <ActivityIndicator size="small" color={COLORS.green} />
         ) : (
           <View style={styles.currentValueGroup}>
-            <Text style={styles.currentValue} numberOfLines={1}>{formatter(currVal)}</Text>
+            {displayValue == null ? (
+              <Text style={[styles.currentValue, compact && styles.compactCurrentValue]} numberOfLines={1}>{formatter(currVal)}</Text>
+            ) : typeof displayValue === "string" || typeof displayValue === "number" ? (
+              <Text style={[styles.currentValue, compact && styles.compactCurrentValue]} numberOfLines={1}>{displayValue}</Text>
+            ) : (
+              <View style={styles.customDisplayValue}>{displayValue}</View>
+            )}
             {currentPerUnit != null && (
               <Text style={styles.perUnit} numberOfLines={1}>
                 ({perUnitFormatter(safeNumber(currentPerUnit))}/unit)
@@ -132,8 +144,13 @@ const styles = StyleSheet.create({
   },
   label: { color: COLORS.mutedText, fontSize: 11, fontWeight: "700", letterSpacing: 0.4 },
   currentRow: { minWidth: 0, flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 4, marginTop: 6 },
+  compactCurrentRow: { marginTop: 5 },
   currentValueGroup: { minWidth: 0, flex: 1, flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", columnGap: 3 },
   currentValue: { flexShrink: 1, color: COLORS.darkText, fontSize: 16, fontWeight: "700" },
+  compactLabel: { fontSize: 11 },
+  compactCurrentValue: { fontSize: 11 },
+  compactCard: { minHeight: 0, justifyContent: "flex-start" },
+  customDisplayValue: { width: "100%", flexShrink: 1, minWidth: 0 },
   perUnit: { color: COLORS.mutedText, fontSize: 9, fontWeight: "500" },
   secondary: { color: COLORS.mutedText, fontSize: 9, fontWeight: "600" },
   inlineDelta: { flexShrink: 0, fontSize: 10, fontWeight: "700" },
