@@ -1,8 +1,12 @@
+import logging
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import timedelta, datetime, timezone, date
+from threading import Barrier
 import jwt
 import requests
 import re
 from urllib.parse import urlencode
+from sqlalchemy import text, func
 from app.routes.conversion_rate_routes import ensure_month_seeded, MONTHS_REVERSE_MAP
 from app import create_app, db
 from config import Config
@@ -23,6 +27,7 @@ from app.routes.live_data_bi_routes import build_weekly_email_summary_json
 SECRET_KEY = Config.SECRET_KEY
 flask_app = create_app()
 celery_app = flask_app.extensions["celery"]
+logger = logging.getLogger(__name__)
 import os
 from dotenv import load_dotenv, find_dotenv
 
@@ -351,144 +356,158 @@ MARKETPLACE_COUNTRY_MAP = {
 }
 
 def get_users_for_monthly_amazon_sync():
-    try:
-        amazon_rows = (
-            db.session.query(
-                AmazonUser.user_id.label("user_id"),
-                AmazonUser.country_code.label("country"),
-                AmazonUser.marketplace_id.label("marketplace_id"),
-            )
-            .filter(AmazonUser.refresh_token.isnot(None))
-            .filter(AmazonUser.marketplace_id.isnot(None))
-            .all()
+    amazon_rows = (
+        db.session.query(
+            AmazonUser.user_id.label("user_id"),
+            AmazonUser.country_code.label("country"),
+            AmazonUser.marketplace_id.label("marketplace_id"),
         )
+        .filter(AmazonUser.refresh_token.isnot(None))
+        .filter(AmazonUser.marketplace_id.isnot(None))
+        .all()
+    )
 
-        user_ids = list({row.user_id for row in amazon_rows if row.user_id})
+    user_ids = list({row.user_id for row in amazon_rows if row.user_id})
 
-        if not user_ids:
-            return []
-
-        email_rows = (
-            db.session.query(
-                User.id.label("user_id"),
-                User.email.label("email"),
-            )
-            .filter(User.id.in_(user_ids))
-            .filter(User.is_verified.is_(True))
-            .all()
-        )
-
-        email_map = {row.user_id: row.email for row in email_rows}
-
-        users = []
-        seen = set()
-
-        for row in amazon_rows:
-            marketplace_id = row.marketplace_id
-            country = (row.country or "").strip().lower()
-
-            if country in ("gb", "uk"):
-                country = "uk"
-            elif country in ("us", "usa", "na"):
-                country = "us"
-
-            if not country:
-                country = MARKETPLACE_COUNTRY_MAP.get(marketplace_id)
-
-            if country not in ("uk", "us"):
-                continue
-
-            email = email_map.get(row.user_id)
-
-            if not email:
-                continue
-
-            key = (row.user_id, marketplace_id)
-
-            if key in seen:
-                continue
-
-            seen.add(key)
-
-            users.append({
-                "user_id": row.user_id,
-                "email": email,
-                "country": country,
-                "marketplace_id": marketplace_id,
-            })
-
-        return users
-
-    except Exception as e:
-        db.session.rollback()
+    if not user_ids:
         return []
-         
 
-from sqlalchemy import text, func
-import pandas as pd
+    email_rows = (
+        db.session.query(
+            User.id.label("user_id"),
+            User.email.label("email"),
+        )
+        .filter(User.id.in_(user_ids))
+        .filter(User.is_verified.is_(True))
+        .all()
+    )
+
+    email_map = {row.user_id: row.email for row in email_rows}
+
+    users = []
+    seen = set()
+
+    for row in amazon_rows:
+        marketplace_id = row.marketplace_id
+        country = (row.country or "").strip().lower()
+
+        if country in ("gb", "uk"):
+            country = "uk"
+        elif country in ("us", "usa", "na"):
+            country = "us"
+
+        if not country:
+            country = MARKETPLACE_COUNTRY_MAP.get(marketplace_id)
+
+        if country not in ("uk", "us"):
+            continue
+
+        email = email_map.get(row.user_id)
+
+        if not email:
+            continue
+
+        key = (row.user_id, marketplace_id)
+
+        if key in seen:
+            continue
+
+        seen.add(key)
+
+        users.append({
+            "user_id": row.user_id,
+            "email": email,
+            "country": country,
+            "marketplace_id": marketplace_id,
+        })
+
+    return users
+
+
+def _run_amazon_updates(update_user, country_filter, **update_kwargs):
+    country_filter = (country_filter or "").strip().lower()
+    with flask_app.app_context():
+        users = get_users_for_monthly_amazon_sync()
+
+    # UK and US pipelines can write shared tables for the same user.
+    users_by_id = {}
+    for user in users:
+        if country_filter and user["country"] != country_filter:
+            continue
+        users_by_id.setdefault(user["user_id"], []).append(user)
+
+    user_count = len(users_by_id)
+    if not user_count:
+        return {"users_started": 0, "users_failed": 0}
+
+    # Give each user a thread and release the batch only once all are ready.
+    start = Barrier(user_count + 1)
+
+    def update_after_start(markets):
+        start.wait()
+        update_user(markets, **update_kwargs)
+
+    users_failed = 0
+    with ThreadPoolExecutor(max_workers=user_count) as executor:
+        try:
+            jobs = {
+                executor.submit(update_after_start, markets): user_id
+                for user_id, markets in users_by_id.items()
+            }
+            start.wait()
+        except BaseException:
+            # Release waiting threads if the host cannot start the whole batch.
+            start.abort()
+            raise
+
+        for job in as_completed(jobs):
+            try:
+                job.result()
+            except Exception:
+                logger.exception("Scheduled Amazon update failed for user %s", jobs[job])
+                users_failed += 1
+
+    return {"users_started": user_count, "users_failed": users_failed}
+
+
 @celery_app.task(name="tasks.sync_amazon_monthly_transactions")
 def sync_amazon_monthly_transactions(country_filter=None):
-    with flask_app.app_context():
+    previous_month = date.today().replace(day=1) - timedelta(days=1)
+    return _run_amazon_updates(
+        _sync_amazon_monthly_transactions_for_user,
+        country_filter,
+        year=previous_month.year,
+        month=previous_month.month,
+    )
+
+
+def _sync_amazon_monthly_transactions_for_user(markets, *, year, month):
+    failed_markets = []
+    for market in markets:
+        user_id = market["user_id"]
+        marketplace_id = market["marketplace_id"]
         try:
-            today = date.today()
+            with flask_app.app_context():
+                result = sync_monthly_transactions_for_user(
+                    user_id=user_id,
+                    year=year,
+                    month=month,
+                    country=market["country"],
+                    marketplace_id=marketplace_id,
+                    # Deferred transactions also belong in the monthly P&L.
+                    transaction_status="all",
+                    db_url=db_url,
+                    db_url_aux=db_url1,
+                )
+                if not result.get("success"):
+                    raise RuntimeError("Monthly Amazon transaction sync failed")
+        except Exception:
+            logger.exception("Monthly Amazon sync failed for user %s in %s", user_id, marketplace_id)
+            failed_markets.append(marketplace_id)
 
-            if today.month == 1:
-                year = today.year - 1
-                month = 12
-            else:
-                year = today.year
-                month = today.month - 1
+    if failed_markets:
+        raise RuntimeError(f"Monthly Amazon sync failed in {', '.join(failed_markets)}")
 
-
-            users = get_users_for_monthly_amazon_sync()
-            processed = set()
-
-            for user in users:
-                try:
-                    user_id = user["user_id"]
-                    country = (user.get("country") or "").strip().lower()
-                    if country_filter and country != country_filter.lower():
-                        continue
-                    marketplace_id = user.get("marketplace_id")
-
-                    dedupe_key = (user_id, marketplace_id)
-
-                    if dedupe_key in processed:
-                        continue
-
-                    processed.add(dedupe_key)
-
-
-                    result = sync_monthly_transactions_for_user(
-                        user_id=user_id,
-                        year=year,
-                        month=month,
-                        country=country,
-                        marketplace_id=marketplace_id,
-                        # Match the direct monthly route/UI fetch. For US,
-                        # filtering to RELEASED only misses deferred
-                        # transactions that still belong in the monthly P&L.
-                        transaction_status="all",
-                        transaction_type_filter=None,
-                        store_in_db=True,
-                        run_upload=True,
-                        db_url=db_url,
-                        db_url_aux=db_url1,
-                    )
-
-                    if not result.get("success"):
-                        raise Exception(f"Pipeline failed: {result}")
-
-
-                except Exception as e:
-                    db.session.rollback()
-                    continue
-
-        except Exception as e:
-            db.session.rollback()
-
-        finally:
-            db.session.remove()
 
 #---------------------------------------------  Celery Beat scheduled tasks for monthly forecast generation ---------------------------------------------------------#
 
@@ -604,172 +623,105 @@ def _make_internal_user_token(user_id, email=None):
 
 @celery_app.task(name="tasks.refresh_dashboard_daily")
 def refresh_dashboard_daily(country_filter=None):
-    """
-    Daily backend refresh, same purpose as Refresh button.
-    Runs country-wise and stores dashboard cache in public.live_data.
-    """
-    with flask_app.app_context():
+    """Refresh dashboards for all eligible users in the same batch."""
+    base_url = os.getenv("BACKEND_BASE_URL") or os.getenv("API_BASE_URL")
+    if not base_url:
+        raise RuntimeError("Set BACKEND_BASE_URL or API_BASE_URL to run the dashboard refresh")
+    return _run_amazon_updates(_refresh_dashboard_for_user, country_filter, base_url=base_url.rstrip("/"))
+
+
+def _refresh_dashboard_for_user(markets, *, base_url):
+    user_id = markets[0]["user_id"]
+    token = _make_internal_user_token(user_id, markets[0]["email"])
+    headers = {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {token}",
+    }
+
+    failed_markets = []
+    for market in markets:
+        country = market["country"]
+        marketplace_id = market["marketplace_id"]
         try:
-            base_url = os.getenv("BACKEND_BASE_URL") or os.getenv("API_BASE_URL")
+            _refresh_dashboard_market(base_url, headers, country, marketplace_id)
+        except Exception:
+            logger.exception("Dashboard refresh failed for user %s in %s", user_id, marketplace_id)
+            failed_markets.append(marketplace_id)
 
-            if not base_url:
-                return
-
-            base_url = base_url.rstrip("/")
-
-            users = get_users_for_monthly_amazon_sync()
-            processed = set()
-
-            for user in users:
-                try:
-                    user_id = user["user_id"]
-                    email = user.get("email")
-                    country = (user.get("country") or "").strip().lower()
-                    marketplace_id = user.get("marketplace_id")
-
-                    if country_filter and country != country_filter.lower():
-                        continue
-
-                    if country not in ("uk", "us"):
-                        continue
-
-                    dedupe_key = (user_id, country, marketplace_id)
-                    if dedupe_key in processed:
-                        continue
-
-                    processed.add(dedupe_key)
-
-                    token = _make_internal_user_token(user_id, email)
-
-                    headers = {
-                        "Accept": "application/json",
-                        "Content-Type": "application/json",
-                        "Authorization": f"Bearer {token}",
-                    }
+    if failed_markets:
+        raise RuntimeError(f"Dashboard refresh failed in {', '.join(failed_markets)}")
 
 
-                    today = date.today()
-                    month_name = today.strftime("%B").lower()
+def _refresh_dashboard_market(base_url, headers, country, marketplace_id):
+    today = date.today()
+    mtd_params = {
+        "country": country,
+        "marketplace_id": marketplace_id,
+        "store_in_db": "true",
+        "format": "json",
+    }
+    res = requests.get(
+        f"{base_url}/amazon_api/finances/mtd_transactions?{urlencode(mtd_params)}",
+        headers=headers,
+        timeout=900,
+    )
+    mtd_payload = _safe_json_response(res) if res.ok else None
 
-                    mtd_payload = None
-                    live_bi_payload = None
-                    last30_bi_payload = None
-                    ads_payload = None
+    live_bi_params = {
+        "countryName": country,
+        "ranged": "MTD",
+        "month": today.strftime("%B").lower(),
+        "year": str(today.year),
+        "generate_ai_insights": "false",
+        "start_day": "1",
+        "end_day": str(today.day),
+    }
+    res = requests.get(
+        f"{base_url}/live_mtd_bi?{urlencode(live_bi_params)}",
+        headers=headers,
+        timeout=900,
+    )
+    live_bi_payload = _safe_json_response(res) if res.ok else None
 
-                    # 1) Amazon MTD transactions
-                    params = {
-                        "country": country,
-                        "marketplace_id": marketplace_id,
-                        "store_in_db": "true",
-                        "format": "json",
-                    }
+    ads_body = {
+        "month": today.month,
+        "year": today.year,
+        "country": country.upper(),
+        "include": ["SP", "SD", "SB"],
+    }
+    res = requests.post(
+        f"{base_url}/api/ads/monthly_sp_sd_to_db",
+        headers=headers,
+        json=ads_body,
+        timeout=900,
+    )
+    ads_payload = _safe_json_response(res) if res.ok else None
 
-                    res = requests.get(
-                        f"{base_url}/amazon_api/finances/mtd_transactions?{urlencode(params)}",
-                        headers=headers,
-                        timeout=900,
-                    )
+    # Refresh the last 30 days after Ads data updates.
+    last30_params = {"countryName": country, "as_of": today.isoformat()}
+    res = requests.get(
+        f"{base_url}/live_last_30_days?{urlencode(last30_params)}",
+        headers=headers,
+        timeout=900,
+    )
+    last30_bi_payload = _safe_json_response(res) if res.ok else None
 
-                    if not res.ok:
-                        pass
-                    else:
-                        mtd_payload = _safe_json_response(res)
+    if not mtd_payload or not live_bi_payload:
+        raise RuntimeError("Required dashboard data missing")
 
-                    # 2) Live MTD BI
-                    live_bi_params = {
-                        "countryName": country,
-                        "ranged": "MTD",
-                        "month": month_name,
-                        "year": str(today.year),
-                        "generate_ai_insights": "false",
-                        "start_day": "1",
-                        "end_day": str(today.day),
-                    }
+    if not _post_live_dashboard_cache(
+        base_url=base_url,
+        headers=headers,
+        country=country,
+        today=today,
+        mtd_payload=mtd_payload,
+        live_bi_payload=live_bi_payload,
+        last30_bi_payload=last30_bi_payload,
+        ads_payload=ads_payload,
+    ):
+        raise RuntimeError("Dashboard cache save failed")
 
-                    res = requests.get(
-                        f"{base_url}/live_mtd_bi?{urlencode(live_bi_params)}",
-                        headers=headers,
-                        timeout=900,
-                    )
-
-                    if not res.ok:
-                        pass
-                    else:
-                        live_bi_payload = _safe_json_response(res)
-
-                    # 3) Ads monthly SP/SD/SB DB refresh
-                    include = ["SP", "SD", "SB"]
-
-                    ads_body = {
-                        "month": today.month,
-                        "year": today.year,
-                        "country": country.upper(),
-                        "include": include,
-                    }
-
-                    res = requests.post(
-                        f"{base_url}/api/ads/monthly_sp_sd_to_db",
-                        headers=headers,
-                        json=ads_body,
-                        timeout=900,
-                    )
-
-                    if not res.ok:
-                        pass
-                    else:
-                        ads_payload = _safe_json_response(res)
-
-                    # 3b) Refresh and cache Last 30 days after Ads data updates.
-                    last30_params = {
-                        "countryName": country,
-                        "as_of": today.isoformat(),
-                    }
-                    res = requests.get(
-                        f"{base_url}/live_last_30_days?{urlencode(last30_params)}",
-                        headers=headers,
-                        timeout=900,
-                    )
-                    if not res.ok:
-                        pass
-                    else:
-                        last30_bi_payload = _safe_json_response(res)
-
-                    # 4) Save refreshed dashboard cache into public.live_data
-                    if not mtd_payload or not live_bi_payload:
-                        raise RuntimeError(
-                            f"Required dashboard data missing: "
-                            f"user_id={user_id}, country={country}"
-                        )
-
-                    save_result = _post_live_dashboard_cache(
-                        base_url=base_url,
-                        headers=headers,
-                        user_id=user_id,
-                        country=country,
-                        mtd_payload=mtd_payload,
-                        live_bi_payload=live_bi_payload,
-                        last30_bi_payload=last30_bi_payload,
-                        ads_payload=ads_payload,
-                    )
-
-                    if not save_result or not save_result.get("success"):
-                        raise RuntimeError(
-                            f"Dashboard cache save failed: "
-                            f"user_id={user_id}, country={country}, "
-                            f"result={save_result}"
-                        )
-
-
-                except Exception as e:
-                    db.session.rollback()
-                    continue
-
-        except Exception as e:
-            db.session.rollback()
-
-        finally:
-            db.session.remove()
-            
 
 def _country_dashboard_meta(country: str):
     country = (country or "").strip().lower()
@@ -802,14 +754,13 @@ def _post_live_dashboard_cache(
     *,
     base_url: str,
     headers: dict,
-    user_id: int,
     country: str,
+    today: date,
     mtd_payload: dict | None,
     live_bi_payload: dict | None,
     last30_bi_payload: dict | None,
     ads_payload: dict | None,
 ):
-    today = date.today()
     meta = _country_dashboard_meta(country)
 
     saved_at_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
