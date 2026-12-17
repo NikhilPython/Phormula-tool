@@ -69,7 +69,8 @@ const modalSheetStyles = StyleSheet.create({
   overlay: { flex: 1, justifyContent: "flex-end" },
   backdrop: { backgroundColor: "rgba(15, 23, 42, 0.42)" },
   content: { flex: 1, backgroundColor: "white" },
-  bottom: { flex: 0, width: "100%", maxHeight: "90%", borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingBottom: 16, overflow: "hidden" },
+  bottom: { flex: 0, width: "100%", maxHeight: "90%", borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingBottom: 8, overflow: "hidden" },
+  compactBody: { paddingBottom: 8 },
   handleWrap: { alignItems: "center", paddingTop: 10, paddingBottom: 6 },
   handle: { width: 42, height: 4, borderRadius: 3, backgroundColor: "#C7CDD4" },
 });
@@ -227,9 +228,15 @@ export default function ActionItems({ token, country, month, year, previewMode =
           <View style={modalSheetStyles.handleWrap}><View style={modalSheetStyles.handle} /></View>
           <View style={s.modalHead}>
             <Text style={s.modalTitle}>{dialog === "create" ? "New Action Item" : dialog === "assign" ? selectedAssignment ? "Reassign Action Item" : "Assign Action Item" : selected?.title || "Action Details"}</Text>
+            {dialog === "details" && selectedAssignment ? (() => {
+              const item = selectedAssignment.item;
+              const badgeStyle = item.category === "Custom" ? priorityStyles.custom : item.priority === "Critical" ? priorityStyles.critical : item.priority === "High" ? priorityStyles.high : item.priority === "Medium" ? priorityStyles.medium : item.priority === "Opportunity" ? priorityStyles.opportunity : priorityStyles.custom;
+              const textStyle = item.category === "Custom" ? priorityStyles.customText : item.priority === "Critical" ? priorityStyles.criticalText : item.priority === "High" ? priorityStyles.highText : item.priority === "Medium" ? priorityStyles.mediumText : item.priority === "Opportunity" ? priorityStyles.opportunityText : priorityStyles.customText;
+              return <View style={[priorityStyles.badge, badgeStyle]}><Text style={textStyle}>{item.category === "Custom" ? "Custom" : item.priority || "Custom"}</Text></View>;
+            })() : null}
           </View>
         </Animated.View></PanGestureHandler>
-        <ScrollView contentContainerStyle={s.modalBody} keyboardShouldPersistTaps="handled">
+        <ScrollView contentContainerStyle={[s.modalBody, dialog === "details" && modalSheetStyles.compactBody]} keyboardShouldPersistTaps="handled">
           {(dialog === "create" || dialog === "assign") ? <>
             {selected ? <><View style={modalStatusStyles.row}><Text style={[s.title,modalStatusStyles.title]}>{selected.title}</Text>{(() => { const currentStatus = selectedAssignment?.status || "Pending"; const statusStyle = currentStatus === "Pending" ? modalStatusStyles.pending : currentStatus === "Action Taken" ? modalStatusStyles.taken : modalStatusStyles.resolved; const statusTextStyle = currentStatus === "Pending" ? modalStatusStyles.pendingText : currentStatus === "Action Taken" ? modalStatusStyles.takenText : modalStatusStyles.resolvedText; return <View style={[modalStatusStyles.badge,statusStyle]}><Text style={statusTextStyle}>{currentStatus}</Text></View>; })()}</View><Text style={s.reason}>{selected.reason}</Text></> : <>
               <Text style={s.label}>Title</Text><TextInput value={title} onChangeText={setTitle} maxLength={120} style={s.input} placeholder="Action title" />

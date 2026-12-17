@@ -16,6 +16,33 @@ type NotificationAssignment = Assignment & {
   unread_comment?: { id: string; at: string; author_name: string; preview: string; count: number } | null;
 };
 
+const PRIORITY_COLORS: Record<
+  string,
+  { text: string; background: string }
+> = {
+  Critical: {
+    text: "#B75A5A",
+    background: "#B75A5A26",
+  },
+  High: {
+    text: "#D97706",
+    background: "#ED9F5026",
+  },
+  Medium: {
+    text: "#ED9F50",
+    background: "#FEF3C7",
+  },
+  Opportunity: {
+    text: "#77BCDA",
+    background: "#77BCDA26",
+  },
+};
+
+const DEFAULT_PRIORITY_COLOR = {
+  text: COLORS.green,
+  background: "#EAF4EF",
+};
+
 export default function NotificationCenter({ visible, country, previewMode = false, onClose, onCountChange, onActionItemOpen }: { visible: boolean; country: string; previewMode?: boolean; onClose: () => void; onCountChange: (count: number) => void; onActionItemOpen?: (target: ActionItemNavigationTarget) => void }) {
   const { token } = useAuth();
   const { height: viewportHeight } = useWindowDimensions();
@@ -119,63 +146,103 @@ export default function NotificationCenter({ visible, country, previewMode = fal
 
   return <Modal visible={visible} transparent animationType="none" presentationStyle="overFullScreen" statusBarTranslucent navigationBarTranslucent onRequestClose={() => dismiss()}>
     <GestureHandlerRootView style={{ flex: 1 }}>
-    <View style={styles.scrim}>
-      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.backdrop, { opacity: backdropOpacity }]} />
-      <Pressable style={StyleSheet.absoluteFill} onPress={() => dismiss()} accessibilityLabel="Close notifications" />
-      <Animated.View style={[styles.sheet, { transform: [{ translateY: sheetTranslateY }] }]}>
-        <PanGestureHandler enabled activeOffsetY={8} failOffsetX={[-30, 30]} onGestureEvent={sheetDragEvent} onHandlerStateChange={handleSheetGestureState}>
-        <Animated.View>
-        <View style={styles.handleWrap}><View style={styles.handle} /></View>
-        <View style={styles.header}>
-          <View><Text style={styles.heading}>Notifications</Text></View>
-          {/* <View style={styles.headerActions}>
+      <View style={styles.scrim}>
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.backdrop, { opacity: backdropOpacity }]} />
+        <Pressable style={StyleSheet.absoluteFill} onPress={() => dismiss()} accessibilityLabel="Close notifications" />
+        <Animated.View style={[styles.sheet, { transform: [{ translateY: sheetTranslateY }] }]}>
+          <PanGestureHandler enabled activeOffsetY={8} failOffsetX={[-30, 30]} onGestureEvent={sheetDragEvent} onHandlerStateChange={handleSheetGestureState}>
+            <Animated.View>
+              <View style={styles.handleWrap}><View style={styles.handle} /></View>
+              <View style={styles.header}>
+                <View><Text style={styles.heading}>Notifications</Text></View>
+                {/* <View style={styles.headerActions}>
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Refresh notifications" onPress={() => void refresh()} style={styles.iconButton}><Ionicons name="refresh" size={20} color={COLORS.charcoal} /></TouchableOpacity>
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close notifications" onPress={() => dismiss()} style={styles.iconButton}><Ionicons name="close" size={22} color={COLORS.charcoal} /></TouchableOpacity>
           </View> */}
-        </View>
-        </Animated.View>
-        </PanGestureHandler>
-        {!previewMode && !!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
-        <ScrollView style={styles.notificationList} contentContainerStyle={initialLoading && !previewMode ? styles.loadingContent : styles.content}>
-          {!previewMode && initialLoading ? <Loader size={100} label="" /> : previewMode ? null : <>
-          {comments.length > 0 && <Text style={styles.section}>NEW COMMENTS</Text>}
-          {comments.map(row => <TouchableOpacity key={`comment-${row.id}`} style={styles.row} onPress={() => {
-            if (!row.unread_comment) return;
-            void markSeen(row, row.unread_comment.id);
-            dismiss(() => onActionItemOpen?.({ item: row.item, assignment: row, commentId: row.unread_comment?.id }));
-          }}>
-            <View style={styles.rowIcon}><Ionicons name="chatbubble-ellipses-outline" size={18} color={COLORS.green} /></View><View style={styles.rowText}>
-              <Text style={styles.kicker}>{row.unread_comment?.count === 1 ? "New comment" : `${row.unread_comment?.count} new comments`}</Text>
-              <Text style={styles.title}>{row.item.title}</Text><Text style={styles.body} numberOfLines={2}>{row.unread_comment?.author_name} · {row.unread_comment?.preview}</Text>
-            </View><Ionicons name="chevron-forward" size={17} color={COLORS.mutedText} />
-          </TouchableOpacity>)}
-          {assignments.length > 0 && <Text style={styles.section}>TEAM ASSIGNMENTS</Text>}
-          {assignments.map(row => <TouchableOpacity key={`assignment-${row.id}`} style={styles.row} onPress={() => {
-            void markSeen(row);
-            dismiss(() => onActionItemOpen?.({ item: row.item, assignment: row }));
-          }}>
-            <View style={styles.rowIcon}><Ionicons name="people-outline" size={18} color={COLORS.green} /></View><View style={styles.rowText}>
-              <View style={styles.assignmentTitleRow}>
-                <Text style={styles.title}>{row.item.title}</Text>
-                <View style={[styles.assignmentBadge, row.status === "Pending" ? styles.assignmentPending : row.status === "Action Taken" ? styles.assignmentTaken : styles.assignmentResolved]}>
-                  <Text style={[styles.assignmentBadgeText, row.status === "Pending" ? styles.assignmentPendingText : row.status === "Action Taken" ? styles.assignmentTakenText : styles.assignmentResolvedText]} numberOfLines={1}>Assigned to {row.member_name} · {row.status}</Text>
-                </View>
               </View>
-              <Text style={styles.body}>{row.country.toUpperCase()} · {row.month.slice(0, 1).toUpperCase()}{row.month.slice(1, 3).toLowerCase()}'{String(row.year).slice(-2)}</Text>
-            </View><Ionicons name="chevron-forward" size={17} color={COLORS.mutedText} />
-          </TouchableOpacity>)}
-          {items.length > 0 && <Text style={styles.section}>ACTION ITEMS</Text>}
-          {items.map(item => <TouchableOpacity key={`item-${item.id}`} style={styles.row} onPress={() => dismiss(() => onActionItemOpen?.({ item }))}>
-            <View style={styles.rowIcon}><Ionicons name="alert-circle-outline" size={19} color={item.priority === "Critical" ? COLORS.red : COLORS.green} /></View><View style={styles.rowText}>
-              <Text style={styles.kicker}>{item.status || item.priority || "Action item"}</Text><Text style={styles.title}>{item.title}</Text><Text style={styles.body} numberOfLines={2}>{item.reason}</Text>
-            </View>
-          </TouchableOpacity>)}
-          {!loading && !error && !comments.length && !assignments.length && !items.length && <Text style={styles.empty}>No notifications for this period.</Text>}
-          </>}
-        </ScrollView>
-        <TouchableOpacity accessibilityRole="button" style={styles.doneButton} onPress={() => dismiss()}><Text style={styles.doneText}>Done</Text></TouchableOpacity>
-      </Animated.View>
-    </View>
+            </Animated.View>
+          </PanGestureHandler>
+          {!previewMode && !!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+          <ScrollView style={styles.notificationList} contentContainerStyle={initialLoading && !previewMode ? styles.loadingContent : styles.content}>
+            {!previewMode && initialLoading ? <Loader size={100} label="" /> : previewMode ? null : <>
+              {comments.length > 0 && <Text style={styles.section}>NEW COMMENTS</Text>}
+              {comments.map(row => <TouchableOpacity key={`comment-${row.id}`} style={styles.row} onPress={() => {
+                if (!row.unread_comment) return;
+                void markSeen(row, row.unread_comment.id);
+                dismiss(() => onActionItemOpen?.({ item: row.item, assignment: row, commentId: row.unread_comment?.id }));
+              }}>
+                <View style={styles.rowIcon}><Ionicons name="chatbubble-ellipses-outline" size={18} color={COLORS.green} /></View><View style={styles.rowText}>
+                  <Text style={styles.kicker}>{row.unread_comment?.count === 1 ? "New comment" : `${row.unread_comment?.count} new comments`}</Text>
+                  <Text style={styles.title}>{row.item.title}</Text><Text style={styles.body} numberOfLines={2}>{row.unread_comment?.author_name} · {row.unread_comment?.preview}</Text>
+                </View><Ionicons name="chevron-forward" size={17} color={COLORS.mutedText} />
+              </TouchableOpacity>)}
+              {assignments.length > 0 && <Text style={styles.section}>TEAM ASSIGNMENTS</Text>}
+              {assignments.map(row => <TouchableOpacity key={`assignment-${row.id}`} style={styles.row} onPress={() => {
+                void markSeen(row);
+                dismiss(() => onActionItemOpen?.({ item: row.item, assignment: row }));
+              }}>
+                <View style={styles.rowIcon}><Ionicons name="people-outline" size={18} color={COLORS.green} /></View><View style={styles.rowText}>
+                  <View style={styles.assignmentTitleRow}>
+                    <Text style={styles.title}>{row.item.title}</Text>
+                    <View style={[styles.assignmentBadge, row.status === "Pending" ? styles.assignmentPending : row.status === "Action Taken" ? styles.assignmentTaken : styles.assignmentResolved]}>
+                      <Text style={[styles.assignmentBadgeText, row.status === "Pending" ? styles.assignmentPendingText : row.status === "Action Taken" ? styles.assignmentTakenText : styles.assignmentResolvedText]} numberOfLines={1}>Assigned to {row.member_name} · {row.status}</Text>
+                    </View>
+                  </View>
+                  <Text style={styles.body}>{row.country.toUpperCase()} · {row.month.slice(0, 1).toUpperCase()}{row.month.slice(1, 3).toLowerCase()}'{String(row.year).slice(-2)}</Text>
+                </View><Ionicons name="chevron-forward" size={17} color={COLORS.mutedText} />
+              </TouchableOpacity>)}
+              {items.length > 0 && <Text style={styles.section}>ACTION ITEMS</Text>}
+
+              {items.map(item => {
+                const priority = item.priority?.trim() || "";
+                const priorityColor =
+                  PRIORITY_COLORS[priority] || DEFAULT_PRIORITY_COLOR;
+
+                return (
+                  <TouchableOpacity
+                    key={`item-${item.id}`}
+                    style={styles.row}
+                    onPress={() => dismiss(() => onActionItemOpen?.({ item }))}
+                  >
+                    <View
+                      style={[
+                        styles.rowIcon,
+                        { backgroundColor: priorityColor.background },
+                      ]}
+                    >
+                      <Ionicons
+                        name="alert-circle-outline"
+                        size={19}
+                        color={priorityColor.text}
+                      />
+                    </View>
+
+                    <View style={styles.rowText}>
+                      <Text
+                        style={[
+                          styles.kicker,
+                          { color: priorityColor.text },
+                        ]}
+                      >
+                        {item.status || item.priority || "Action item"}
+                      </Text>
+
+                      <Text style={styles.title}>{item.title}</Text>
+
+                      <Text style={styles.body} numberOfLines={2}>
+                        {item.reason}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+
+              {!loading && !error && !comments.length && !assignments.length && !items.length && <Text style={styles.empty}>No notifications for this period.</Text>}
+            </>}
+          </ScrollView>
+          <TouchableOpacity accessibilityRole="button" style={styles.doneButton} onPress={() => dismiss()}><Text style={styles.doneText}>Done</Text></TouchableOpacity>
+        </Animated.View>
+      </View>
     </GestureHandlerRootView>
   </Modal>;
 }
