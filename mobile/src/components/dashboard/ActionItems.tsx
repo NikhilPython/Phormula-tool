@@ -78,6 +78,18 @@ const makeId = () => "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (ch
   return (character === "x" ? random : (random & 0x3) | 0x8).toString(16);
 });
 const textOf = (e: unknown) => e instanceof Error ? e.message : "Something went wrong. Please try again.";
+const COMMENT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function formatCommentTimestamp(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const day = date.getDate();
+  const month = COMMENT_MONTHS[date.getMonth()];
+  const year = String(date.getFullYear()).slice(-2);
+  const hour = date.getHours() % 12 || 12;
+  const minute = String(date.getMinutes()).padStart(2, "0");
+  const period = date.getHours() < 12 ? "am" : "pm";
+  return `${day} ${month} ${year}, ${hour}:${minute} ${period}`;
+}
 
 export default function ActionItems({ token, country, month, year, previewMode = false, pendingTarget, dashboardScrollRef, dashboardScrollOffsetRef, onTargetHandled }: { token: string | null; country: string; month: string; year: number; previewMode?: boolean; pendingTarget?: ActionItemNavigationTarget | null; dashboardScrollRef?: React.RefObject<React.ComponentRef<typeof ScrollView> | null>; dashboardScrollOffsetRef?: React.MutableRefObject<number>; onTargetHandled?: () => void }) {
   const { user } = useAuth();
@@ -239,7 +251,7 @@ export default function ActionItems({ token, country, month, year, previewMode =
                   <View style={threadStyles.systemBadge}><Text style={threadStyles.systemText}>{label}</Text></View>
                 </View>;
               }
-              const date = new Date(event.at).toLocaleString();
+              const date = formatCommentTimestamp(event.at);
               return <View key={key} style={[threadStyles.commentRow, event.is_mine && threadStyles.ownRow]}>
                 <View style={[threadStyles.commentBubble, event.is_mine && threadStyles.ownBubble]}>
                   <View style={threadStyles.commentMeta}>
