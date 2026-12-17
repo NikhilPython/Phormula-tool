@@ -19,14 +19,15 @@ import { COLORS } from "../../constants/colors";
 
 export default function ForgotPasswordScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ email?: string }>();
+  const params = useLocalSearchParams<{ email?: string; codeSent?: string; from?: string }>();
+  const fromAccountSettings = params.from === "account-settings";
   const [email, setEmail] = useState(String(params.email || ""));
   const [otp, setOtp] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [codeSent, setCodeSent] = useState(false);
+  const [codeSent, setCodeSent] = useState(params.codeSent === "1");
   const [submitting, setSubmitting] = useState(false);
   const otpInputs = useRef<Array<React.ElementRef<typeof NativeTextInput> | null>>([]);
 
@@ -108,7 +109,7 @@ export default function ForgotPasswordScreen() {
       Alert.alert(
         "Password updated",
         result?.message || "You can now sign in with your new password.",
-        [{ text: "Go to Sign In", onPress: () => router.replace("/(auth)/signin") }],
+        [{ text: fromAccountSettings ? "Back to Account Settings" : "Go to Sign In", onPress: () => fromAccountSettings ? router.back() : router.replace("/(auth)/signin") }],
       );
       setOtp("");
       setPassword("");
