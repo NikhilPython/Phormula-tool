@@ -42,11 +42,14 @@ function CustomTabBar({ state }: any) {
   const { visible, setVisible } = useBottomTabBarVisibility();
   const translateY = useRef(new Animated.Value(0)).current;
   const visibleRoutes = state.routes;
+  const isAccountScreen = visibleRoutes[state.index]?.name === "account";
 
   useEffect(() => {
     Animated.spring(translateY, { toValue: visible ? 0 : 100, useNativeDriver: true, speed: 20, bounciness: 0 }).start();
   }, [translateY, visible]);
   useEffect(() => { setVisible(true); }, [setVisible, state.index]);
+
+  if (isAccountScreen) return null;
 
   return (
     <Animated.View
