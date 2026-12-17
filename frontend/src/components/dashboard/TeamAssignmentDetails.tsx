@@ -6,7 +6,7 @@ import { Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode }
 import { useTeamAssignments } from "@/components/context/TeamAssignmentsContext";
 import { Modal } from "@/components/ui/modal";
 import {
-  assignedActionDestination, assignmentRequest, assignmentStatusStyle, formatAssignmentDate,
+  actionItemDestination, assignmentRequest, assignmentStatusStyle, formatAssignmentDate,
   getAssignmentId, updateMemberAssignment, type AssignmentEvent, type TeamAssignment,
 } from "@/lib/dashboard/teamAssignments";
 import AssignActionItemDialog from "./AssignActionItemDialog";
@@ -183,6 +183,8 @@ function AssignmentDetails({ row, onReassign }: { row: TeamAssignment; onReassig
   const [feedback, setFeedback] = useState("");
   const ownAssignment = role === "member" && row.can_act;
   const custom = row.item.category === "Custom";
+  const actionHref = !custom && row.status !== "Resolved" && (role === "owner" || ownAssignment)
+    ? actionItemDestination(row.item, row) : null;
   const unseenId = ownAssignment && !row.seen_at ? row.id : null;
 
   useEffect(() => {
@@ -242,7 +244,7 @@ function AssignmentDetails({ row, onReassign }: { row: TeamAssignment; onReassig
       {feedback && <p role="status" className="mb-2 text-sm text-slate-700 dark:text-slate-200">{feedback}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         <button type="button" onClick={closeAssignment} className="rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-600">Close</button>
-        {!custom && row.status !== "Resolved" && (role === "owner" || ownAssignment) && <Link href={assignedActionDestination(row.item, row)} onClick={closeAssignment} className="rounded-lg border border-[#AFC9C3] px-3 py-2 text-sm font-semibold text-[#087D68] dark:text-[#8ED6C5]">
+        {actionHref && <Link href={actionHref} onClick={closeAssignment} className="rounded-lg border border-[#AFC9C3] px-3 py-2 text-sm font-semibold text-[#087D68] dark:text-[#8ED6C5]">
           {row.item.action}
         </Link>}
         {row.can_reassign && row.status !== "Resolved" && (

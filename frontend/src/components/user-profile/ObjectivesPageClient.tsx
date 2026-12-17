@@ -14,6 +14,7 @@ import type { PlatformId } from "@/lib/utils/platforms";
 import SegmentedToggle from "../ui/SegmentedToggle";
 import WorkspaceSetupOnboarding from "@/components/user-profile/WorkspaceSetupOnboarding";
 import BusinessOverviewInfoCard from "./BusinessOverviewInfoCard";
+import ActionDiagnosisPanel from "@/components/dashboard/ActionDiagnosisPanel";
 import ActionItemThresholdFields, { parseThresholdDraft, toThresholdDraft, type ThresholdDraft } from "./ActionItemThresholdFields";
 import { useHeaderNotifications } from "@/components/context/NotificationContext";
 import { DEFAULT_ACTION_THRESHOLDS, normalizeActionThresholdMarket, requestActionThresholds } from "@/lib/dashboard/actionThresholds";
@@ -1068,6 +1069,7 @@ export default function ObjectivesPageClient({
   const pathname = usePathname();
   const token = useSelector((state: any) => state.auth?.token);
 
+  const { items: notificationItems } = useHeaderNotifications();
   const isPreviewMode = month === "NA" || year === "NA";
 
   const [activeTab, setActiveTab] = useState<SummaryTab>("business_summary");
@@ -2402,6 +2404,12 @@ export default function ObjectivesPageClient({
     }
   };
 
+  const actionItemId = searchParams.get("actionItem") ?? "";
+  const showNewSkuOverview = !isPreviewMode && activeTab === "settings_configuration" && actionItemId.startsWith("new-skus-");
+  const newSkuAction = showNewSkuOverview ? notificationItems.find((item) => item.id === actionItemId) : undefined;
+  const linkedSkus = Array.from(new Set((searchParams.get("skus") ?? "").split(",").map((sku) => sku.trim()).filter(Boolean)));
+  const newSkus = newSkuAction?.affected_skus ?? linkedSkus;
+
   const objectivesViewProps: ObjectivesViewProps = {
     countries: visibleObjectiveCountries,
     getObjective: (countryValue) =>
@@ -2454,6 +2462,19 @@ export default function ObjectivesPageClient({
         buttonText="Complete Setup"
         onAction={handleConnectAmazonPreview}
       >
+
+        {showNewSkuOverview && (
+          <ActionDiagnosisPanel
+            title={newSkuAction?.title ?? "New SKUs need details"}
+            description={newSkuAction?.reason ?? "Review these SKUs in Product & Inventory Controls."}
+            metrics={newSkuAction?.metrics ?? (newSkus.length ? [{ label: "New SKUs", value: newSkus.length.toLocaleString() }] : [])}
+            whyItMatters="Product names and landing costs are used to identify inventory and calculate product margins."
+            recommendedAction="Open the SKU sheet in Product & Inventory Controls, fill in the product name and landing cost for the affected SKUs, and upload the updated sheet."
+            triggerRule="An Amazon SKU has stock and needs product details in the SKU sheet."
+            riskTitle="Affected SKUs"
+            riskItems={newSkus.map((sku) => ({ name: sku, detail: "Review details" }))}
+          />
+        )}
 
         {activeTab === "settings_configuration" && (
           <div className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 ">

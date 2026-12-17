@@ -96,22 +96,41 @@ export function isAssignmentVisibleInDashboard(assignment: TeamAssignment, scope
   return isAssignmentInScope(assignment, scope);
 }
 
-export function addCm2ThresholdParam(params: URLSearchParams, item: DashboardActionItem) {
+export function actionItemDestination(item: DashboardActionItem, scope: AssignmentScope) {
+  const country = encodeURIComponent(scope.country);
+  const month = encodeURIComponent(scope.month.charAt(0).toUpperCase() + scope.month.slice(1).toLowerCase());
+  const route = [country, month, encodeURIComponent(scope.year)].join("/");
+  const origin = "https://dashboard.invalid";
+  const explicit = item.actionHref?.startsWith("/") && !item.actionHref.startsWith("//")
+    ? new URL(item.actionHref, origin)
+    : null;
+  let destination = explicit?.origin === origin ? explicit : null;
+
+  if (!destination) {
+    if (!country || !month || !scope.year) return null;
+    if (item.id === "dispatch-required") {
+      destination = new URL("/inventory-forecast/" + route + "#dispatch", origin);
+    } else if (item.id === "fee-variance" || item.id === "referral-fee-variance") {
+      destination = new URL("/expense-reconciliation/" + route, origin);
+    } else if (item.id.startsWith("new-skus-")) {
+      destination = new URL("/objectives-targets/" + route + "?tab=settings_configuration", origin);
+    } else if (item.category === "Inventory & Dispatch") {
+      destination = new URL("/live-dashboard/" + route + "#inventory-insights", origin);
+    } else if (item.category !== "Custom") {
+      destination = new URL("/live-dashboard/" + route + "#pnl-mtd", origin);
+    } else {
+      return null;
+    }
+  }
+
+  const params = destination.searchParams;
+  params.set("actionItem", item.id);
   if (item.id === CM2_MARGIN_ACTION_ID) {
     params.set("cm2MarginThreshold", String(getCm2MarginThreshold(item.triggerThresholds?.[item.id])));
   }
-}
-
-export function assignedActionDestination(item: DashboardActionItem, scope: AssignmentScope) {
-  if (item.actionHref?.startsWith("/") && !item.actionHref.startsWith("//")) return item.actionHref;
-  const country = encodeURIComponent(scope.country);
-  const month = encodeURIComponent(scope.month.charAt(0).toUpperCase() + scope.month.slice(1).toLowerCase());
-  const route = `${country}/${month}/${encodeURIComponent(scope.year)}`;
-  const params = new URLSearchParams({ actionItem: item.id });
-  addCm2ThresholdParam(params, item);
-  if (item.affected_skus?.length) params.set("skus", Array.from(new Set(item.affected_skus)).join(","));
-  if (item.affected_products?.length) params.set("products", Array.from(new Set(item.affected_products)).join("|"));
-  if (item.id === "dispatch-required") return `/inventory-forecast/${route}?${params}#dispatch`;
-  const section = item.category === "Inventory & Dispatch" ? "inventory-insights" : "pnl-mtd";
-  return `/live-dashboard/${route}?${params}#${section}`;
+  const skus = Array.from(new Set(item.affected_skus?.map((sku) => sku.trim()).filter(Boolean)));
+  const products = Array.from(new Set(item.affected_products?.map((product) => product.trim()).filter(Boolean)));
+  if (skus.length) params.set("skus", skus.join(","));
+  if (products.length) params.set("products", products.join("|"));
+  return destination.pathname + destination.search + destination.hash;
 }

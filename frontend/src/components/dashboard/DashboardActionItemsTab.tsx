@@ -8,7 +8,7 @@ import Loader from "@/components/loader/Loader";
 import PageBreadcrumb from "../common/PageBreadCrumb";
 import type { ActionStatus } from "@/lib/dashboard/actionLifecycle";
 import { useTeamAssignments } from "@/components/context/TeamAssignmentsContext";
-import { addCm2ThresholdParam, assignmentStatusStyle, formatAssignmentDate, isAssignmentVisibleInDashboard, matchesAssignment, updateMemberAssignment, type AssignmentScope, type TeamAssignment } from "@/lib/dashboard/teamAssignments";
+import { actionItemDestination, assignmentStatusStyle, formatAssignmentDate, isAssignmentVisibleInDashboard, matchesAssignment, updateMemberAssignment, type AssignmentScope, type TeamAssignment } from "@/lib/dashboard/teamAssignments";
 import AssignActionItemDialog from "./AssignActionItemDialog";
 import { actionItemPriorityStyles } from "./actionItemPriorityStyles";
 
@@ -1663,69 +1663,7 @@ function ActionItemsView({
   const month = getRouteParam(params?.month as string | string[] | undefined);
   const year = getRouteParam(params?.year as string | string[] | undefined);
 
-  const getActionHref = (item: DashboardActionItem) => {
-    // Explicit item destinations take precedence over category fallbacks.
-    // Referral Fees uses this to open Expense Reconciliation.
-    if (item.actionHref) return item.actionHref;
-
-    if (!countryName || !month || !year) return null;
-
-    const countryPath = encodeURIComponent(countryName);
-    const monthPath = encodeURIComponent(month);
-    const yearPath = encodeURIComponent(year);
-
-    const actionSearch = new URLSearchParams();
-    actionSearch.set("actionItem", item.id);
-    addCm2ThresholdParam(actionSearch, item);
-
-    const affectedSkus = Array.from(
-      new Set(
-        (item.affected_skus || [])
-          .map((sku) => String(sku || "").trim())
-          .filter(Boolean)
-      )
-    );
-
-    if (affectedSkus.length > 0) {
-      actionSearch.set("skus", affectedSkus.join(","));
-    }
-
-    // Global P&L rows are grouped by product_name and have a blank SKU.
-    // Send product names separately so the focused table can match them safely.
-    const affectedProducts = Array.from(
-      new Set(
-        (item.affected_products || [])
-          .map((product) => String(product || "").trim())
-          .filter(Boolean)
-      )
-    );
-
-    if (affectedProducts.length > 0) {
-      actionSearch.set("products", affectedProducts.join("|"));
-    }
-
-    const actionQuery = actionSearch.toString();
-    const querySuffix = actionQuery ? `?${actionQuery}` : "";
-
-    // Dispatch opens Dispatch Planning and filters the dispatch product table.
-    if (item.id === "dispatch-required") {
-      return `/inventory-forecast/${countryPath}/${monthPath}/${yearPath}${querySuffix}#dispatch`;
-    }
-
-    // All other inventory actions open Inventory Insights and filter only the
-    // Ageing / Current Inventory table. Inventory cards/charts stay untouched.
-    if (item.category === "Inventory & Dispatch") {
-      return `/live-dashboard/${countryPath}/${monthPath}/${yearPath}${querySuffix}#inventory-insights`;
-    }
-
-    // Returns, Ads and Finance actions (including Negative CM2 / Promotions)
-    // open P&L and filter only the productwise table. Dashboard cards stay intact.
-    if (["Returns", "Ads", "Finance"].includes(item.category)) {
-      return `/live-dashboard/${countryPath}/${monthPath}/${yearPath}${querySuffix}#pnl-mtd`;
-    }
-
-    return null;
-  };
+  const getActionHref = (item: DashboardActionItem) => actionItemDestination(item, { country: countryName, month, year });
 
   const handleActionClick = (item: DashboardActionItem) => {
     const href = getActionHref(item);

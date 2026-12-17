@@ -12,6 +12,10 @@ import DownloadIconButton from "@/components/ui/button/DownloadIconButton";
 
 import GroupedCollapsibleTable from "@/components/ui/table/GroupedCollapsibleTable";
 import ActionDiagnosisPanel from "@/components/dashboard/ActionDiagnosisPanel";
+import type { DashboardActionItem } from "@/components/dashboard/DashboardActionItemsTab";
+import { useTeamAssignments } from "@/components/context/TeamAssignmentsContext";
+import { getPnlActionDiagnosis } from "@/lib/dashboard/pnlActionDiagnosis";
+import { isAssignmentInScope, type AssignmentScope } from "@/lib/dashboard/teamAssignments";
 
 import { fmtInt } from "@/lib/dashboard/format";
 import { CM2_MARGIN_ACTION_ID, getCm2MarginThreshold } from "@/lib/dashboard/actionThresholds";
@@ -28,7 +32,11 @@ import Loader from "@/components/loader/Loader";
 
 
 
-type DashboardProductwisePnlSectionProps = Record<string, any>;
+type DashboardProductwisePnlSectionProps = Record<string, any> & {
+    actionItems: DashboardActionItem[];
+    actionItemsLoading: boolean;
+    assignmentScope?: AssignmentScope;
+};
 
 type DashboardColumnPlacement = {
     anchor: string;
@@ -185,6 +193,9 @@ const firstActionNumber = (row: any, keys: string[]) => {
 
 
 export default function DashboardProductwisePnlSection({
+    actionItems,
+    actionItemsLoading,
+    assignmentScope,
     currencySymbol,
     adsLoading,
     showAllMtdProductwiseRows,
@@ -517,6 +528,12 @@ export default function DashboardProductwisePnlSection({
     };
 
     const actionItemId = String(searchParams.get("actionItem") || "").trim();
+    const { assignments } = useTeamAssignments();
+    const selectedAction = actionItems.find((item) => item.id === actionItemId) ?? (assignmentScope
+        ? assignments.find((assignment) => assignment.item.id === actionItemId && isAssignmentInScope(assignment, assignmentScope))?.item
+        : undefined);
+    const pnlAlertDiagnosis = shouldShowDummyUi ? null : getPnlActionDiagnosis(actionItemId, selectedAction, actionItemsLoading);
+    const isFocusedAction = Boolean(pnlAlertDiagnosis);
     const cm2MarginThreshold = getCm2MarginThreshold(searchParams.get("cm2MarginThreshold"));
 
     const actionFilterSkus = React.useMemo(
@@ -580,7 +597,7 @@ export default function DashboardProductwisePnlSection({
 
 
     React.useEffect(() => {
-        if (!isActionSkuFilterActive || typeof window === "undefined") return;
+        if (!isFocusedAction || typeof window === "undefined") return;
 
         let raf1 = 0;
         let raf2 = 0;
@@ -668,7 +685,7 @@ export default function DashboardProductwisePnlSection({
             window.cancelAnimationFrame(raf2);
             timers.forEach((timer) => window.clearTimeout(timer));
         };
-    }, [isActionSkuFilterActive, actionItemId, actionFilterSkus, actionFilterProducts]);
+    }, [isFocusedAction, actionItemId, actionFilterSkus, actionFilterProducts]);
 
     const actionFilteredProductwiseRows = React.useMemo(() => {
         // Normal P&L view:
@@ -2251,7 +2268,7 @@ export default function DashboardProductwisePnlSection({
                 </div>
             )}
 
-            {isActionSkuFilterActive && (
+            {isFocusedAction && (
 
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D9E7E2] bg-white px-3 py-2 shadow-xl">
 
@@ -2341,7 +2358,7 @@ export default function DashboardProductwisePnlSection({
 
                             <span className="truncate max-w-[180px]">
 
-                                {ACTION_FILTER_LABELS[actionItemId] || "Action Item"}
+                                {ACTION_FILTER_LABELS[actionItemId] ?? pnlAlertDiagnosis?.label ?? "Action Item"}
 
                             </span>
 
@@ -2373,13 +2390,11 @@ export default function DashboardProductwisePnlSection({
 
                         {/* Product count text */}
 
-                        <span className="text-[11px] font-medium text-[#7B918B]">
-
-                            {actionFilteredProductwiseRows.length} matching product
-
-                            {actionFilteredProductwiseRows.length === 1 ? "" : "s"}
-
-                        </span>
+                        {isActionSkuFilterActive && (
+                            <span className="text-[11px] font-medium text-[#7B918B]">
+                                {actionFilteredProductwiseRows.length} matching product{actionFilteredProductwiseRows.length === 1 ? "" : "s"}
+                            </span>
+                        )}
 
                     </div>
 
@@ -2445,6 +2460,8 @@ export default function DashboardProductwisePnlSection({
                     evidenceNote="Calculated from the affected product rows shown below; no portfolio totals are recalculated for this focused view."
                 />
             )}
+
+            {!actionDiagnosis && pnlAlertDiagnosis && <ActionDiagnosisPanel {...pnlAlertDiagnosis.overview} />}
 
             {!shouldShowDummyUi && loading && monthlySkuwiseRows.length === 0 ? (
 

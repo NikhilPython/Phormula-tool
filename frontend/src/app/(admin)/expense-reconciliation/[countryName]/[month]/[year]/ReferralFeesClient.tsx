@@ -283,8 +283,7 @@ const fmtInteger = (n: number): string =>
     })
     : "-";
 
-const getLastCompletedMonth = () => {
-  const now = new Date();
+const getLastCompletedMonth = (now = new Date()) => {
   const lastCompleted = new Date(now.getFullYear(), now.getMonth() - 1, 1);
 
   return {
@@ -2000,15 +1999,23 @@ export default function ReferralFeesDashboard(): JSX.Element {
   const routeMonth = (routeParams?.month as string | undefined) ?? "";
   const routeYear = (routeParams?.year as string | undefined) ?? "";
 
-  const [month, setMonth] = useState<string>(() => {
-    return getLastCompletedMonth().month;
-  });
+  const actionItemId = searchParams.get("actionItem");
+  const feeAlertPeriod = useMemo(() => {
+    const monthIndex = drawerMonthIndex[routeMonth.toLowerCase()];
+    if (actionItemId !== "fee-variance" || !Number.isInteger(monthIndex) || !/^\d{4}$/.test(routeYear)) return null;
+    return getLastCompletedMonth(new Date(Number(routeYear), monthIndex, 1));
+  }, [actionItemId, routeMonth, routeYear]);
 
-  const [year, setYear] = useState<string>(() => {
-    return getLastCompletedMonth().year;
-  });
-
+  const [month, setMonth] = useState(() => (feeAlertPeriod ?? getLastCompletedMonth()).month);
+  const [year, setYear] = useState(() => (feeAlertPeriod ?? getLastCompletedMonth()).year);
   const [range, setRange] = useState<Range>("monthly");
+  useEffect(() => {
+    if (feeAlertPeriod) {
+      setMonth(feeAlertPeriod.month);
+      setYear(feeAlertPeriod.year);
+      setRange("monthly");
+    }
+  }, [feeAlertPeriod]);
 
   const [selectedQuarter, setSelectedQuarter] = useState<string>(() => {
     const lastCompletedMonth = getLastCompletedMonth();
@@ -4018,7 +4025,29 @@ export default function ReferralFeesDashboard(): JSX.Element {
 
 
   const referralActionDiagnosis = useMemo(() => {
-    if (String(searchParams.get("actionItem") || "") !== "referral-fee-variance") {
+    if (actionItemId === "fee-variance") {
+      const feeMetrics = (label: string, charged: number, applicable: number) => {
+        const variance = Number.isFinite(charged) && Number.isFinite(applicable) && applicable > 0
+          ? ((Math.abs(charged) - applicable) / applicable) * 100 : null;
+        return [
+          { label: label + " Charged", value: fmtCurrencyRounded(charged) },
+          { label: label + " Applicable", value: fmtCurrencyRounded(applicable) },
+          { label: label + " variance", value: variance === null ? "-" : (variance > 0 ? "+" : "") + variance.toFixed(2) + "%" },
+        ];
+      };
+      return {
+        title: "Review referral and FBA fee variance",
+        description: "Charged and applicable fees from the " + selectedPeriodLabel + " reconciliation report.",
+        metrics: [
+          ...feeMetrics("Referral", card6.refFeesApplied, card6.refFeesApplicable),
+          ...feeMetrics("FBA", card6.fbaFees, card6.fbaFeesApplicable),
+        ],
+        whyItMatters: "Fee differences affect product margins and may warrant a review of the underlying orders or applicable rates.",
+        recommendedAction: "Use the fee breakdown below to compare charged and applicable amounts, then open the product and order details for any material variance.",
+        triggerRule: "The absolute gap between charged and applicable fees meets the configured fee variance threshold.",
+      };
+    }
+    if (actionItemId !== "referral-fee-variance") {
       return null;
     }
 
@@ -4040,7 +4069,7 @@ export default function ReferralFeesDashboard(): JSX.Element {
       triggerRule:
         "Charged referral fees are above the calculated applicable referral fees (positive fee difference).",
     };
-  }, [fmtCurrency, referralFeeInsight, searchParams, selectedPeriodLabel]);
+  }, [actionItemId, card6, fmtCurrency, fmtCurrencyRounded, referralFeeInsight, selectedPeriodLabel]);
 
 
   return (
