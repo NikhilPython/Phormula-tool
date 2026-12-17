@@ -1057,7 +1057,7 @@ export default function DashboardScreen() {
         : null;
     const salesLast30Available = Boolean(savedResponse?.last30Bi?.aligned_totals);
     const salesPeriodScope = view === "global" ? globalMtdView : view;
-    const salesPeriodData = savedResponse && dataView === view && salesComparisonPeriod === "last30"
+    const salesPeriodData = !previewMode && savedResponse && dataView === view && salesComparisonPeriod === "last30"
         ? mapLast30SalesDashboard(salesPeriodScope, savedResponse, salesPeriodScope)
         : sourceDashboardData;
     const rangeDashboardData = salesComparisonPeriod === "mtd" && view !== "global" && selectedStartDay != null && selectedEndDay != null
@@ -1144,7 +1144,7 @@ export default function DashboardScreen() {
                             {" - "}<Text style={styles.dashboardTitleAccent}>{periodTitle}</Text>
                         </Heading>
                     </View>
-                    <View style={styles.pageHeadingActions}>
+                    {!previewMode && <View style={styles.pageHeadingActions}>
                         <TouchableOpacity
                             accessibilityRole="button"
                             accessibilityLabel="Refresh dashboard"
@@ -1162,7 +1162,7 @@ export default function DashboardScreen() {
                         <Text style={styles.lastUpdated} numberOfLines={1}>
                             {formatLastUpdated(lastUpdatedAt, view)}
                         </Text>
-                    </View>
+                    </View>}
                 </View>
 
 
@@ -1226,7 +1226,7 @@ export default function DashboardScreen() {
                     <SegmentedToggle
                         value={salesComparisonPeriod}
                         options={[{ value: "mtd", label: "MTD" }, { value: "last30", label: "Last 30 days" }]}
-                        onChange={(period) => { if (period === "mtd" || salesLast30Available) setSalesComparisonPeriod(period); }}
+                        onChange={(period) => { if (previewMode || period === "mtd" || salesLast30Available) setSalesComparisonPeriod(period); }}
                     />
                 </View>
                 {/* ---------- MTD Sales card group ---------- */}

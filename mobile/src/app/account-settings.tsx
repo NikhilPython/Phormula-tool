@@ -12,6 +12,7 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import * as DocumentPicker from "expo-document-picker";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Text, TextInput } from "../components/typography";
@@ -19,6 +20,7 @@ import Heading from "../components/ui/Heading";
 import { COLORS } from "../constants/colors";
 import { API_BASE_URL } from "../constants/config";
 import { useAuth } from "../services/auth/AuthContext";
+import * as authStorage from "../services/auth/authStorage";
 
 type Profile = Record<string, any>;
 type FormState = {
@@ -39,6 +41,7 @@ const requiredCompanyFields: Array<keyof FormState> = [
   "company_name", "brand_name", "homeCurrency", "address_building",
   "address_city", "address_state", "address_country", "address_zipcode",
 ];
+const PLAN_PAYMENT_STORAGE_KEY = "workspace-plan-paid-v1";
 
 function toForm(profile: Profile): FormState {
   const tax = profile.tax_id || {};
@@ -101,6 +104,9 @@ export default function AccountSettingsScreen() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [sendingPasswordReset, setSendingPasswordReset] = useState(false);
+  const [selectedSkuFile, setSelectedSkuFile] = useState<DocumentPicker.DocumentPickerAsset | null>(null);
+  const [uploadingSku, setUploadingSku] = useState(false);
+  const [isPlanPaid, setIsPlanPaid] = useState(false);
   const [editingPersonal, setEditingPersonal] = useState(false);
   const [editingCompany, setEditingCompany] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -119,6 +125,19 @@ export default function AccountSettingsScreen() {
   }, [token]);
 
   useEffect(() => { void loadProfile(); }, [loadProfile]);
+
+  useEffect(() => {
+    const accountEmail = String(profile.email || user?.email || "").trim().toLowerCase();
+    if (!accountEmail) return;
+    let active = true;
+    void authStorage.getItemAsync(PLAN_PAYMENT_STORAGE_KEY).then((stored) => {
+      const paidAccounts = stored ? JSON.parse(stored) as Record<string, boolean> : {};
+      if (active) setIsPlanPaid(Boolean(paidAccounts[accountEmail]));
+    }).catch(() => {
+      if (active) setIsPlanPaid(false);
+    });
+    return () => { active = false; };
+  }, [profile.email, user?.email]);
 
   useEffect(() => {
     if (!token) { setAmazonMarketplaceIds([]); return; }
@@ -174,6 +193,93 @@ export default function AccountSettingsScreen() {
     }, () => setEditingCompany(false));
   };
 
+  const pickSkuSheet = async () => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ["text/csv", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (result.canceled) return;
+      const file = result.assets[0];
+      if (!file || !/\.(csv|xlsx)$/i.test(file.name)) {
+        setSelectedSkuFile(null);
+        Alert.alert("Unsupported file", "Choose a CSV or XLSX SKU sheet.");
+        return;
+      }
+      setSelectedSkuFile(file);
+    } catch (error) {
+      Alert.alert("Could not select file", error instanceof Error ? error.message : "Please try again.");
+    }
+  };
+
+  const uploadSkuSheet = async () => {
+    if (!token || !selectedSkuFile) return;
+    try {
+      setUploadingSku(true);
+      const formData = new FormData();
+      const uploadUrl = `${API_BASE_URL}/multiCountry`;
+      let status: number;
+      let responseText: string;
+      if (Platform.OS === "web") {
+        if (!selectedSkuFile.file) throw new Error("The selected file is unavailable. Choose it again.");
+        formData.append("file", selectedSkuFile.file, selectedSkuFile.name);
+        const response = await fetch(uploadUrl, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+          body: formData,
+        });
+        status = response.status;
+        responseText = await response.text();
+      } else {
+        formData.append("file", {
+          uri: selectedSkuFile.uri,
+          name: selectedSkuFile.name,
+          type: selectedSkuFile.mimeType || (selectedSkuFile.name.toLowerCase().endsWith(".csv") ? "text/csv" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        } as any);
+        const uploadResponse = await new Promise<{ status: number; responseText: string }>((resolve, reject) => {
+          const request = new XMLHttpRequest();
+          request.open("POST", uploadUrl);
+          request.setRequestHeader("Authorization", `Bearer ${token}`);
+          request.onload = () => resolve({ status: request.status, responseText: request.responseText });
+          request.onerror = () => reject(new Error("Network error while uploading the SKU sheet."));
+          request.send(formData);
+        });
+        status = uploadResponse.status;
+        responseText = uploadResponse.responseText;
+      }
+      const result = JSON.parse(responseText || "{}") as Record<string, any>;
+      if (status < 200 || status >= 300 || result.success === false || !result.sku_updated_at) throw new Error(result.error || result.message || "No valid products were found in the SKU sheet.");
+      setSelectedSkuFile(null);
+      await loadProfile();
+      Alert.alert("SKU sheet uploaded", "Product and inventory controls are ready.");
+    } catch (error) {
+      Alert.alert("Upload failed", error instanceof Error ? error.message : "Please try again.");
+    } finally {
+      setUploadingSku(false);
+    }
+  };
+
+  const payForPlan = () => {
+    Alert.alert("Demo payment", "No charge will be made. Continue to unlock integrations on this device?", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Continue", onPress: () => {
+        void (async () => {
+          try {
+            const accountEmail = String(profile.email || user?.email || "").trim().toLowerCase();
+            if (!accountEmail) throw new Error("Your account email is unavailable.");
+            const stored = await authStorage.getItemAsync(PLAN_PAYMENT_STORAGE_KEY);
+            const paidAccounts = stored ? JSON.parse(stored) as Record<string, boolean> : {};
+            await authStorage.setItemAsync(PLAN_PAYMENT_STORAGE_KEY, JSON.stringify({ ...paidAccounts, [accountEmail]: true }));
+            setIsPlanPaid(true);
+          } catch (error) {
+            Alert.alert("Could not continue", error instanceof Error ? error.message : "Please try again.");
+          }
+        })();
+      } },
+    ]);
+  };
+
   const sendPasswordReset = async () => {
     const email = (form.email || user?.email || "").trim().toLowerCase();
     if (!email) { Alert.alert("Email unavailable", "Your account email address is not available."); return; }
@@ -201,6 +307,11 @@ export default function AccountSettingsScreen() {
     { name: "Amazon UK", connected: amazonMarketplaceIds.includes("A1F83G8C2ARO7P"), flag: require("../../assets/integrations/ukFlag.png"), amazonAds: false },
     { name: "Amazon Ads", connected: Boolean(profile.amazon_ads_exists), flag: null, amazonAds: true },
   ], [amazonMarketplaceIds, profile.amazon_ads_exists]);
+  const hasSkuSheet = Boolean(profile.sku_sheet_exists);
+  const hasIntegration = connectedPlatforms.some((item) => item.connected);
+  const hasPlanAccess = isPlanPaid || hasIntegration;
+  const canAccessProductControls = isCompanyComplete || hasSkuSheet;
+  const canAccessIntegrations = hasPlanAccess && (hasSkuSheet || hasIntegration);
 
   return (
     <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
@@ -238,12 +349,29 @@ export default function AccountSettingsScreen() {
               {editingCompany ? <View style={styles.actions}><ActionButton label="Cancel" secondary onPress={() => { setForm(toForm(profile)); setEditingCompany(false); }} /><ActionButton label="Save company" busy={saving} onPress={saveCompany} /></View> : <ActionButton label="Edit company details" secondary onPress={() => setEditingCompany(true)} />}
             </SectionCard>
 
-            <SectionCard title="3. Plans And Subscription" status="Active" subtitle="View and manage your plans and subscription details.">
-              <View style={styles.planStatus}><Ionicons name="checkmark-circle-outline" size={20} color={COLORS.green} /><Text style={styles.planText}>Plan activated</Text></View>
+            <SectionCard title="3. Product & Inventory Controls" status={hasSkuSheet ? "Completed" : canAccessProductControls ? "Ready to upload" : "Locked"} subtitle="Upload your SKU sheet to set up your product catalog and stock.">
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={hasSkuSheet ? "Replace or Update your SKU sheet" : "Choose SKU Sheet"} disabled={!canAccessProductControls || uploadingSku} activeOpacity={0.75} onPress={() => void pickSkuSheet()} style={styles.skuUploadBox}>
+                <Ionicons name={canAccessProductControls ? "cloud-outline" : "lock-closed-outline"} size={29} color={canAccessProductControls ? COLORS.green : COLORS.mutedText} />
+                <Text style={styles.skuUploadTitle}>{hasSkuSheet ? "Replace or Update your SKU sheet" : canAccessProductControls ? "Upload SKU Sheet" : "SKU Upload Locked"}</Text>
+                <Text style={styles.skuUploadHint}>{canAccessProductControls ? "Click to browse · .xlsx, .csv" : "Complete Company Information to unlock"}</Text>
+              </TouchableOpacity>
+              {selectedSkuFile ? <View style={styles.skuSelectedRow}><Text style={styles.selectedFile} numberOfLines={2}>{selectedSkuFile.name}</Text><ActionButton label="Upload sheet" busy={uploadingSku} onPress={() => void uploadSkuSheet()} /></View> : null}
             </SectionCard>
 
-            <SectionCard title="4. Integrations" status={connectedPlatforms.some((item) => item.connected) ? "Connected" : "Not connected"} subtitle="Manage your marketplace integrations below.">
-              <View style={styles.integrationGrid}>{connectedPlatforms.map((item) => <TouchableOpacity key={item.name} accessibilityRole="button" activeOpacity={item.connected ? 1 : 0.75} onPress={() => {
+            <SectionCard title="4. Plans And Subscription" status={hasPlanAccess ? "Paid" : hasSkuSheet ? "Payment required" : "Locked"} subtitle="View and manage your plans and subscription details.">
+              {hasPlanAccess ? (
+                <View style={styles.planStatus}><Ionicons name="checkmark-circle-outline" size={20} color={COLORS.green} /><Text style={styles.planText}>Plan activated</Text></View>
+              ) : (
+                <View style={styles.planSetup}>
+                  {/* <Text style={styles.helper}>{hasSkuSheet ? "Complete the demo payment to unlock integrations. No charge will be made." : "Upload your SKU sheet first to unlock payment."}</Text> */}
+                  <ActionButton label="Pay" disabled={!hasSkuSheet} onPress={payForPlan} />
+                </View>
+              )}
+            </SectionCard>
+
+            <SectionCard title="5. Integrations" status={hasIntegration ? "Connected" : canAccessIntegrations ? "Ready to connect" : "Locked"} subtitle="Manage your marketplace integrations below.">
+              {!canAccessIntegrations ? <Text style={styles.helper}>{hasSkuSheet ? "Complete the demo payment in Step 4 to unlock integrations." : "Upload your SKU sheet in Step 3 to continue."}</Text> : null}
+              <View style={[styles.integrationGrid, !canAccessIntegrations && styles.lockedIntegrations]}>{connectedPlatforms.map((item) => <TouchableOpacity key={item.name} accessibilityRole="button" disabled={!canAccessIntegrations} activeOpacity={item.connected ? 1 : 0.75} onPress={() => {
                 if (!item.connected) Alert.alert("Connect on desktop", "To connect another marketplace, please use the desktop app.");
               }} style={styles.integrationCard}>
                 <View style={styles.integrationNameRow}>
@@ -276,6 +404,7 @@ const styles = StyleSheet.create({
   fieldsGrid: { gap: 15 }, field: { gap: 5 }, fieldLabel: { color: COLORS.mutedText, fontSize: 10, fontWeight: "700", letterSpacing: 0.3 }, fieldValue: { color: COLORS.darkText, fontSize: 14, minHeight: 22 }, input: { minHeight: 42, paddingHorizontal: 11, paddingVertical: 8, color: COLORS.darkText, fontSize: 14, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 10, backgroundColor: "#FCFDFC" },
   passwordRow: { flexDirection: "row", alignItems: "center", gap: 12, padding: 12, borderRadius: 13, borderWidth: 1, borderColor: "#DCECE4", backgroundColor: "#F8FCF9" }, passwordCopy: { flex: 1 }, passwordHint: { color: COLORS.mutedText, fontSize: 10, lineHeight: 14, marginTop: 4 }, resetText: { color: COLORS.green, fontSize: 11, fontWeight: "700" }, memberName: { color: COLORS.darkText, fontSize: 14, fontWeight: "700" }, memberEmail: { color: COLORS.mutedText, fontSize: 12, marginTop: 3 },
   actions: { flexDirection: "row", justifyContent: "flex-end", gap: 9 }, actionButton: { minHeight: 42, minWidth: 108, paddingHorizontal: 14, borderRadius: 11, backgroundColor: COLORS.green, alignItems: "center", justifyContent: "center" }, secondaryButton: { backgroundColor: COLORS.bgCard, borderWidth: 1, borderColor: COLORS.lightGray }, disabledButton: { opacity: 0.55 }, actionText: { color: COLORS.white, fontSize: 13, fontWeight: "700" }, secondaryActionText: { color: COLORS.green },
-  planStatus: { flexDirection: "row", alignItems: "center", gap: 9 }, planText: { color: COLORS.green, fontSize: 14, fontWeight: "700" }, helper: { color: COLORS.mutedText, fontSize: 13, lineHeight: 19 }, integrationGrid: { gap: 10 }, integrationCard: { width: "100%", flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 12, borderWidth: 1, borderColor: "#E1E7E3", borderRadius: 16, backgroundColor: "#FCFDFC" }, integrationNameRow: { flex: 1, flexDirection: "row", alignItems: "center", gap: 11 }, integrationStatusColumn: { alignItems: "flex-end", justifyContent: "center", gap: 6 }, platformIcon: { width: 42, height: 42, alignItems: "center", justifyContent: "center", borderRadius: 13, backgroundColor: COLORS.white, shadowColor: COLORS.shadow, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.08, shadowRadius: 4, elevation: 2 }, amazonAdsLogo: { width: 35, height: 35, borderRadius: 8 }, countryFlag: { width: 24, height: 15 }, flagSpacer: { height: 15 }, integrationPlatformName: { color: COLORS.darkText, fontSize: 14, fontWeight: "600" }, connectionPill: { alignSelf: "flex-end", backgroundColor: "#F1F3F2", paddingHorizontal: 9, paddingVertical: 6, borderRadius: 20 }, connectedPill: { backgroundColor: "#EAF7F1" }, connectionText: { fontSize: 10, color: COLORS.mutedText, fontWeight: "700" }, connectedText: { color: COLORS.green },
+  skuUploadBox: { minHeight: 145, alignItems: "center", justifyContent: "center", padding: 18, borderWidth: 1, borderStyle: "dashed", borderColor: "#B9D8C9", borderRadius: 14, backgroundColor: "#FBFDFC" }, skuUploadTitle: { color: "#37455F", fontSize: 14, fontWeight: "700", textAlign: "center", marginTop: 8 }, skuUploadHint: { color: "#78847E", fontSize: 12, textAlign: "center", marginTop: 5 }, skuSelectedRow: { alignItems: "center", gap: 10 }, selectedFile: { color: COLORS.darkText, fontSize: 12, fontWeight: "600", textAlign: "center" },
+  planSetup: { alignItems: "flex-start", gap: 12 }, planStatus: { flexDirection: "row", alignItems: "center", gap: 9 }, planText: { color: COLORS.green, fontSize: 14, fontWeight: "700" }, helper: { color: COLORS.mutedText, fontSize: 13, lineHeight: 19 }, integrationGrid: { gap: 10 }, lockedIntegrations: { opacity: 0.55 }, integrationCard: { width: "100%", flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 12, borderWidth: 1, borderColor: "#E1E7E3", borderRadius: 16, backgroundColor: "#FCFDFC" }, integrationNameRow: { flex: 1, flexDirection: "row", alignItems: "center", gap: 11 }, integrationStatusColumn: { alignItems: "flex-end", justifyContent: "center", gap: 6 }, platformIcon: { width: 42, height: 42, alignItems: "center", justifyContent: "center", borderRadius: 13, backgroundColor: COLORS.white, shadowColor: COLORS.shadow, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.08, shadowRadius: 4, elevation: 2 }, amazonAdsLogo: { width: 35, height: 35, borderRadius: 8 }, countryFlag: { width: 24, height: 15 }, flagSpacer: { height: 15 }, integrationPlatformName: { color: COLORS.darkText, fontSize: 14, fontWeight: "600" }, connectionPill: { alignSelf: "flex-end", backgroundColor: "#F1F3F2", paddingHorizontal: 9, paddingVertical: 6, borderRadius: 20 }, connectedPill: { backgroundColor: "#EAF7F1" }, connectionText: { fontSize: 10, color: COLORS.mutedText, fontWeight: "700" }, connectedText: { color: COLORS.green },
   center: { padding: 40, alignItems: "center", gap: 12 }, errorBox: { padding: 16, gap: 12, borderWidth: 1, borderColor: "#E7C8C8", borderRadius: 14, backgroundColor: COLORS.bgCard }, errorText: { color: COLORS.red, fontSize: 13 },
 });
