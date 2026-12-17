@@ -72,7 +72,6 @@
 //               {opt.label}
 //             </option>
 //           ))}
-//           <option value="add_more_countries">➕ Add More Countries</option>
 //         </select>
 
 //         <FiChevronDown
@@ -148,8 +147,6 @@ export default function RegionSelect({
   const displayLabel = selectedOption?.label || "Select a Platform";
 
   const handleSelect = (value: string) => {
-    // Static only, but we still pass value up so parent
-    // can decide what to do with "add_more_countries" later.
     onChange(value);
     setIsOpen(false);
   };
@@ -208,17 +205,6 @@ export default function RegionSelect({
                 {opt.label}
               </button>
             ))}
-
-            <button
-              // onClick={() => handleSelect('add_more_countries')}
-              className="
-        block w-full text-left px-3 py-1 text-xs font-semibold
-        text-green-500 border-t border-gray-400/40
-        hover:bg-green-500 hover:text-yellow-200
-      "
-            >
-              Add More Countries
-            </button>
           </div>
         )}
 

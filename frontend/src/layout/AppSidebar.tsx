@@ -868,11 +868,6 @@ const AppSidebar: React.FC = () => {
   const onRegionChange = (val: string) => {
     const platform = val as PlatformId;
 
-    if (val === "add_more_countries") {
-      router.push("/settings/countries");
-      return;
-    }
-
     setSelectedPlatform(val);
     setPlatformCtx(platform);
 
@@ -1298,7 +1293,7 @@ const AppSidebar: React.FC = () => {
       >
         {showText && (
           <Link
-            href={liveDashboardPath}
+            href="/"
             className="flex items-center gap-2"
           >
             <Image

@@ -15973,6 +15973,9 @@ export default function DashboardPage() {
                         {activeTab === "productwise" && (
                             <>
                                 <DashboardProductwisePnlSection
+                                    actionItems={dashboardActionItems}
+                                    actionItemsLoading={actionItemsColdLoading}
+                                    assignmentScope={canLoadDashboardActions ? assignmentScope : undefined}
                                     currencySymbol={currencySymbol}
                                     adsLoading={adsLoading}
                                     showAllMtdProductwiseRows={showAllMtdProductwiseRows}

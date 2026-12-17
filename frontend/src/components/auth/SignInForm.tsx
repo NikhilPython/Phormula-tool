@@ -445,7 +445,6 @@ export default function SignInForm() {
 
       if (isChecked) {
         localStorage.setItem("email", cleanEmail);
-        localStorage.setItem("password", form.password);
       } else {
         localStorage.removeItem("email");
         localStorage.removeItem("password");
