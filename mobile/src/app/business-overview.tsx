@@ -54,6 +54,10 @@ function monthLabel(value: string) {
   return `${date.toLocaleString("en-US", { month: "short" })}'${String(date.getFullYear()).slice(-2)}`;
 }
 
+function capitalizeWords(value: string) {
+  return value.replace(/[_\s-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
 function monthKeyFor(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 }
@@ -76,6 +80,7 @@ function SalesLineChart({ data, width, currencySymbol }: { data: SalesPoint[]; w
   const pointWidth = Math.max(1, pointRight - pointLeft);
   const [zoom, setZoom] = useState(1);
   const [startIndex, setStartIndex] = useState(0);
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const zoomRef = useRef(zoom);
   const startRef = useRef(startIndex);
   const countRef = useRef(data.length);
@@ -134,7 +139,10 @@ function SalesLineChart({ data, width, currencySymbol }: { data: SalesPoint[]; w
   const targetPoints = visibleIndices.map((index) => ({ x: x(index), y: y(data[index].target) }));
   const salesPoints = visibleIndices.map((index) => ({ x: x(index), y: y(data[index].sales) }));
   const responderProps = panResponder.panHandlers;
-  return <View style={{ width, height }} {...responderProps}><Svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
+  const tooltipWidth = Math.min(width - 16, 220);
+  const tooltipLeft = selectedIndex === null ? 0 : Math.max(4, Math.min(width - tooltipWidth - 4, x(selectedIndex) > width - tooltipWidth - 12 ? x(selectedIndex) - tooltipWidth - 8 : x(selectedIndex) + 8));
+  const tooltipTop = selectedIndex === null ? 0 : Math.max(3, Math.min(height - 70, y(data[selectedIndex]?.target ?? 0) - 70));
+  return <View style={{ width, height, position: "relative" }} {...responderProps}><Svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
     <Defs><ClipPath id="target-monthwise-clip"><Rect x={left} y={top} width={plotWidth} height={plotHeight} /></ClipPath></Defs>
     <SvgText x={11} y={top + plotHeight / 2} transform={`rotate(-90 11 ${top + plotHeight / 2})`} textAnchor="middle" fontFamily="Lato" fontSize={9} fill={LABEL}>{`(${currencySymbol})`}</SvgText>
     {Array.from({ length: 6 }, (_, index) => <ChartTick key={index} x1={left} x2={width - right} y={y(axisMax * index / 5)} label={compactNumber(axisMax * index / 5)} />)}
@@ -142,11 +150,12 @@ function SalesLineChart({ data, width, currencySymbol }: { data: SalesPoint[]; w
     <Path d={smoothPath(targetPoints)} clipPath="url(#target-monthwise-clip)" fill="none" stroke={ORANGE} strokeWidth={2} />
     <Path d={smoothPath(salesPoints)} clipPath="url(#target-monthwise-clip)" fill="none" stroke={SALES_GREY} strokeWidth={2} />
     <G clipPath="url(#target-monthwise-clip)">
-      {targetPoints.map((point, index) => <Circle key={`target-${index}`} cx={point.x} cy={point.y} r={3} fill={ORANGE} />)}
-      {salesPoints.map((point, index) => <Circle key={`sales-${index}`} cx={point.x} cy={point.y} r={3} fill={SALES_GREY} />)}
+      {targetPoints.map((point, index) => <Circle key={`target-${index}`} cx={point.x} cy={point.y} r={3} fill={ORANGE} onPress={() => setSelectedIndex(visibleIndices[index])} />)}
+      {salesPoints.map((point, index) => <Circle key={`sales-${index}`} cx={point.x} cy={point.y} r={3} fill={SALES_GREY} onPress={() => setSelectedIndex(visibleIndices[index])} />)}
     </G>
+    {visibleIndices.filter((index) => index >= visibleStart && index <= visibleEnd).map((index) => { const touchWidth = visibleSpan <= 1 ? pointWidth : pointWidth / (visibleSpan - 1); return <Rect key={`sales-hit-${index}`} x={Math.max(left, x(index) - touchWidth / 2)} y={top} width={Math.max(1, Math.min(width - right, x(index) + touchWidth / 2) - Math.max(left, x(index) - touchWidth / 2))} height={plotHeight} fill="rgba(0,0,0,0.01)" onPress={() => setSelectedIndex(index)} />; })}
     {data.map((point, index) => index >= visibleStart && index <= visibleEnd ? <SvgText key={`month-${index}`} x={x(index)} y={height - 6} textAnchor="middle" fontFamily="Lato" fontSize={9} fill={LABEL}>{point.label}</SvgText> : null)}
-  </Svg></View>;
+  </Svg>{selectedIndex !== null && data[selectedIndex] ? <View pointerEvents="none" style={[styles.boChartTooltip, { width: tooltipWidth, left: tooltipLeft, top: tooltipTop }]}><Text style={styles.boChartTooltipTitle}>{data[selectedIndex].label}</Text><View style={styles.boChartTooltipRow}><View style={[styles.boChartTooltipDot, { backgroundColor: ORANGE }]} /><Text style={styles.boChartTooltipText}>Target Set <Text style={styles.boChartTooltipValue}>{currencySymbol}{compactNumber(data[selectedIndex].target)}</Text></Text></View><View style={styles.boChartTooltipRow}><View style={[styles.boChartTooltipDot, { backgroundColor: SALES_GREY }]} /><Text style={styles.boChartTooltipText}>Monthwise Sales <Text style={styles.boChartTooltipValue}>{currencySymbol}{compactNumber(data[selectedIndex].sales)}</Text></Text></View></View> : null}</View>;
 }
 
 function ObjectiveLineChart({ data, width }: { data: ObjectivePoint[]; width: number }) {
@@ -156,6 +165,7 @@ function ObjectiveLineChart({ data, width }: { data: ObjectivePoint[]; width: nu
   const plotHeight = height - top - bottom;
   const [zoom, setZoom] = useState(1);
   const [startIndex, setStartIndex] = useState(0);
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const zoomRef = useRef(zoom);
   const startRef = useRef(startIndex);
   const countRef = useRef(data.length);
@@ -210,7 +220,11 @@ function ObjectiveLineChart({ data, width }: { data: ObjectivePoint[]; width: nu
   const profit = visibleIndices.map((index) => ({ x: x(index), y: y(levelFor(data[index].profit_priority, false)) }));
   const sale = visibleIndices.map((index) => ({ x: x(index), y: y(levelFor(data[index].growth_intent, true)) }));
   const levels = ["Conservative", "Balanced", "Aggressive"];
-  return <View style={{ width, height }} {...panResponder.panHandlers}><Svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
+  const tooltipWidth = Math.min(width - 16, 220);
+  const tooltipLeft = selectedIndex === null ? 0 : Math.max(4, Math.min(width - tooltipWidth - 4, x(selectedIndex) > width - tooltipWidth - 12 ? x(selectedIndex) - tooltipWidth - 8 : x(selectedIndex) + 8));
+  const selectedLevel = selectedIndex === null ? 1 : levelFor(data[selectedIndex]?.growth_intent || "", true);
+  const tooltipTop = selectedIndex === null ? 0 : Math.max(3, Math.min(height - 76, y(selectedLevel) - 76));
+  return <View style={{ width, height, position: "relative" }} {...panResponder.panHandlers}><Svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
     <Defs><ClipPath id="objective-mom-clip"><Rect x={left} y={top} width={plotWidth} height={plotHeight} /></ClipPath></Defs>
     {levels.map((label, level) => <Fragment key={label}>
       <Line x1={left} y1={y(level)} x2={width - right} y2={y(level)} stroke={GRID} strokeWidth={1} />
@@ -221,11 +235,12 @@ function ObjectiveLineChart({ data, width }: { data: ObjectivePoint[]; width: nu
     <Path d={smoothPath(profit)} clipPath="url(#objective-mom-clip)" fill="none" stroke={OBJECTIVE_GREEN} strokeWidth={2} />
     <Path d={smoothPath(sale)} clipPath="url(#objective-mom-clip)" fill="none" stroke={ORANGE} strokeWidth={2} />
     <G clipPath="url(#objective-mom-clip)">
-      {profit.map((point, index) => <Circle key={`profit-${index}`} cx={point.x} cy={point.y} r={3} fill={OBJECTIVE_GREEN} />)}
-      {sale.map((point, index) => <Circle key={`sale-${index}`} cx={point.x} cy={point.y} r={3} fill={ORANGE} />)}
+      {profit.map((point, index) => <Circle key={`profit-${index}`} cx={point.x} cy={point.y} r={3} fill={OBJECTIVE_GREEN} onPress={() => setSelectedIndex(visibleIndices[index])} />)}
+      {sale.map((point, index) => <Circle key={`sale-${index}`} cx={point.x} cy={point.y} r={3} fill={ORANGE} onPress={() => setSelectedIndex(visibleIndices[index])} />)}
     </G>
+    {visibleIndices.filter((index) => index >= visibleStart && index <= visibleEnd).map((index) => { const touchWidth = visibleSpan <= 1 ? plotWidth : plotWidth / (visibleSpan - 1); const hitLeft = Math.max(left, x(index) - touchWidth / 2); return <Rect key={`objective-hit-${index}`} x={hitLeft} y={top} width={Math.max(1, Math.min(width - right, x(index) + touchWidth / 2) - hitLeft)} height={plotHeight} fill="rgba(0,0,0,0.01)" onPress={() => setSelectedIndex(index)} />; })}
     {data.map((item, index) => index >= visibleStart && index <= visibleEnd ? <SvgText key={`month-${index}`} x={x(index)} y={height - 6} textAnchor="middle" fontFamily="Lato" fontSize={9} fill={LABEL}>{monthLabel(item.month)}</SvgText> : null)}
-  </Svg></View>;
+  </Svg>{selectedIndex !== null && data[selectedIndex] ? <View pointerEvents="none" style={[styles.boChartTooltip, { width: tooltipWidth, left: tooltipLeft, top: tooltipTop }]}><Text style={styles.boChartTooltipTitle}>{monthLabel(data[selectedIndex].month)}</Text><View style={styles.boChartTooltipRow}><View style={[styles.boChartTooltipDot, { backgroundColor: OBJECTIVE_GREEN }]} /><Text style={styles.boChartTooltipText}>Profit <Text style={styles.boChartTooltipValue}>{capitalizeWords(data[selectedIndex].profit_priority)}</Text></Text></View><View style={styles.boChartTooltipRow}><View style={[styles.boChartTooltipDot, { backgroundColor: ORANGE }]} /><Text style={styles.boChartTooltipText}>Sale <Text style={styles.boChartTooltipValue}>{capitalizeWords(data[selectedIndex].growth_intent)}</Text></Text></View></View> : null}</View>;
 }
 
 export default function BusinessOverviewScreen() {
@@ -545,6 +560,8 @@ const styles = StyleSheet.create({
   bodyText: { color: COLORS.darkText, fontSize: 14, lineHeight: 21 }, emptyText: { color: COLORS.mutedText, fontSize: 13, lineHeight: 19, fontStyle: "italic" },
   chartHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingBottom: 13, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine }, chartTitle: { flex: 1, color: "#37455F", fontSize: 15, fontWeight: "700" },
   chartLegend: { flexDirection: "row", alignItems: "center", gap: 7 }, legendDot: { width: 9, height: 9, borderRadius: 0 }, legendText: { color: COLORS.mutedText, fontSize: 11, marginRight: 8 },
+  boChartTooltip: { position: "absolute", zIndex: 5, minHeight: 58, paddingHorizontal: 10, paddingVertical: 7, borderWidth: 1, borderColor: "#D9D9D9", borderRadius: 7, backgroundColor: COLORS.white, shadowColor: COLORS.black, shadowOpacity: 0.16, shadowRadius: 5, shadowOffset: { width: 0, height: 2 }, elevation: 5 },
+  boChartTooltipTitle: { color: COLORS.mutedText, fontSize: 10, marginBottom: 3 }, boChartTooltipRow: { flexDirection: "row", alignItems: "center", gap: 5 }, boChartTooltipDot: { width: 7, height: 7, borderRadius: 4 }, boChartTooltipText: { flex: 1, color: COLORS.mutedText, fontSize: 10 }, boChartTooltipValue: { color: COLORS.darkText, fontWeight: "700" },
   summaryHeaderActions: { flexDirection: "row", alignItems: "center", gap: 8 }, summaryIconButton: { width: 38, height: 36, borderRadius: 10, alignItems: "center", justifyContent: "center" }, saveIconButton: { backgroundColor: "#37455F" }, cancelIconButton: { backgroundColor: COLORS.white, borderWidth: 1, borderColor: "#D7DDE6" },
   summaryEditContent: { gap: 10 }, characterLimit: { color: COLORS.mutedText, fontSize: 10, textAlign: "right" },
   summaryInput: { minHeight: 128, padding: 12, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 10, color: COLORS.darkText, fontSize: 14, lineHeight: 20, backgroundColor: "#FCFDFC" },
