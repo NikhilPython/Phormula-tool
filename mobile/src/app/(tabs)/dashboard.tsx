@@ -15,6 +15,7 @@ import {
 import { Text } from "../../components/typography";
 import Heading from "../../components/ui/Heading";
 import Loader from "../../components/ui/Loader";
+import PreviewModeOverlay from "../../components/ui/PreviewModeOverlay";
 import AmazonStatCard from "../../components/dashboard/AmazonStatCard";
 import PnlBreakdown from "../../components/dashboard/PnlBreakdown";
 import InventoryInsights from "../../components/dashboard/InventoryInsights";
@@ -924,28 +925,6 @@ export default function DashboardScreen() {
     const previewResponse = useMemo(() => createPreviewDashboardResponse(view), [view]);
     const activeResponse = previewMode ? previewResponse : savedResponse;
 
-    useFocusEffect(useCallback(() => {
-        if (!token) return undefined;
-        const controller = new AbortController();
-        void fetchAvailableMtdViews(token, controller.signal).then((availableViews) => {
-            if (controller.signal.aborted) return;
-            const hasMarketplace = availableViews.some((availableView) => availableView !== "global");
-            setPreviewMode(!hasMarketplace);
-            if (!hasMarketplace) {
-                setView("global");
-                setActiveDashboardTab("MTD Sales");
-            }
-            else {
-                const selectedViewIsAvailable = availableViews.includes(view);
-                if (!selectedViewIsAvailable) setView(availableViews[1] ?? "global");
-                if (previewMode && selectedViewIsAvailable) void loadDashboard();
-            }
-        }).catch(() => {
-            // Keep the current preview state if the connection check is temporarily unavailable.
-        });
-        return () => controller.abort();
-    }, [token, view, previewMode, loadDashboard]));
-
     const loadDashboard = useCallback(async (signal?: AbortSignal) => {
         if (!token) {
             setError("Your session has expired. Please sign in again.");
@@ -955,7 +934,6 @@ export default function DashboardScreen() {
 
         setLoading(true);
         setError(null);
-        setPreviewMode(false);
         setLastUpdatedAt(null);
         try {
             const availableViews = await fetchAvailableMtdViews(token, signal);
@@ -968,6 +946,7 @@ export default function DashboardScreen() {
                 setLoading(false);
                 return;
             }
+            setPreviewMode(false);
             if (!availableViews.includes(view)) {
                 setView(availableViews[1] ?? "global");
                 return;
@@ -1008,11 +987,11 @@ export default function DashboardScreen() {
         }
     }, [token, view]);
 
-    useEffect(() => {
+    useFocusEffect(useCallback(() => {
         const controller = new AbortController();
         void loadDashboard(controller.signal);
         return () => controller.abort();
-    }, [loadDashboard]);
+    }, [loadDashboard]));
 
     useEffect(() => {
         setRemoteRefreshing(false);
@@ -1385,23 +1364,7 @@ export default function DashboardScreen() {
                 </View>
             </ScrollView>
 
-            {previewMode && (
-                <View pointerEvents="box-none" style={styles.previewOverlay}>
-                    <View pointerEvents="none" style={styles.previewScrim} />
-                    <View pointerEvents="box-none" style={styles.previewCenter}>
-                        <View style={styles.previewCard}>
-                            <View style={styles.previewIcon}><Ionicons name="lock-closed" size={19} color="#F8EDCE" /></View>
-                            <Text style={styles.previewTitle}>Preview Mode</Text>
-                            <Text style={styles.previewDescription}>
-                                Complete your profile and connect your Amazon account to unlock your business data and insights.
-                            </Text>
-                            <TouchableOpacity accessibilityRole="button" onPress={() => router.push("/account-settings" as any)} style={styles.previewButton}>
-                                <Text style={styles.previewButtonText}>Complete Setup</Text>
-                            </TouchableOpacity>
-                        </View>
-                    </View>
-                </View>
-            )}
+            <PreviewModeOverlay visible={previewMode} allowBackgroundInteraction />
 
         </View>
     );
@@ -1412,16 +1375,6 @@ export default function DashboardScreen() {
    ========================================================= */
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: COLORS.bgApp, paddingHorizontal: 16 },
-
-    previewOverlay: { ...StyleSheet.absoluteFillObject, zIndex: 20, elevation: 20 },
-    previewScrim: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(16,24,20,0.38)" },
-    previewCenter: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 24 },
-    previewCard: { width: "100%", maxWidth: 420, backgroundColor: COLORS.white, borderRadius: 16, padding: 24, alignItems: "center", borderWidth: 1, borderColor: "#E5E7EB", shadowColor: COLORS.shadow, shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.18, shadowRadius: 12, elevation: 8 },
-    previewIcon: { width: 48, height: 48, borderRadius: 24, backgroundColor: "#37455F", alignItems: "center", justifyContent: "center", marginBottom: 12 },
-    previewTitle: { color: COLORS.darkText, fontSize: 18, fontWeight: "700", marginBottom: 6 },
-    previewDescription: { color: COLORS.mutedText, fontSize: 13, lineHeight: 19, textAlign: "center" },
-    previewButton: { marginTop: 14, backgroundColor: "#37455F", borderRadius: 9, paddingHorizontal: 18, paddingVertical: 11 },
-    previewButtonText: { color: "#F8EDCE", fontSize: 14, fontWeight: "700" },
 
     /* header */
     pageHeading: { marginBottom: 16, gap: 8 },
