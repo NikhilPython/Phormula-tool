@@ -5,7 +5,6 @@ from threading import Barrier
 import jwt
 import requests
 import re
-from urllib.parse import urlencode
 from sqlalchemy import text, func
 from app.routes.conversion_rate_routes import ensure_month_seeded, MONTHS_REVERSE_MAP
 from app import create_app, db
@@ -632,19 +631,11 @@ def refresh_dashboard_daily(country_filter=None):
 
 def _refresh_dashboard_for_user(markets, *, base_url):
     user_id = markets[0]["user_id"]
-    token = _make_internal_user_token(user_id, markets[0]["email"])
-    headers = {
-        "Accept": "application/json",
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {token}",
-    }
-
     failed_markets = []
     for market in markets:
-        country = market["country"]
         marketplace_id = market["marketplace_id"]
         try:
-            _refresh_dashboard_market(base_url, headers, country, marketplace_id)
+            _refresh_dashboard_market(base_url, market)
         except Exception:
             logger.exception("Dashboard refresh failed for user %s in %s", user_id, marketplace_id)
             failed_markets.append(marketplace_id)
@@ -653,20 +644,78 @@ def _refresh_dashboard_for_user(markets, *, base_url):
         raise RuntimeError(f"Dashboard refresh failed in {', '.join(failed_markets)}")
 
 
-def _refresh_dashboard_market(base_url, headers, country, marketplace_id):
+def _refresh_dashboard_market(base_url, market):
+    user_id = market["user_id"]
+    country = market["country"]
     today = date.today()
+    ads_failures = []
+
+    def auth_headers():
+        # Report generation can outlast the token issued for the first request.
+        token = _make_internal_user_token(user_id, market["email"])
+        return {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+        }
+
+    def load_dashboard_data(path, params):
+        response = requests.get(f"{base_url}{path}", headers=auth_headers(), params=params, timeout=900)
+        payload = _safe_json_response(response) if response.ok else None
+        if isinstance(payload, dict) and payload.get("success") is not False and not payload.get("error"):
+            return payload
+        return None
+
+    def call_ads(step, method, path, *, body, timeout):
+        try:
+            response = requests.request(
+                method, f"{base_url}{path}", headers=auth_headers(), json=body, timeout=timeout,
+            )
+            result = response.json()
+        except (requests.RequestException, ValueError) as exc:
+            ads_failures.append(step)
+            logger.warning("Scheduled Ads %s failed for user %s (%s): %s", step, user_id, country, type(exc).__name__)
+            return None
+
+        if not isinstance(result, dict):
+            ads_failures.append(step)
+            logger.warning("Scheduled Ads %s returned invalid data for user %s (%s)", step, user_id, country)
+            return None
+
+        error = str(result.get("error") or "").lower()
+        download_errors = result.get("download_errors")
+        if response.ok and not error and result.get("success") is not False:
+            if download_errors:
+                ads_failures.append(step)
+                logger.warning("Scheduled Ads %s had report download errors for user %s (%s)", step, user_id, country)
+            return result
+
+        if response.status_code == 400 and (
+            error.startswith(("amazon ads not connected", "no advertiser profiles found"))
+            or ("returned no rows" in error and not download_errors)
+        ):
+            return None
+        if response.status_code == 404 and error.startswith(
+            ("no rows found", "no daily ads rows", "no sku-wise daily ads rows")
+        ):
+            return None
+
+        ads_failures.append(step)
+        logger.warning("Scheduled Ads %s failed for user %s (%s): HTTP %s", step, user_id, country, response.status_code)
+        return None
+
     mtd_params = {
         "country": country,
-        "marketplace_id": marketplace_id,
+        "marketplace_id": market["marketplace_id"],
         "store_in_db": "true",
         "format": "json",
     }
-    res = requests.get(
-        f"{base_url}/amazon_api/finances/mtd_transactions?{urlencode(mtd_params)}",
-        headers=headers,
-        timeout=900,
-    )
-    mtd_payload = _safe_json_response(res) if res.ok else None
+    mtd_path = "/amazon_api/finances/mtd_transactions"
+    # The monthly Ads sync uses the SKU-wise table created by the MTD request.
+    mtd_payload = load_dashboard_data(mtd_path, mtd_params)
+    ads_payload = refresh_dashboard_ads(call_ads, country, today)
+    if ads_payload is not None:
+        mtd_payload = load_dashboard_data(mtd_path, mtd_params)
 
     live_bi_params = {
         "countryName": country,
@@ -677,42 +726,16 @@ def _refresh_dashboard_market(base_url, headers, country, marketplace_id):
         "start_day": "1",
         "end_day": str(today.day),
     }
-    res = requests.get(
-        f"{base_url}/live_mtd_bi?{urlencode(live_bi_params)}",
-        headers=headers,
-        timeout=900,
-    )
-    live_bi_payload = _safe_json_response(res) if res.ok else None
-
-    ads_body = {
-        "month": today.month,
-        "year": today.year,
-        "country": country.upper(),
-        "include": ["SP", "SD", "SB"],
-    }
-    res = requests.post(
-        f"{base_url}/api/ads/monthly_sp_sd_to_db",
-        headers=headers,
-        json=ads_body,
-        timeout=900,
-    )
-    ads_payload = _safe_json_response(res) if res.ok else None
-
-    # Refresh the last 30 days after Ads data updates.
+    live_bi_payload = load_dashboard_data("/live_mtd_bi", live_bi_params)
     last30_params = {"countryName": country, "as_of": today.isoformat()}
-    res = requests.get(
-        f"{base_url}/live_last_30_days?{urlencode(last30_params)}",
-        headers=headers,
-        timeout=900,
-    )
-    last30_bi_payload = _safe_json_response(res) if res.ok else None
+    last30_bi_payload = load_dashboard_data("/live_last_30_days", last30_params)
 
     if not mtd_payload or not live_bi_payload:
         raise RuntimeError("Required dashboard data missing")
 
     if not _post_live_dashboard_cache(
         base_url=base_url,
-        headers=headers,
+        headers=auth_headers(),
         country=country,
         today=today,
         mtd_payload=mtd_payload,
@@ -721,6 +744,9 @@ def _refresh_dashboard_market(base_url, headers, country, marketplace_id):
         ads_payload=ads_payload,
     ):
         raise RuntimeError("Dashboard cache save failed")
+
+    if ads_failures:
+        raise RuntimeError(f"Dashboard saved with Ads refresh failures: {', '.join(ads_failures)}")
 
 
 def _country_dashboard_meta(country: str):
@@ -1071,5 +1097,9 @@ def send_daily_inventory_alert_emails(country_filter=None):
             db.session.remove()
 
 # Manual dashboard background refresh is registered separately from Celery Beat jobs.
-from dashboard_background_refresh import fetch_dashboard_action_snapshot, register_background_dashboard_refresh
+from dashboard_background_refresh import (
+    fetch_dashboard_action_snapshot,
+    refresh_dashboard_ads,
+    register_background_dashboard_refresh,
+)
 register_background_dashboard_refresh(celery_app, flask_app)
