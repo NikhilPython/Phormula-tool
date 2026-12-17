@@ -783,6 +783,7 @@ def _post_live_dashboard_cache(
         "lastUpdatedAt": datetime.now(timezone.utc).isoformat(),
         "source": "celery_refresh_dashboard_daily",
     }
+    cache_payload.update(fetch_dashboard_action_snapshot(base_url, headers, country, today, 1, today.day))
 
     save_body = {
         "country": meta["country"],
@@ -1070,5 +1071,5 @@ def send_daily_inventory_alert_emails(country_filter=None):
             db.session.remove()
 
 # Manual dashboard background refresh is registered separately from Celery Beat jobs.
-from dashboard_background_refresh import register_background_dashboard_refresh
+from dashboard_background_refresh import fetch_dashboard_action_snapshot, register_background_dashboard_refresh
 register_background_dashboard_refresh(celery_app, flask_app)

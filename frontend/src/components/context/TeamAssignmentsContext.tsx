@@ -1,7 +1,10 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useAppSelector } from "@/lib/hooks";
+import { useStore } from "react-redux";
+import { useAppDispatch, useAppSelector } from "@/lib/hooks";
+import type { RootState } from "@/lib/store";
+import { consumeMemberAssignmentPrompt } from "@/lib/features/auth/authSlice";
 import { readMemberSessionId } from "@/lib/memberCountryAccess";
 import { assignmentRequest, type AssignmentList, type TeamAssignment } from "@/lib/dashboard/teamAssignments";
 
@@ -28,6 +31,8 @@ const statusOrder = { Pending: 0, "Action Taken": 1, Resolved: 2 };
 
 export function TeamAssignmentsProvider({ children }: { children: ReactNode }) {
   const token = useAppSelector((state) => state.auth.token);
+  const dispatch = useAppDispatch();
+  const store = useStore<RootState>();
   const sessionRole = useMemo(() => {
     if (!token) return null;
     return readMemberSessionId(token) ? "member" : "owner";
@@ -56,6 +61,14 @@ export function TeamAssignmentsProvider({ children }: { children: ReactNode }) {
       if (!controller.signal.aborted) {
         setState({ token, data });
         setFailure(null);
+        const auth = store.getState().auth;
+        if (data.role === "member" && auth.token === token && auth.showMemberAssignmentPrompt) {
+          dispatch(consumeMemberAssignmentPrompt());
+          const pending = data.assignments.find((row) => row.can_act && row.status === "Pending" && !row.seen_at);
+          if (pending && !new URLSearchParams(window.location.search).has("assignment")) {
+            setSelection((current) => current?.token === token ? current : { token, id: pending.id });
+          }
+        }
       }
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -63,7 +76,7 @@ export function TeamAssignmentsProvider({ children }: { children: ReactNode }) {
         setFailure({ token, message: error instanceof Error ? error.message : "Could not load assignments." });
       }
     }
-  }, [token]);
+  }, [token, dispatch, store]);
 
   useEffect(() => {
     if (!token) return;
@@ -79,6 +92,7 @@ export function TeamAssignmentsProvider({ children }: { children: ReactNode }) {
   }, [refresh, token]);
 
   const saveAssignment = useCallback((assignment: TeamAssignment) => {
+    if (store.getState().auth.token !== token) return;
     request.current?.abort();
     setState((current) => {
       if (!token || !sessionRole) return current;
@@ -98,7 +112,7 @@ export function TeamAssignmentsProvider({ children }: { children: ReactNode }) {
       } : assignment;
       return { ...current, data: { ...current.data, assignments: [next, ...rows.filter(({ id }) => id !== assignment.id)] } };
     });
-  }, [sessionRole, token]);
+  }, [sessionRole, token, store]);
 
   const data = state?.token === token ? state?.data : null;
   const error = failure?.token === token ? failure?.message ?? null : null;

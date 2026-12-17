@@ -187,10 +187,8 @@ function AssignmentDetails({ row, onReassign }: { row: TeamAssignment; onReassig
 
   useEffect(() => {
     if (!unseenId) return;
-    const controller = new AbortController();
-    void updateMemberAssignment(unseenId, "seen", controller.signal)
-      .then(({ assignment }) => { if (!controller.signal.aborted) saveAssignment(assignment); }).catch(() => {});
-    return () => controller.abort();
+    void updateMemberAssignment(unseenId, "seen")
+      .then(({ assignment }) => saveAssignment(assignment)).catch(() => {});
   }, [unseenId, saveAssignment]);
 
   async function update(operation: "take" | "email" | "resolve") {

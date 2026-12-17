@@ -2102,12 +2102,12 @@ export default function DashboardActionItemsTab({
   assignmentScope?: AssignmentScope;
   settingsLink?: React.ReactNode;
 }) {
-  const { assignments, role } = useTeamAssignments();
+  const { assignments, role, loading: assignmentsLoading } = useTeamAssignments();
   const canCreate = role === "owner" && Boolean(assignmentScope);
   const hasItems = actionItems.length > 0 || resolvedItems.length > 0 || Boolean(assignmentScope && assignments.some(
     (assignment) => isAssignmentVisibleInDashboard(assignment, assignmentScope)
   ));
-  if (loading && !hasItems && !canCreate && !settingsLink) {
+  if (loading || (assignmentScope && assignmentsLoading)) {
     return (
       <Loader
         fullscreen
@@ -2126,7 +2126,6 @@ export default function DashboardActionItemsTab({
   }
 
   return <div className="w-full px-0 py-4">
-    {loading && !hasItems && <p role="status" className="mb-3 text-xs text-[#65758B]">Loading dashboard action items…</p>}
     {error && <p role="status" className="mb-3 text-xs text-[#7B514B]">
       Could not refresh action items. {onRetry && <button type="button" onClick={onRetry} className="underline">Try again</button>}
     </p>}
