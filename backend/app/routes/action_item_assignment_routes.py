@@ -444,15 +444,21 @@ def discussion_entry(owner_id, viewer_member_id, assignment_id, *, lock=False):
     return member, record, actor
 
 
-def public_activity(events):
-    return [{key: value for key, value in event.items() if key not in {"comment_author_member_id", "comment_recipient_ids"}} for event in events]
+def public_activity(events, viewer_member_id):
+    result = []
+    for event in events:
+        visible = {key: value for key, value in event.items() if key not in {"comment_author_member_id", "comment_recipient_ids"}}
+        if event.get("type") == "comment":
+            visible["is_mine"] = "comment_author_member_id" in event and event["comment_author_member_id"] == viewer_member_id
+        result.append(visible)
+    return result
 
 
 @action_item_assignment_bp.get("/<uuid:assignment_id>/activity")
 def list_assignment_activity(assignment_id):
     owner_id, viewer_member_id = authenticate()
     member, record, _ = discussion_entry(owner_id, viewer_member_id, str(assignment_id))
-    return jsonify(activity=public_activity(assignment_activity(member, record)))
+    return jsonify(activity=public_activity(assignment_activity(member, record), viewer_member_id))
 
 
 @action_item_assignment_bp.post("/<uuid:assignment_id>/activity/seen")
@@ -499,7 +505,7 @@ def add_assignment_comment(assignment_id):
         if previous["comment"] != comment:
             raise Conflict("This request already posted a comment")
         db.session.commit()
-        return jsonify(activity=public_activity(activity))
+        return jsonify(activity=public_activity(activity, viewer_member_id))
     recipients = [None]
     if viewer_member_id is None:
         last_member = next((event["comment_author_member_id"] for event in reversed(activity) if event.get("comment_author_member_id") is not None), member.id)
@@ -511,7 +517,7 @@ def add_assignment_comment(assignment_id):
     }]
     put_assignment(member, key, {**record, "activity": activity})
     db.session.commit()
-    return jsonify(activity=public_activity(activity)), 201
+    return jsonify(activity=public_activity(activity, viewer_member_id)), 201
 
 
 @action_item_assignment_bp.post("/<uuid:assignment_id>/email")
