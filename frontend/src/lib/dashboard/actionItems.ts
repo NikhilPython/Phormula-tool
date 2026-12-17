@@ -37,23 +37,8 @@ export function getActionItemsCacheKey(token: string | null, scope: (string | nu
   return `dashboard-action-items:v1:${JSON.stringify([identity.user_id, identity.member_id ?? "owner", ...scope])}`;
 }
 
-export function readCachedActionItems(key: string): DashboardActionItem[] | null {
-  try {
-    const cached = JSON.parse(sessionStorage.getItem(key) ?? "null");
-    return Array.isArray(cached) && cached.every((item) => typeof item?.id === "string" && Array.isArray(item.metrics))
-      ? cached : null;
-  } catch {
-    return null;
-  }
-}
-
-export function writeCachedActionItems(key: string, items: DashboardActionItem[] | null) {
-  try {
-    if (items === null) sessionStorage.removeItem(key);
-    else sessionStorage.setItem(key, JSON.stringify(items));
-  } catch {
-    // The current dashboard still has its in-memory snapshot if storage is unavailable.
-  }
+export function isFeeVarianceAction(item: DashboardActionItem) {
+  return item.id === "referral-fee-variance" || item.id === "fee-variance";
 }
 
 export function getActionItemsHref(country: string, month: string, year: string) {
@@ -116,9 +101,7 @@ export async function loadDashboardActionItems<Inventory = unknown>({
     throw new ActionItemsRequestError(payload?.message || payload?.error || `Action items failed: ${response.status}`, response.status);
   }
 
-  const items: DashboardActionItem[] = payload.items.filter((item: DashboardActionItem) =>
-    item.id !== "referral-fee-variance" && item.id !== "fee-variance"
-  );
+  const items: DashboardActionItem[] = payload.items.filter((item: DashboardActionItem) => !isFeeVarianceAction(item));
   const verified = Array.isArray(payload.verified_action_ids) ? [...payload.verified_action_ids] : [];
   const observations: ThresholdObservations = { ...payload.threshold_observations };
   const identity = decodeActionItemsToken(token);

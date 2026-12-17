@@ -13,6 +13,26 @@ import requests
 from sqlalchemy import text
 
 
+def fetch_dashboard_action_snapshot(base_url, headers, country, today, start_day, end_day):
+    try:
+        response = requests.get(base_url + "/dashboard/action-items", headers=headers, params={
+            "country_key": country, "month_name": today.strftime("%B").lower(),
+            "year": today.year, "start_day": start_day, "end_day": end_day,
+        }, timeout=75)
+        response.raise_for_status()
+        data = response.json()
+    except (requests.RequestException, ValueError):
+        return {}
+    if not isinstance(data, dict) or data.get("success") is not True or not isinstance(data.get("items"), list):
+        return {}
+    return {
+        "dashboardActionItems": data["items"],
+        "dashboardActionItemsError": None,
+        "dashboardActionSourceMetrics": data.get("source_metrics"),
+        "backendInventorySummaryOverview": data.get("inventory_summary_overview"),
+    }
+
+
 def register_background_dashboard_refresh(celery_app, flask_app):
     @celery_app.task(name="tasks.refresh_dashboard_background", bind=True, acks_late=True)
     def refresh_dashboard_background(self, refresh_id, user_id, params):
@@ -222,23 +242,7 @@ def register_background_dashboard_refresh(celery_app, flask_app):
                 if not isinstance(last30_bi, dict) or not last30_bi.get("aligned_totals"):
                     raise RuntimeError("Post-Ads Last 30 days response invalid")
                 final_snapshot = make_snapshot(mtd, bi, "final")
-                try:
-                    action_response = requests.get(base + "/dashboard/action-items", headers=headers, params={
-                        "country_key": country, "month_name": today.strftime("%B").lower(),
-                        "year": year, "start_day": start, "end_day": end,
-                    }, timeout=75)
-                    action_response.raise_for_status()
-                    action_data = action_response.json()
-                    if action_data.get("success") is not True or not isinstance(action_data.get("items"), list):
-                        raise ValueError("Invalid Action Items payload")
-                    final_snapshot.update({
-                        "dashboardActionItems": action_data["items"],
-                        "dashboardActionItemsError": None,
-                        "dashboardActionSourceMetrics": action_data.get("source_metrics"),
-                        "backendInventorySummaryOverview": action_data.get("inventory_summary_overview"),
-                    })
-                except (requests.RequestException, ValueError, AttributeError):
-                    pass
+                final_snapshot.update(fetch_dashboard_action_snapshot(base, headers, country, today, start, end))
                 # Preserve strictly increasing timestamp even on extremely fast
                 # API responses (the DB UPSERT rejects non-increasing saved_at).
                 final_snapshot["savedAt"] = max(final_snapshot["savedAt"],

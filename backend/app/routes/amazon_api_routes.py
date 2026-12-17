@@ -11,7 +11,8 @@ from config import Config
 from dotenv import find_dotenv, load_dotenv
 from flask import Blueprint, jsonify, make_response, request
 from app import db
-from app.models.user_models import amazon_user, Product, CountryProfile, User
+from app.models.user_models import amazon_user, Product, CountryProfile, Member, User
+from app.utils.action_item_assignments import member_has_country
 from app.utils.token_utils import get_effective_user_id_from_token
 from app.utils.dashboard_card_metrics import calculate_amazon_fees_total
 from app.utils.live_bi_currency import convert_uk_financial_values_to_usd
@@ -5700,6 +5701,11 @@ def save_live_dashboard_data():
         data["payload"] = _restore_previous_month_skuwise_items(
             data["payload"], user_id, params["country"]
         )
+        if (isinstance(data["payload"], dict) and "dashboardActionItems" in data["payload"]
+                and (member_id is not None or claims.get("is_member"))):
+            member = Member.query.filter_by(id=member_id, owner_user_id=user_id).first()
+            if not member_has_country(member, params["country"]):
+                data["payload"].pop("dashboardActionItems", None)
         response = jsonify({"success": True, "found": True, "data": data})
         response.headers["Cache-Control"] = "private, no-store"
         return response, 200

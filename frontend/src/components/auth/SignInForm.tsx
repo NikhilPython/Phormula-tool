@@ -437,7 +437,10 @@ export default function SignInForm() {
         };
       }
 
-      dispatch(setCredentials({ token: result.token }));
+      dispatch(setCredentials({
+        token: result.token,
+        showMemberAssignmentPrompt: loginType === "member" && !actionItemsRedirect,
+      }));
       localStorage.setItem("jwtToken", result.token);
 
       if (isChecked) {

@@ -7,6 +7,7 @@ import { userApi } from "@/lib/api/userApi"; // make sure this exports getUser
 export type AuthState = {
   token: string | null;
   user: User | null;
+  showMemberAssignmentPrompt: boolean;
   status: "idle" | "loading" | "succeeded" | "failed";
   error?: string;
 };
@@ -14,6 +15,7 @@ export type AuthState = {
 const initialState: AuthState = {
   token: typeof window !== "undefined" ? localStorage.getItem("jwtToken") : null,
   user: null,
+  showMemberAssignmentPrompt: false,
   status: "idle",
 };
 
@@ -21,12 +23,16 @@ const authSlice = createSlice({
   name: "auth",
   initialState,
   reducers: {
-    setCredentials(state, action: PayloadAction<{ token: string }>) {
+    setCredentials(state, action: PayloadAction<{ token: string; showMemberAssignmentPrompt?: boolean }>) {
       state.token = action.payload.token;
+      state.showMemberAssignmentPrompt = action.payload.showMemberAssignmentPrompt === true;
       state.status = "succeeded";
       if (typeof window !== "undefined") {
         localStorage.setItem("jwtToken", action.payload.token);
       }
+    },
+    consumeMemberAssignmentPrompt(state) {
+      state.showMemberAssignmentPrompt = false;
     },
     setUser(state, action: PayloadAction<Partial<User> | null>) {
       if (action.payload === null) {
@@ -51,6 +57,7 @@ const authSlice = createSlice({
     logout(state) {
       state.token = null;
       state.user = null;
+      state.showMemberAssignmentPrompt = false;
       state.status = "idle";
       state.error = undefined;
       if (typeof window !== "undefined") {
@@ -72,6 +79,7 @@ const authSlice = createSlice({
       state.status = "succeeded";
       state.error = undefined;
       state.token = payload?.token ?? null;
+      state.showMemberAssignmentPrompt = false;
       if (typeof window !== "undefined" && payload?.token) {
         localStorage.setItem("jwtToken", payload.token);
       }
@@ -126,7 +134,7 @@ const authSlice = createSlice({
   },
 });
 
-export const { setCredentials, setUser, setAuthLoading, setAuthError, logout, clearAuthError } =
+export const { setCredentials, consumeMemberAssignmentPrompt, setUser, setAuthLoading, setAuthError, logout, clearAuthError } =
   authSlice.actions;
 
 export default authSlice.reducer;

@@ -73,7 +73,7 @@ export async function assignmentRequest<T>(path = "", options: RequestInit = {},
 
 export function updateMemberAssignment(id: string, operation: "seen" | "take", signal?: AbortSignal) {
   return assignmentRequest<{ assignment: TeamAssignment }>(`/${id}`, {
-    method: "PATCH", signal, body: JSON.stringify({ operation }),
+    method: "PATCH", signal, keepalive: operation === "seen", body: JSON.stringify({ operation }),
   });
 }
 

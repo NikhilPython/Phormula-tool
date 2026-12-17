@@ -109,7 +109,7 @@ import { Toaster, toast } from "sonner";
 import { useHeaderNotifications } from "@/components/context/NotificationContext";
 import {
     ActionItemsRequestError, decodeJwtUserId, getActionItemsCacheKey, getActionItemsHref,
-    loadDashboardActionItems, readCachedActionItems, writeCachedActionItems,
+    isFeeVarianceAction, loadDashboardActionItems,
 } from "@/lib/dashboard/actionItems";
 import { getActionThresholdsHref, type ThresholdObservations } from "@/lib/dashboard/actionThresholds";
 import InventoryAgeGraphSection from "@/components/dashboard/InventoryAgeGraphSection";
@@ -1771,11 +1771,10 @@ export default function DashboardPage() {
         useState<string | null>(null);
     const [inventoryUnavailableNotice, setInventoryUnavailableNotice] =
         useState<InventoryUnavailableNotice | null>(null);
-    const [actionItemsSnapshot, setActionItemsSnapshot] = useState<{
-        key: string;
+    const [actionItemsSnapshots, setActionItemsSnapshots] = useState<Record<string, {
         items: DashboardActionItem[];
         source: "dashboard" | "api" | "denied";
-    } | null>(null);
+    }>>({});
     const [backendInventorySummaryOverview, setBackendInventorySummaryOverview] =
         useState<BackendInventorySummaryOverview | null>(null);
     const [globalInventoryCountryMetrics, setGlobalInventoryCountryMetrics] =
@@ -3102,12 +3101,22 @@ export default function DashboardPage() {
         isCountryMode ? forcedRegion : "Global"
     );
 
-    const [targetSummaries, setTargetSummaries] = useState<{
+    const [cachedTargetSummaries, setCachedTargetSummaries] = useState<{
         uk?: any;
         us?: any;
         ca?: any;
         global?: any;
     }>({});
+    const targetSummaryScope = [platform, activeDateRegion, urlMonthParam, urlYearParam].join(":");
+    const [liveTargetSummaries, setLiveTargetSummaries] = useState<{
+        scope: string;
+        values: typeof cachedTargetSummaries;
+    } | null>(null);
+    const targetSummaries = useMemo(() => (
+        liveTargetSummaries?.scope === targetSummaryScope
+            ? { ...cachedTargetSummaries, ...liveTargetSummaries.values }
+            : cachedTargetSummaries
+    ), [cachedTargetSummaries, liveTargetSummaries, targetSummaryScope]);
 
     useEffect(() => {
         if (isCountryMode) setTargetRegion(forcedRegion);
@@ -3123,7 +3132,8 @@ export default function DashboardPage() {
 
     const fetchTargetSummary = useCallback(async (marketplace?: "uk" | "us", signal?: AbortSignal, draft?: DashboardCachePayload) => {
         if (isMonthYearNA) {
-            setTargetSummaries({});
+            setCachedTargetSummaries({});
+            setLiveTargetSummaries(null);
             return;
         }
 
@@ -3152,28 +3162,31 @@ export default function DashboardPage() {
                 const res = await fetch(`${baseURL}/target-summary?${params.toString()}`, {
                     method: "GET",
                     signal,
+                    cache: "no-store",
                     headers: {
                         Accept: "application/json",
                         Authorization: `Bearer ${token}`,
                     },
                 });
 
-                const json = await res.json().catch(() => null);
+                const json = res.ok ? await res.json().catch(() => null) : null;
 
                 return [country, json?.data ?? null] as const;
             })
         );
 
-        const next = Object.fromEntries(results);
-
-
+        const next = Object.fromEntries(results.filter(([, summary]) => summary !== null));
+        if (Object.keys(next).length === 0) return;
         if (draft) {
             draft.targetSummaries = platform === "global" ? { ...draft.targetSummaries, ...next } : next;
-        } else if (!signal?.aborted) {
-            setTargetSummaries((current) => platform === "global" ? { ...current, ...next } : next);
+        } else if (!signal?.aborted && localStorage.getItem("jwtToken") === token) {
+            setLiveTargetSummaries((current) => ({
+                scope: targetSummaryScope,
+                values: current?.scope === targetSummaryScope ? { ...current.values, ...next } : next,
+            }));
         }
         return next;
-    }, [activeDateRegion, targetSummaryCountry, isMonthYearNA, platform]);
+    }, [activeDateRegion, targetSummaryCountry, targetSummaryScope, isMonthYearNA, platform]);
 
     const fetchPrevTargetSummary = useCallback(async (marketplace?: "uk" | "us", signal?: AbortSignal, draft?: DashboardCachePayload) => {
         if (isMonthYearNA) {
@@ -3228,24 +3241,35 @@ export default function DashboardPage() {
         getPrevBackendCountryYearMonth,
     ]);
 
-    // useEffect(() => {
-    //     fetchTargetSummary();
-    // }, [fetchTargetSummary]);
+    useEffect(() => {
+        if (shouldShowDummyUi || platform === "shopify" || (activeTab !== "live" && !selectedMarketplace)) return;
 
-    // useEffect(() => {
-    //     fetchTargetSummary();
-    //     fetchPrevTargetSummary();
-    // }, [fetchTargetSummary, fetchPrevTargetSummary]);
+        let request: AbortController | undefined;
+        const revalidateTarget = () => {
+            request?.abort();
+            const controller = new AbortController();
+            request = controller;
+            void fetchTargetSummary(selectedMarketplace ?? undefined, controller.signal).catch((error) => {
+                if (!controller.signal.aborted) console.error("Failed to load live dashboard target", error);
+            });
+        };
+
+        revalidateTarget();
+        window.addEventListener("focus", revalidateTarget);
+        return () => {
+            request?.abort();
+            window.removeEventListener("focus", revalidateTarget);
+        };
+    }, [activeTab, selectedMarketplace, shouldShowDummyUi, platform, lastRefreshAt, fetchTargetSummary]);
 
     useEffect(() => {
         if (!selectedMarketplace || shouldShowDummyUi || isMonthYearNA) return;
         const controller = new AbortController();
-        void Promise.allSettled([
-            fetchTargetSummary(selectedMarketplace, controller.signal),
-            fetchPrevTargetSummary(selectedMarketplace, controller.signal),
-        ]);
+        void fetchPrevTargetSummary(selectedMarketplace, controller.signal).catch((error) => {
+            if (!controller.signal.aborted) console.error("Failed to load previous dashboard target", error);
+        });
         return () => controller.abort();
-    }, [selectedMarketplace, shouldShowDummyUi, isMonthYearNA, fetchTargetSummary, fetchPrevTargetSummary]);
+    }, [selectedMarketplace, shouldShowDummyUi, isMonthYearNA, fetchPrevTargetSummary]);
 
     // ─── Mid-month reminder: hydrate the current country's objective so the
     // modal pre-fills the user's existing selections instead of resetting
@@ -3349,25 +3373,20 @@ export default function DashboardPage() {
             year: String(year),
         };
     }, [getBackendCountryYearMonth]);
-    const actionItemsCacheKey = useMemo(() => getActionItemsCacheKey(actionItemsToken, [
-        inventoryCountry, invMonthYear.month, invMonthYear.year, selectedStartDay, selectedEndDay, profileHomeCurrency,
-    ]), [actionItemsToken, inventoryCountry, invMonthYear, selectedStartDay, selectedEndDay, profileHomeCurrency]);
-    const scopedActionItems = actionItemsSnapshot?.key === actionItemsCacheKey ? actionItemsSnapshot : null;
-    const hasActionItemsSnapshot = scopedActionItems !== null && scopedActionItems.source !== "denied";
+    const getActionItemsKeyForRange = useCallback((startDay: number | null, endDay: number | null) =>
+        getActionItemsCacheKey(actionItemsToken, [
+            inventoryCountry, invMonthYear.month, invMonthYear.year, startDay, endDay, profileHomeCurrency,
+        ]), [actionItemsToken, inventoryCountry, invMonthYear, profileHomeCurrency]);
+    const actionItemsCacheKey = getActionItemsKeyForRange(selectedStartDay, selectedEndDay);
+    const scopedActionItems = actionItemsCacheKey ? actionItemsSnapshots[actionItemsCacheKey] : undefined;
+    const hasActionItemsSnapshot = Boolean(scopedActionItems && scopedActionItems.source !== "denied");
     const dashboardActionItems = scopedActionItems?.items ?? EMPTY_DASHBOARD_ACTION_ITEMS;
     const dashboardActionItemsError = actionItemsError?.key === actionItemsCacheKey ? actionItemsError.message : null;
-    const actionItemsColdLoading = dashboardActionItemsLoading && !hasActionItemsSnapshot;
+    const actionItemsColdLoading = Boolean(actionItemsCacheKey && !hasActionItemsSnapshot &&
+        (dashboardActionItemsLoading || !dashboardActionItemsError));
     const activeActionItems = hasActionItemsSnapshot && publishedActionItemsKey === actionItemsCacheKey
         ? publishedActionItems : dashboardActionItems;
     const resolvedItems = publishedActionItemsKey === actionItemsCacheKey ? publishedResolvedItems : EMPTY_DASHBOARD_ACTION_ITEMS;
-
-    useEffect(() => {
-        if (!actionItemsCacheKey) return;
-        const cached = readCachedActionItems(actionItemsCacheKey);
-        if (!cached) return;
-        setActionItemsSnapshot((current) => current?.key === actionItemsCacheKey && current.source !== "dashboard"
-            ? current : { key: actionItemsCacheKey, items: cached, source: "api" });
-    }, [actionItemsCacheKey]);
 
     const inventoryInsightsRequestKey = useMemo(
         () =>
@@ -5441,7 +5460,7 @@ export default function DashboardPage() {
         return Number.isFinite(parsedDate) && parsedDate > 0 ? parsedDate : null;
     }, []);
 
-    const applyDashboardCachePayload = useCallback((parsed: any, updatedAt?: unknown) => {
+    const applyDashboardCachePayload = useCallback((parsed: any, updatedAt?: unknown, itemsKey = actionItemsCacheKey) => {
         snapshotRevisionRef.current += 1;
         setData(parsed?.data ?? null);
         mtdPayloadCacheRef.current = {
@@ -5488,18 +5507,29 @@ export default function DashboardPage() {
         setMonthlySpRows(parsed?.monthlySpRows ?? []);
         setMonthlySpTotalSpend(parsed?.monthlySpTotalSpend ?? null);
 
-        setTargetSummaries(parsed?.targetSummaries ?? {});
+        setCachedTargetSummaries(parsed?.targetSummaries ?? {});
         setPrevTargetSummaries(parsed?.prevTargetSummaries ?? {});
         setShopifyRows(parsed?.shopifyRows ?? []);
         setShopifyPrevRows(parsed?.shopifyPrevRows ?? []);
         setPreviousSkuwiseGlobalData(parsed?.previousSkuwiseGlobalData ?? null);
         setGlobalCountryPayloads(parsed?.globalCountryPayloads ?? {});
-        if (actionItemsCacheKey && Array.isArray(parsed?.dashboardActionItems)) {
-            const items = parsed.dashboardActionItems.filter((item: DashboardActionItem) =>
-                item.id !== "referral-fee-variance" && item.id !== "fee-variance"
-            );
-            setActionItemsSnapshot((current) => current?.key === actionItemsCacheKey && current.source !== "dashboard"
-                ? current : { key: actionItemsCacheKey, items, source: "dashboard" });
+        if (itemsKey) {
+            const cachedItems: DashboardActionItem[] | undefined = Array.isArray(parsed?.dashboardActionItems)
+                ? parsed.dashboardActionItems.filter((item: DashboardActionItem) =>
+                    !isFeeVarianceAction(item) || (item.id === "fee-variance" && item.reconciliationObservations))
+                : undefined;
+            setActionItemsSnapshots((current) => {
+                const previous = current[itemsKey];
+                if (previous?.source === "denied") return current;
+                if (!cachedItems) {
+                    return previous?.source === "dashboard"
+                        ? { ...current, [itemsKey]: { ...previous, source: "api" } }
+                        : current;
+                }
+                const items = cachedItems.some(isFeeVarianceAction) ? cachedItems :
+                    [...cachedItems, ...(previous?.items.filter(isFeeVarianceAction) ?? [])];
+                return { ...current, [itemsKey]: { items, source: "dashboard" } };
+            });
         }
         setBackendInventorySummaryOverview(
             parsed?.backendInventorySummaryOverview ?? null
@@ -5605,10 +5635,10 @@ export default function DashboardPage() {
             const cacheResult = await getDashboardCacheFromBackend(startDay, endDay);
 
             if (!cacheResult?.found || !cacheResult.payload) return false;
-            applyDashboardCachePayload(cacheResult.payload, cacheResult.updatedAt);
+            applyDashboardCachePayload(cacheResult.payload, cacheResult.updatedAt, getActionItemsKeyForRange(startDay, endDay));
             return true;
         },
-        [getDashboardCacheFromBackend, applyDashboardCachePayload]
+        [getDashboardCacheFromBackend, applyDashboardCachePayload, getActionItemsKeyForRange]
     );
 
     useEffect(() => {
@@ -5701,9 +5731,18 @@ export default function DashboardPage() {
                     if (isCurrent()) verifyDashboardActions(actionItemsHref, items, checks, checkedAt, observations);
                 }, actionItemsOnly);
                 if (!isCurrent() || !result) return;
-                const items = result.dashboardActionItems;
-                setActionItemsSnapshot({ key: actionItemsCacheKey, items, source: "api" });
-                writeCachedActionItems(actionItemsCacheKey, items);
+                setActionItemsSnapshots((current) => {
+                    const cached = current[actionItemsCacheKey];
+                    if (cached?.source === "dashboard") {
+                        // Keep snapshot alerts tied to the dashboard figures. Reconciliation still uses its verified report.
+                        const items = [
+                            ...cached.items.filter((item) => !isFeeVarianceAction(item)),
+                            ...result.dashboardActionItems.filter(isFeeVarianceAction),
+                        ];
+                        return { ...current, [actionItemsCacheKey]: { ...cached, items } };
+                    }
+                    return { ...current, [actionItemsCacheKey]: { items: result.dashboardActionItems, source: "api" } };
+                });
                 if (!actionItemsOnly) {
                     setBackendInventorySummaryOverview(result.backendInventorySummaryOverview);
                     setGlobalInventoryCountryMetrics(result.globalInventoryCountryMetrics);
@@ -5713,8 +5752,10 @@ export default function DashboardPage() {
             } catch (error) {
                 if (!isCurrent()) return;
                 if (error instanceof ActionItemsRequestError && (error.status === 401 || error.status === 403)) {
-                    writeCachedActionItems(actionItemsCacheKey, null);
-                    setActionItemsSnapshot({ key: actionItemsCacheKey, items: EMPTY_DASHBOARD_ACTION_ITEMS, source: "denied" });
+                    setActionItemsSnapshots((current) => ({
+                        ...current,
+                        [actionItemsCacheKey]: { items: EMPTY_DASHBOARD_ACTION_ITEMS, source: "denied" },
+                    }));
                 }
                 setActionItemsError({ key: actionItemsCacheKey, message: error instanceof Error ? error.message : "Failed to load dashboard action items" });
             } finally {
@@ -9059,7 +9100,7 @@ export default function DashboardPage() {
             shopifyPrevRows,
             previousSkuwiseGlobalData,
             globalCountryPayloads,
-            dashboardActionItems,
+            dashboardActionItems: hasActionItemsSnapshot ? dashboardActionItems : undefined,
             globalInventoryCountryMetrics,
             backendInventorySummaryOverview,
             dashboardActionSourceMetrics,
@@ -9104,6 +9145,7 @@ export default function DashboardPage() {
         previousSkuwiseGlobalData,
         globalCountryPayloads,
         dashboardActionItems,
+        hasActionItemsSnapshot,
         globalInventoryCountryMetrics,
         backendInventorySummaryOverview,
         dashboardActionSourceMetrics,
@@ -9286,7 +9328,7 @@ export default function DashboardPage() {
                 data: null,
                 liveBiPayload: null,
                 last30BiPayload: null,
-                dashboardActionItems: [],
+                dashboardActionItems: undefined,
                 inventoryInsightsData: null,
             };
             await runDashboardRefresh(draft, controller.signal, updateRefreshStep);
