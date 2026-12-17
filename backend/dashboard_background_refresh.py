@@ -1,4 +1,4 @@
-"""Durable manual UK/US dashboard refresh task.
+"""UK/US dashboard refresh task and shared refresh steps.
 
 Must be imported by the Celery worker through tasks.py. Uses existing HTTP APIs
 and preserves the last published snapshot until every required step succeeds.
@@ -31,6 +31,33 @@ def fetch_dashboard_action_snapshot(base_url, headers, country, today, start_day
         "dashboardActionSourceMetrics": data.get("source_metrics"),
         "backendInventorySummaryOverview": data.get("inventory_summary_overview"),
     }
+
+
+def refresh_dashboard_ads(call, country, today):
+    """Fetch month-to-date Ads reports before rebuilding the aggregate tables."""
+    country_code = country.upper()
+    report_body = {
+        "start_date": today.replace(day=1).isoformat(),
+        "end_date": today.isoformat(),
+        "time_unit": "DAILY",
+        "countries": [country_code],
+    }
+    call("sp_report", "POST", "/api/ads/manager/sp_advertised_product_report",
+         body={**report_body, "return_excel": False}, timeout=2000)
+    call("sb_report", "POST", "/api/ads/manager/sb_keyword_report",
+         body={**report_body, "return_excel": False}, timeout=2000)
+    call("sd_report", "POST", "/api/ads/manager/sd_advertised_product_report/sync",
+         body={**report_body, "max_wait_seconds": 1800, "poll_every_seconds": 10}, timeout=2000)
+
+    ads_body = {
+        "month": today.month,
+        "year": today.year,
+        "country": country_code,
+        "include": ["SP", "SD", "SB"],
+    }
+    monthly = call("monthly_ads_db", "POST", "/api/ads/monthly_sp_sd_to_db", body=ads_body, timeout=900)
+    call("daily_ads_db", "POST", "/api/ads/daily_sp_sd_sb_to_db", body=ads_body, timeout=900)
+    return monthly
 
 
 def register_background_dashboard_refresh(celery_app, flask_app):
@@ -115,9 +142,6 @@ def register_background_dashboard_refresh(celery_app, flask_app):
                 end = int(params.get("end_day") or max(1, today.day - 1))
                 if end < start or end > today.day:
                     raise RuntimeError("Invalid dashboard day range")
-                country_code = country.upper()
-                date_start = f"{year:04d}-{month:02d}-01"
-                date_end = today.isoformat()
                 mtd = call("mtd_transactions", "GET", "/amazon_api/finances/mtd_transactions",
                     {"country":country,"marketplace_id":marketplace,"store_in_db":"true","format":"json"}, timeout=900)
                 update("inventory_current", "running")
@@ -205,18 +229,7 @@ def register_background_dashboard_refresh(celery_app, flask_app):
                 snapshot["savedAt"] = core_snapshot["savedAt"]
 
                 # Stage 2: slow Ads report generation / DB writes LAST.
-                call("sp_report", "POST", "/api/ads/manager/sp_advertised_product_report",
-                    body={"start_date":date_start,"end_date":date_end,"time_unit":"DAILY",
-                          "countries":[country_code],"return_excel":False}, timeout=2000)
-                call("sb_report", "POST", "/api/ads/manager/sb_keyword_report",
-                    body={"start_date":date_start,"end_date":date_end,"time_unit":"DAILY",
-                          "countries":[country_code],"return_excel":False}, timeout=2000)
-                call("sd_report", "POST", "/api/ads/manager/sd_advertised_product_report/sync",
-                    body={"start_date":date_start,"end_date":date_end,"time_unit":"DAILY",
-                          "countries":[country_code],"max_wait_seconds":1800,"poll_every_seconds":10}, timeout=2000)
-                ads_body = {"month":month,"year":year,"country":country_code,"include":["SP","SD","SB"]}
-                monthly = call("monthly_ads_db", "POST", "/api/ads/monthly_sp_sd_to_db", body=ads_body, timeout=900)
-                call("daily_ads_db", "POST", "/api/ads/daily_sp_sd_sb_to_db", body=ads_body, timeout=900)
+                refresh_dashboard_ads(call, country, today)
                 # MTD again AFTER Ads DB writes, matching manual frontend sequence.
                 mtd_response = requests.get(base + "/amazon_api/finances/mtd_transactions?" + urlencode({
                     "country":country,"marketplace_id":marketplace,"store_in_db":"true","format":"json"}),
