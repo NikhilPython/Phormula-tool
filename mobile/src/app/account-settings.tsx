@@ -100,6 +100,7 @@ export default function AccountSettingsScreen() {
   const { token, user } = useAuth();
   const [profile, setProfile] = useState<Profile>({});
   const [amazonMarketplaceIds, setAmazonMarketplaceIds] = useState<string[]>([]);
+  const [connectionsLoading, setConnectionsLoading] = useState(true);
   const [form, setForm] = useState<FormState>(emptyForm);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -140,7 +141,7 @@ export default function AccountSettingsScreen() {
   }, [profile.email, user?.email]);
 
   useEffect(() => {
-    if (!token) { setAmazonMarketplaceIds([]); return; }
+    if (!token) { setAmazonMarketplaceIds([]); setConnectionsLoading(false); return; }
     const controller = new AbortController();
     void fetch(`${API_BASE_URL}/amazon_api/connections`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -154,8 +155,9 @@ export default function AccountSettingsScreen() {
       } else if (!controller.signal.aborted) {
         setAmazonMarketplaceIds([]);
       }
+      if (!controller.signal.aborted) setConnectionsLoading(false);
     }).catch(() => {
-      if (!controller.signal.aborted) setAmazonMarketplaceIds([]);
+      if (!controller.signal.aborted) { setAmazonMarketplaceIds([]); setConnectionsLoading(false); }
     });
     return () => controller.abort();
   }, [token]);
@@ -319,7 +321,7 @@ export default function AccountSettingsScreen() {
         <Heading variant="screen">Account Settings</Heading>
         <Text style={styles.pageSubtitle}>Manage your Profile, Country and Integrations.</Text>
 
-        {loading ? <View style={styles.center}><ActivityIndicator color={COLORS.green} /><Text style={styles.helper}>Loading account settings…</Text></View> : loadError ? (
+        {loading || connectionsLoading ? <View style={styles.center}><ActivityIndicator color={COLORS.green} /><Text style={styles.helper}>Loading account settings…</Text></View> : loadError ? (
           <View style={styles.errorBox}><Text style={styles.errorText}>{loadError}</Text><ActionButton label="Try again" onPress={() => void loadProfile()} secondary /></View>
         ) : (
           <View style={styles.sectionStack}>
@@ -349,16 +351,16 @@ export default function AccountSettingsScreen() {
               {editingCompany ? <View style={styles.actions}><ActionButton label="Cancel" secondary onPress={() => { setForm(toForm(profile)); setEditingCompany(false); }} /><ActionButton label="Save company" busy={saving} onPress={saveCompany} /></View> : <ActionButton label="Edit company details" secondary onPress={() => setEditingCompany(true)} />}
             </SectionCard>
 
-            <SectionCard title="3. Product & Inventory Controls" status={hasSkuSheet ? "Completed" : canAccessProductControls ? "Ready to upload" : "Locked"} subtitle="Upload your SKU sheet to set up your product catalog and stock.">
+            {!hasIntegration ? <SectionCard title="3. Product & Inventory Controls" status={hasSkuSheet ? "Completed" : canAccessProductControls ? "Ready to upload" : "Locked"} subtitle="Upload your SKU sheet to set up your product catalog and stock.">
               <TouchableOpacity accessibilityRole="button" accessibilityLabel={hasSkuSheet ? "Replace or Update your SKU sheet" : "Choose SKU Sheet"} disabled={!canAccessProductControls || uploadingSku} activeOpacity={0.75} onPress={() => void pickSkuSheet()} style={styles.skuUploadBox}>
                 <Ionicons name={canAccessProductControls ? "cloud-outline" : "lock-closed-outline"} size={29} color={canAccessProductControls ? COLORS.green : COLORS.mutedText} />
                 <Text style={styles.skuUploadTitle}>{hasSkuSheet ? "Replace or Update your SKU sheet" : canAccessProductControls ? "Upload SKU Sheet" : "SKU Upload Locked"}</Text>
                 <Text style={styles.skuUploadHint}>{canAccessProductControls ? "Click to browse · .xlsx, .csv" : "Complete Company Information to unlock"}</Text>
               </TouchableOpacity>
               {selectedSkuFile ? <View style={styles.skuSelectedRow}><Text style={styles.selectedFile} numberOfLines={2}>{selectedSkuFile.name}</Text><ActionButton label="Upload sheet" busy={uploadingSku} onPress={() => void uploadSkuSheet()} /></View> : null}
-            </SectionCard>
+            </SectionCard> : null}
 
-            <SectionCard title="4. Plans And Subscription" status={hasPlanAccess ? "Paid" : hasSkuSheet ? "Payment required" : "Locked"} subtitle="View and manage your plans and subscription details.">
+            <SectionCard title={`${hasIntegration ? 3 : 4}. Plans And Subscription`} status={hasPlanAccess ? "Paid" : hasSkuSheet ? "Payment required" : "Locked"} subtitle="View and manage your plans and subscription details.">
               {hasPlanAccess ? (
                 <View style={styles.planStatus}><Ionicons name="checkmark-circle-outline" size={20} color={COLORS.green} /><Text style={styles.planText}>Plan activated</Text></View>
               ) : (
@@ -369,7 +371,7 @@ export default function AccountSettingsScreen() {
               )}
             </SectionCard>
 
-            <SectionCard title="5. Integrations" status={hasIntegration ? "Connected" : canAccessIntegrations ? "Ready to connect" : "Locked"} subtitle="Manage your marketplace integrations below.">
+            <SectionCard title={`${hasIntegration ? 4 : 5}. Integrations`} status={hasIntegration ? "Connected" : canAccessIntegrations ? "Ready to connect" : "Locked"} subtitle="Manage your marketplace integrations below.">
               {!canAccessIntegrations ? <Text style={styles.helper}>{hasSkuSheet ? "Complete the demo payment in Step 4 to unlock integrations." : "Upload your SKU sheet in Step 3 to continue."}</Text> : null}
               <View style={[styles.integrationGrid, !canAccessIntegrations && styles.lockedIntegrations]}>{connectedPlatforms.map((item) => <TouchableOpacity key={item.name} accessibilityRole="button" disabled={!canAccessIntegrations} activeOpacity={item.connected ? 1 : 0.75} onPress={() => {
                 if (!item.connected) Alert.alert("Connect on desktop", "To connect another marketplace, please use the desktop app.");
