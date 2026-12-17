@@ -234,6 +234,7 @@ export default function BusinessOverviewScreen() {
   const { width: viewportWidth } = useWindowDimensions();
   const { token } = useAuth();
   const [profile, setProfile] = useState<Profile>({});
+  const isMember = profile.is_member === true;
   const [activeOverviewTab, setActiveOverviewTab] = useState<"business_summary" | "planning_setup">(routeParams.tab === "planning_setup" ? "planning_setup" : "business_summary");
   const [summary, setSummary] = useState("");
   const [summaryDraft, setSummaryDraft] = useState("");
@@ -378,6 +379,7 @@ export default function BusinessOverviewScreen() {
   };
 
   const saveSummary = async () => {
+    if (isMember) return;
     if (!token) return;
     const country = String(profile.country || profile.country_name || "uk").toLowerCase();
     const month = monthKeyFor(new Date());
@@ -469,7 +471,7 @@ export default function BusinessOverviewScreen() {
                 <TouchableOpacity accessibilityRole="button" accessibilityLabel="Cancel business summary edit" disabled={saving} onPress={cancelSummaryEdit} style={[styles.summaryIconButton, styles.cancelIconButton]}>
                   <Ionicons name="close" size={18} color="#414042" />
                 </TouchableOpacity>
-              </View> : <TouchableOpacity accessibilityRole="button" onPress={() => { setSummaryDraft(summary); setWebsiteDraft(website); setSelectedPpt(null); setPptWasRemoved(false); setEditing(true); }} style={styles.editButton}><Ionicons name="create-outline" size={18} color={COLORS.darkText} /></TouchableOpacity>}
+              </View> : !isMember ? <TouchableOpacity accessibilityRole="button" onPress={() => { setSummaryDraft(summary); setWebsiteDraft(website); setSelectedPpt(null); setPptWasRemoved(false); setEditing(true); }} style={styles.editButton}><Ionicons name="create-outline" size={18} color={COLORS.darkText} /></TouchableOpacity> : null}
             </View>
             {editing ? <View style={styles.summaryEditContent}>
               <Text style={styles.characterLimit}>Max 250 characters</Text>

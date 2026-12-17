@@ -99,6 +99,7 @@ export default function AccountSettingsScreen() {
   const insets = useSafeAreaInsets();
   const { token, user } = useAuth();
   const [profile, setProfile] = useState<Profile>({});
+  const isMember = profile.is_member === true || user?.is_member === true;
   const [amazonMarketplaceIds, setAmazonMarketplaceIds] = useState<string[]>([]);
   const [connectionsLoading, setConnectionsLoading] = useState(true);
   const [form, setForm] = useState<FormState>(emptyForm);
@@ -165,7 +166,7 @@ export default function AccountSettingsScreen() {
   const setField = (key: keyof FormState, value: string) => setForm((current) => ({ ...current, [key]: value }));
 
   const save = async (body: Record<string, unknown>, onSuccess: () => void) => {
-    if (!token) return;
+    if (!token || isMember) return;
     try {
       setSaving(true);
       const response = await fetch(`${API_BASE_URL}/profileupdate`, {
@@ -216,7 +217,7 @@ export default function AccountSettingsScreen() {
   };
 
   const uploadSkuSheet = async () => {
-    if (!token || !selectedSkuFile) return;
+    if (!token || !selectedSkuFile || isMember) return;
     try {
       setUploadingSku(true);
       const formData = new FormData();
@@ -332,7 +333,7 @@ export default function AccountSettingsScreen() {
                 <Field label="Phone number" value={form.phone_number} editable={editingPersonal} onChangeText={(value) => setField("phone_number", value)} keyboardType="phone-pad" />
               </View>
               <View style={styles.passwordRow}><Ionicons name="lock-closed-outline" size={19} color={COLORS.green} /><View style={styles.passwordCopy}><Text style={styles.memberName}>Password</Text><Text style={styles.memberEmail}>••••••••••</Text><Text style={styles.passwordHint}>A secure verification code will be sent to your registered email.</Text></View><TouchableOpacity accessibilityRole="button" disabled={sendingPasswordReset} onPress={() => void sendPasswordReset()}>{sendingPasswordReset ? <ActivityIndicator size="small" color={COLORS.green} /> : <Text style={styles.resetText}>Reset password</Text>}</TouchableOpacity></View>
-              {editingPersonal ? <View style={styles.actions}><ActionButton label="Cancel" secondary onPress={() => { setForm(toForm(profile)); setEditingPersonal(false); }} /><ActionButton label="Save details" busy={saving} onPress={savePersonal} /></View> : <ActionButton label="Edit details" secondary onPress={() => setEditingPersonal(true)} />}
+              {!isMember && (editingPersonal ? <View style={styles.actions}><ActionButton label="Cancel" secondary onPress={() => { setForm(toForm(profile)); setEditingPersonal(false); }} /><ActionButton label="Save details" busy={saving} onPress={savePersonal} /></View> : <ActionButton label="Edit details" secondary onPress={() => setEditingPersonal(true)} />)}
             </SectionCard>
 
             <SectionCard title="2. Company Information" status={isCompanyComplete ? "Completed" : "Incomplete"} subtitle="Tell us about your business.">
@@ -348,10 +349,10 @@ export default function AccountSettingsScreen() {
                 <Field label="Country / region" value={form.address_country} editable={editingCompany} onChangeText={(value) => setField("address_country", value)} />
                 <Field label="Zipcode" value={form.address_zipcode} editable={editingCompany} onChangeText={(value) => setField("address_zipcode", value)} />
               </View>
-              {editingCompany ? <View style={styles.actions}><ActionButton label="Cancel" secondary onPress={() => { setForm(toForm(profile)); setEditingCompany(false); }} /><ActionButton label="Save company" busy={saving} onPress={saveCompany} /></View> : <ActionButton label="Edit company details" secondary onPress={() => setEditingCompany(true)} />}
+              {!isMember && (editingCompany ? <View style={styles.actions}><ActionButton label="Cancel" secondary onPress={() => { setForm(toForm(profile)); setEditingCompany(false); }} /><ActionButton label="Save company" busy={saving} onPress={saveCompany} /></View> : <ActionButton label="Edit company details" secondary onPress={() => setEditingCompany(true)} />)}
             </SectionCard>
 
-            {!hasIntegration ? <SectionCard title="3. Product & Inventory Controls" status={hasSkuSheet ? "Completed" : canAccessProductControls ? "Ready to upload" : "Locked"} subtitle="Upload your SKU sheet to set up your product catalog and stock.">
+            {!isMember && !hasIntegration ? <SectionCard title="3. Product & Inventory Controls" status={hasSkuSheet ? "Completed" : canAccessProductControls ? "Ready to upload" : "Locked"} subtitle="Upload your SKU sheet to set up your product catalog and stock.">
               <TouchableOpacity accessibilityRole="button" accessibilityLabel={hasSkuSheet ? "Replace or Update your SKU sheet" : "Choose SKU Sheet"} disabled={!canAccessProductControls || uploadingSku} activeOpacity={0.75} onPress={() => void pickSkuSheet()} style={styles.skuUploadBox}>
                 <Ionicons name={canAccessProductControls ? "cloud-outline" : "lock-closed-outline"} size={29} color={canAccessProductControls ? COLORS.green : COLORS.mutedText} />
                 <Text style={styles.skuUploadTitle}>{hasSkuSheet ? "Replace or Update your SKU sheet" : canAccessProductControls ? "Upload SKU Sheet" : "SKU Upload Locked"}</Text>
@@ -366,7 +367,7 @@ export default function AccountSettingsScreen() {
               ) : (
                 <View style={styles.planSetup}>
                   {/* <Text style={styles.helper}>{hasSkuSheet ? "Complete the demo payment to unlock integrations. No charge will be made." : "Upload your SKU sheet first to unlock payment."}</Text> */}
-                  <ActionButton label="Pay" compact disabled={!hasSkuSheet} onPress={payForPlan} />
+                  {!isMember ? <ActionButton label="Pay" compact disabled={!hasSkuSheet} onPress={payForPlan} /> : null}
                 </View>
               )}
             </SectionCard>

@@ -38,6 +38,7 @@ import Svg, {
 } from "react-native-svg";
 import { useAuth } from "../../services/auth/AuthContext";
 import { useUserProfile } from "../../services/auth/useUserProfile";
+import { memberDashboardViews } from "../../services/auth/memberAccess";
 import { COLORS } from "../../constants/colors";
 import {
     fetchAvailableMtdViews,
@@ -825,6 +826,7 @@ export default function DashboardScreen() {
     const insets = useSafeAreaInsets();
     const { token } = useAuth();
     const profile = useUserProfile();
+    const isMember = profile?.is_member === true;
     const [view, setView] = useState<MtdView>("uk");
     const [refreshing, setRefreshing] = useState(false);
     const [remoteRefreshing, setRemoteRefreshing] = useState(false);
@@ -936,19 +938,23 @@ export default function DashboardScreen() {
         setError(null);
         setLastUpdatedAt(null);
         try {
-            const availableViews = await fetchAvailableMtdViews(token, signal);
+            const availableViews = isMember ? memberDashboardViews(profile) : await fetchAvailableMtdViews(token, signal);
             if (signal?.aborted) return;
             const hasMarketplace = availableViews.some((availableView) => availableView !== "global");
-            if (!hasMarketplace) {
+            if (!hasMarketplace && !isMember) {
                 setPreviewMode(true);
                 setView("global");
                 setActiveDashboardTab("MTD Sales");
                 setLoading(false);
                 return;
             }
+            if (!hasMarketplace) {
+                setError("No dashboard country has been assigned to this member.");
+                return;
+            }
             setPreviewMode(false);
             if (!availableViews.includes(view)) {
-                setView(availableViews[1] ?? "global");
+                setView(availableViews.find((availableView) => availableView !== "global") ?? "global");
                 return;
             }
             // Render the last published snapshot immediately. UK/US background
@@ -985,7 +991,7 @@ export default function DashboardScreen() {
         } finally {
             if (!signal?.aborted) setLoading(false);
         }
-    }, [token, view]);
+    }, [token, view, profile, isMember]);
 
     useFocusEffect(useCallback(() => {
         const controller = new AbortController();
@@ -1087,7 +1093,7 @@ export default function DashboardScreen() {
     const brandName = profile?.brand_name || profile?.company_name || "Skin Elements";
 
     const handleRefresh = useCallback(async () => {
-        if (previewMode) return;
+        if (previewMode || isMember) return;
         setRefreshing(true);
         setError(null);
         try {
@@ -1107,7 +1113,7 @@ export default function DashboardScreen() {
         } finally {
             setRefreshing(false);
         }
-    }, [token, view, previewMode]);
+    }, [token, view, previewMode, isMember]);
 
     return (
         <View style={[styles.container, { paddingTop: insets.top + 2 }]}>
@@ -1145,6 +1151,7 @@ export default function DashboardScreen() {
                         </Heading>
                     </View>
                     {!previewMode && <View style={styles.pageHeadingActions}>
+                        {!isMember ? (
                         <TouchableOpacity
                             accessibilityRole="button"
                             accessibilityLabel="Refresh dashboard"
@@ -1159,6 +1166,7 @@ export default function DashboardScreen() {
                             )}
                             <Text style={styles.refreshButtonText}>{isRefreshing ? "Refreshing…" : "Refresh"}</Text>
                         </TouchableOpacity>
+                        ) : null}
                         <Text style={styles.lastUpdated} numberOfLines={1}>
                             {formatLastUpdated(lastUpdatedAt, view)}
                         </Text>
@@ -1281,7 +1289,7 @@ export default function DashboardScreen() {
                 {error ? (
                     <View style={styles.errorCard}>
                         <Text style={styles.errorText}>{error}</Text>
-                        <TouchableOpacity onPress={() => void handleRefresh()}>
+                        <TouchableOpacity onPress={() => void (isMember ? loadDashboard() : handleRefresh())}>
                             <Text style={styles.errorAction}>Try again</Text>
                         </TouchableOpacity>
                     </View>
@@ -1292,7 +1300,7 @@ export default function DashboardScreen() {
                     data={dashboardData.target}
                     currency={dashboardData.currency}
                     previousMonthLabel={dashboardData.previousMonthLabel}
-                    showEditIcon={view !== "global"}
+                    showEditIcon={view !== "global" && !isMember}
                     onEdit={() => router.push({ pathname: "/business-overview", params: { tab: "planning_setup", section: "objectives", edit: "1", country: view } } as any)}
                     comparisonPeriod={salesComparisonPeriod}
                 />

@@ -9,6 +9,7 @@ import { API_BASE_URL } from "../../constants/config";
 
 export type User = {
   user_id?: number | string;
+  is_member?: boolean;
   owner_user_id?: number | string;
   member_id?: number | string;
   email?: string;
@@ -20,6 +21,7 @@ export type User = {
   modules?: string[];
   marketplaces?: string[];
   countries?: string[];
+  country_access?: Record<string, string[]>;
 };
 
 type AuthContextType = {
@@ -59,18 +61,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signIn = async (email: string, password: string, keepLoggedIn = true) => {
-    const response = await fetch(`${API_BASE_URL}/login`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ email, password }),
-    });
+    const credentials = JSON.stringify({ email: email.trim().toLowerCase(), password });
+    const requestLogin = async (path: string) => {
+      const response = await fetch(`${API_BASE_URL}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: credentials,
+      });
+      const data = await response.json().catch(() => null);
+      return { response, data };
+    };
 
-    const data = await response.json();
+    let { response, data } = await requestLogin("/login");
+    if (!response.ok || !data?.token) {
+      ({ response, data } = await requestLogin("/member_login"));
+    }
 
-    if (!response.ok || !data.token) {
-      throw new Error(data.message || data.error || "Invalid login credentials.");
+    if (!response.ok || !data?.token) {
+      throw new Error(data?.message || data?.error || "Invalid login credentials.");
     }
 
     if (keepLoggedIn) {

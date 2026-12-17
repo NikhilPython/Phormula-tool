@@ -16,6 +16,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { Text } from "../typography";
 import { COLORS } from "../../constants/colors";
 import { useAuth } from "../../services/auth/AuthContext";
+import { useUserProfile } from "../../services/auth/useUserProfile";
+import { memberDashboardViews, memberCountryAccess } from "../../services/auth/memberAccess";
 import { useSidebarDrawer } from "./SidebarDrawerContext";
 import {
   fetchAvailableMtdViews,
@@ -43,12 +45,22 @@ const SIDEBAR_SECTIONS = [
   { title: "INVENTORY PLANNING", items: ["Inventory Forecast", "Dispatch Planning", "Purchase Order (PO) Planning", "P&L Forecast", "What-if Simulator"] },
   { title: "CURRENT INVENTORY", items: ["Inventory Insights", "SKU Information", "Recon Table", "Lost vs Compensation", "Expense Reconciliation"] },
 ];
+const MEMBER_INTELLIGENCE_SECTION = { title: "BUSINESS INTELLIGENCE", items: ["AI Insights", "Inventory Forecast", "P&L Forecast"] };
+
+const SECTION_MODULE: Record<string, string> = {
+  "LIVE DASHBOARD": "LIVE_DASHBOARD",
+  "FINANCIAL METRICS": "FINANCE_DASHBOARDS",
+  "INVENTORY PLANNING": "INVENTORY_PLANNING",
+  "CURRENT INVENTORY": "LIVE_DASHBOARD",
+  "BUSINESS INTELLIGENCE": "BUSINESS_INTELLIGENCE",
+};
 
 const SECTION_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
   "LIVE DASHBOARD": "speedometer-outline",
   "FINANCIAL METRICS": "stats-chart-outline",
   "INVENTORY PLANNING": "cube-outline",
   "CURRENT INVENTORY": "archive-outline",
+  "BUSINESS INTELLIGENCE": "bulb-outline",
 };
 
 const phormulaLogo = require("../../../assets/images/phormula-logo.png");
@@ -68,6 +80,12 @@ export default function AppSidebar({
   onDashboardTabChange,
 }: AppSidebarProps) {
   const { token } = useAuth();
+  const profile = useUserProfile();
+  const isMember = profile?.is_member === true;
+  const allowedModules = memberCountryAccess(profile)[selectedCountry.toUpperCase()] ?? [];
+  const visibleSections = isMember
+    ? [...SIDEBAR_SECTIONS, MEMBER_INTELLIGENCE_SECTION].filter((section) => allowedModules.includes(SECTION_MODULE[section.title]))
+    : SIDEBAR_SECTIONS;
   const { isOpen, open, close } = useSidebarDrawer();
   const { width: windowWidth } = useWindowDimensions();
   const panelWidth = Math.min(280, windowWidth * 0.82);
@@ -75,7 +93,7 @@ export default function AppSidebar({
   const backdropOpacity = useRef(new Animated.Value(0)).current;
   const isClosingRef = useRef(false);
   const [isCountryDropdownOpen, setIsCountryDropdownOpen] = useState(false);
-  const [availableCountries, setAvailableCountries] = useState<MtdView[]>(["global", "uk", "us"]);
+  const [availableCountries, setAvailableCountries] = useState<MtdView[]>([]);
   const [countriesLoading, setCountriesLoading] = useState(true);
   const [hoveredItem, setHoveredItem] = useState<string | null>(null);
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
@@ -127,6 +145,11 @@ export default function AppSidebar({
   }, [isOpen, close, panelWidth, panelTranslateX, backdropOpacity]);
 
   useEffect(() => {
+    if (isMember) {
+      setAvailableCountries(memberDashboardViews(profile));
+      setCountriesLoading(false);
+      return;
+    }
     if (!token) {
       setCountriesLoading(false);
       return;
@@ -137,13 +160,13 @@ export default function AppSidebar({
         if (!controller.signal.aborted) setAvailableCountries(countries);
       })
       .catch(() => {
-        if (!controller.signal.aborted) setAvailableCountries(["global", "uk", "us"]);
+        if (!controller.signal.aborted) setAvailableCountries(["global"]);
       })
       .finally(() => {
         if (!controller.signal.aborted) setCountriesLoading(false);
       });
     return () => controller.abort();
-  }, [token]);
+  }, [token, profile, isMember]);
 
   return (
     <>
@@ -214,6 +237,8 @@ export default function AppSidebar({
                       <ActivityIndicator color={COLORS.green} />
                       <Text style={styles.loadingText}>Loading countries…</Text>
                     </View>
+                  ) : availableCountries.length === 0 ? (
+                    <Text style={styles.loadingText}>No countries available</Text>
                   ) : availableCountries.map((country) => {
                     const selected = country === selectedCountry;
                     return (
@@ -240,7 +265,7 @@ export default function AppSidebar({
             </View>
 
             <ScrollView style={styles.menuScroll} showsVerticalScrollIndicator={false}>
-              {SIDEBAR_SECTIONS.map((section) => (
+              {visibleSections.map((section) => (
                 <View key={section.title} style={styles.section}>
                   <Pressable
                     accessibilityRole="button"
