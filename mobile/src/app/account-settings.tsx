@@ -12,6 +12,7 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Text, TextInput } from "../components/typography";
 import Heading from "../components/ui/Heading";
@@ -91,6 +92,7 @@ function ActionButton({ label, onPress, secondary = false, disabled = false, bus
 }
 
 export default function AccountSettingsScreen() {
+  const router = useRouter();
   const insets = useSafeAreaInsets();
   const { token, user } = useAuth();
   const [profile, setProfile] = useState<Profile>({});
@@ -98,6 +100,7 @@ export default function AccountSettingsScreen() {
   const [form, setForm] = useState<FormState>(emptyForm);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [sendingPasswordReset, setSendingPasswordReset] = useState(false);
   const [editingPersonal, setEditingPersonal] = useState(false);
   const [editingCompany, setEditingCompany] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -172,18 +175,21 @@ export default function AccountSettingsScreen() {
   };
 
   const sendPasswordReset = async () => {
-    const email = form.email || user?.email || "";
+    const email = (form.email || user?.email || "").trim().toLowerCase();
     if (!email) { Alert.alert("Email unavailable", "Your account email address is not available."); return; }
     try {
+      setSendingPasswordReset(true);
       const response = await fetch(`${API_BASE_URL}/forgot_password`, {
         method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ email }),
       });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result?.message || result?.error || "Unable to send a password reset code.");
-      Alert.alert("Verification code sent", result?.message || `A secure verification code was sent to ${email}.`);
+      if (!response.ok || result?.success === false) throw new Error(result?.message || result?.error || "Unable to send a password reset code.");
+      router.push({ pathname: "/(auth)/forgot-password", params: { email, codeSent: "1", from: "account-settings" } });
     } catch (error) {
       Alert.alert("Could not reset password", error instanceof Error ? error.message : "Please try again.");
+    } finally {
+      setSendingPasswordReset(false);
     }
   };
 
@@ -212,7 +218,7 @@ export default function AccountSettingsScreen() {
                 <Field label="Email" value={form.email || user?.email || ""} />
                 <Field label="Phone number" value={form.phone_number} editable={editingPersonal} onChangeText={(value) => setField("phone_number", value)} keyboardType="phone-pad" />
               </View>
-              <View style={styles.passwordRow}><Ionicons name="lock-closed-outline" size={19} color={COLORS.green} /><View style={styles.passwordCopy}><Text style={styles.memberName}>Password</Text><Text style={styles.memberEmail}>••••••••••</Text><Text style={styles.passwordHint}>A secure verification code will be sent to your registered email.</Text></View><TouchableOpacity onPress={() => void sendPasswordReset()}><Text style={styles.resetText}>Reset password</Text></TouchableOpacity></View>
+              <View style={styles.passwordRow}><Ionicons name="lock-closed-outline" size={19} color={COLORS.green} /><View style={styles.passwordCopy}><Text style={styles.memberName}>Password</Text><Text style={styles.memberEmail}>••••••••••</Text><Text style={styles.passwordHint}>A secure verification code will be sent to your registered email.</Text></View><TouchableOpacity accessibilityRole="button" disabled={sendingPasswordReset} onPress={() => void sendPasswordReset()}>{sendingPasswordReset ? <ActivityIndicator size="small" color={COLORS.green} /> : <Text style={styles.resetText}>Reset password</Text>}</TouchableOpacity></View>
               {editingPersonal ? <View style={styles.actions}><ActionButton label="Cancel" secondary onPress={() => { setForm(toForm(profile)); setEditingPersonal(false); }} /><ActionButton label="Save details" busy={saving} onPress={savePersonal} /></View> : <ActionButton label="Edit details" secondary onPress={() => setEditingPersonal(true)} />}
             </SectionCard>
 
