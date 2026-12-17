@@ -9,7 +9,6 @@ import {
     ScrollView,
     ActivityIndicator,
     Image,
-    Modal,
     Pressable,
     TextInput as NativeTextInput,
 } from "react-native";
@@ -20,22 +19,26 @@ import { Link, useRouter } from "expo-router";
 import { API_BASE_URL } from "../../constants/config";
 import { useAuth } from "../../services/auth/AuthContext";
 import { COLORS } from "../../constants/colors";
+import { ALL_COUNTRIES, type CountryCode } from "../../constants/countryCodes";
 
-const PHONE_COUNTRIES = [
-    { name: "United States", flag: "🇺🇸", dialCode: "+1" },
-    { name: "Canada", flag: "🇨🇦", dialCode: "+1" },
-    { name: "United Kingdom", flag: "🇬🇧", dialCode: "+44" },
-    { name: "India", flag: "🇮🇳", dialCode: "+91" },
-    { name: "Australia", flag: "🇦🇺", dialCode: "+61" },
-];
+const PRIORITY_CODES = ["US", "IN", "GB", "CA"];
+const PRIORITY_COUNTRIES = ALL_COUNTRIES.filter((country) => PRIORITY_CODES.includes(country.code));
+const OTHER_COUNTRIES = ALL_COUNTRIES.filter((country) => !PRIORITY_CODES.includes(country.code));
+
+const countryCodeToFlagEmoji = (iso2: string) => iso2
+    .toUpperCase()
+    .replace(/./g, (character) => String.fromCodePoint(127397 + character.charCodeAt(0)));
 
 export default function SignUpScreen() {
     const router = useRouter();
     const { signIn } = useAuth();
     const [name, setName] = useState("");
     const [phone, setPhone] = useState("");
-    const [phoneCountry, setPhoneCountry] = useState(PHONE_COUNTRIES[0]);
+    const [phoneCountry, setPhoneCountry] = useState<CountryCode>(
+        ALL_COUNTRIES.find((country) => country.code === "US") ?? ALL_COUNTRIES[0],
+    );
     const [showCountryPicker, setShowCountryPicker] = useState(false);
+    const [countryPickerTop, setCountryPickerTop] = useState(0);
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [confirmPassword, setConfirmPassword] = useState("");
@@ -73,10 +76,6 @@ export default function SignUpScreen() {
             return next.join("").trimEnd();
         });
         if (index < 5) otpInputs.current[index + 1]?.focus();
-    };
-
-    const choosePhoneCountry = () => {
-        setShowCountryPicker(true);
     };
 
     useEffect(() => {
@@ -121,7 +120,7 @@ export default function SignUpScreen() {
             setSubmitting(true);
             const result = await postAuth("/register", {
                 name: name.trim(), email: email.trim().toLowerCase(), password,
-                phone_number: `${phoneCountry.dialCode}${phone.trim()}`,
+                phone_number: `${phoneCountry.label}${phone.trim()}`,
             });
             if (result?.requires_verification) {
                 setAwaitingVerification(true);
@@ -174,6 +173,7 @@ export default function SignUpScreen() {
         >
             <ScrollView
                 contentContainerStyle={styles.content}
+                nestedScrollEnabled
                 keyboardShouldPersistTaps="handled"
             >
                 <Image
@@ -248,15 +248,20 @@ export default function SignUpScreen() {
                 </View>
 
                 <Text style={styles.label}>Phone Number</Text>
+                <View
+                    style={styles.phoneFieldContainer}
+                    onLayout={(event) => setCountryPickerTop(event.nativeEvent.layout.y + 52)}
+                >
                 <View style={styles.phoneInputRow}>
                     <TouchableOpacity
                         accessibilityRole="button"
-                        accessibilityLabel={`Country code ${phoneCountry.dialCode}; change country`}
-                        onPress={choosePhoneCountry}
+                        accessibilityLabel={`Country code ${phoneCountry.label}; change country`}
+                        accessibilityState={{ expanded: showCountryPicker }}
+                        onPress={() => setShowCountryPicker((open) => !open)}
                         style={styles.countryCodeButton}
                     >
-                        <Text style={styles.countryFlag}>{phoneCountry.flag}</Text>
-                        <Text style={styles.countryDialCode}>{phoneCountry.dialCode}</Text>
+                        <Text style={styles.countryFlag}>{countryCodeToFlagEmoji(phoneCountry.code)}</Text>
+                        <Text style={styles.countryDialCode}>{phoneCountry.label}</Text>
                         <Ionicons name="chevron-down" size={15} color="#526179" />
                     </TouchableOpacity>
                     <View style={styles.phoneDivider} />
@@ -269,6 +274,42 @@ export default function SignUpScreen() {
                         keyboardType="phone-pad"
                     />
                 </View>
+                </View>
+                {showCountryPicker ? (
+                    <>
+                        <Pressable
+                            style={styles.countryDropdownDismissArea}
+                            onPress={() => setShowCountryPicker(false)}
+                            accessibilityLabel="Close country code list"
+                        />
+                        <View style={[styles.countryDropdown, { top: countryPickerTop }]}>
+                            <ScrollView
+                                style={styles.countryDropdownList}
+                                nestedScrollEnabled
+                                scrollEnabled
+                                keyboardShouldPersistTaps="always"
+                                showsVerticalScrollIndicator
+                                persistentScrollbar
+                            >
+                                {[...PRIORITY_COUNTRIES, ...OTHER_COUNTRIES].map((country) => (
+                                    <TouchableOpacity
+                                        key={country.code}
+                                        style={styles.countryDropdownOption}
+                                        onPress={() => {
+                                            setPhoneCountry(country);
+                                            setPhone("");
+                                            setShowCountryPicker(false);
+                                        }}
+                                    >
+                                        <Text style={styles.countryFlag}>{countryCodeToFlagEmoji(country.code)}</Text>
+                                        <Text numberOfLines={1} style={styles.countryDropdownName}>{country.name}</Text>
+                                        <Text style={styles.countryDropdownDialCode}>{country.label}</Text>
+                                    </TouchableOpacity>
+                                ))}
+                            </ScrollView>
+                        </View>
+                    </>
+                ) : null}
 
                 <View style={styles.fieldRow}>
                     <View style={styles.halfField}>
@@ -344,31 +385,6 @@ export default function SignUpScreen() {
                     </Link>
                 </View>
             </ScrollView>
-            <Modal
-                visible={showCountryPicker}
-                transparent
-                animationType="fade"
-                onRequestClose={() => setShowCountryPicker(false)}
-            >
-                <Pressable style={styles.countryPickerBackdrop} onPress={() => setShowCountryPicker(false)}>
-                    <Pressable style={styles.countryPickerCard} onPress={(event) => event.stopPropagation()}>
-                        <Text style={styles.countryPickerTitle}>Choose country code</Text>
-                        {PHONE_COUNTRIES.map((country) => (
-                            <TouchableOpacity
-                                key={country.name}
-                                style={styles.countryPickerOption}
-                                onPress={() => {
-                                    setPhoneCountry(country);
-                                    setShowCountryPicker(false);
-                                }}
-                            >
-                                <Text style={styles.countryPickerLabel}>{country.flag}  {country.name}</Text>
-                                <Text style={styles.countryPickerDialCode}>{country.dialCode}</Text>
-                            </TouchableOpacity>
-                        ))}
-                    </Pressable>
-                </Pressable>
-            </Modal>
         </KeyboardAvoidingView>
     );
 }
@@ -445,6 +461,9 @@ const styles = StyleSheet.create({
         backgroundColor: "#FFFFFF",
         marginBottom: 20,
     },
+    phoneFieldContainer: {
+        width: "100%",
+    },
     countryCodeButton: {
         height: "100%",
         flexDirection: "row",
@@ -459,42 +478,48 @@ const styles = StyleSheet.create({
         color: "#344054",
         fontSize: 13,
     },
-    countryPickerBackdrop: {
-        flex: 1,
-        justifyContent: "center",
-        padding: 24,
-        backgroundColor: "rgba(16, 24, 40, 0.4)",
+    countryDropdownDismissArea: {
+        position: "absolute",
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+        zIndex: 10,
+        elevation: 1,
     },
-    countryPickerCard: {
-        width: "100%",
-        maxWidth: 360,
-        alignSelf: "center",
-        padding: 16,
-        borderRadius: 16,
+    countryDropdown: {
+        position: "absolute",
+        left: 24,
+        right: 24,
+        height: 224,
+        borderWidth: 1,
+        borderColor: "#DDE5E0",
+        borderRadius: 10,
         backgroundColor: "#FFFFFF",
+        overflow: "hidden",
+        zIndex: 20,
+        elevation: 8,
     },
-    countryPickerTitle: {
-        color: COLORS.darkText,
-        fontSize: 17,
-        fontWeight: "700",
-        marginBottom: 8,
+    countryDropdownList: {
+        flex: 1,
     },
-    countryPickerOption: {
-        minHeight: 48,
+    countryDropdownOption: {
+        minHeight: 42,
         flexDirection: "row",
         alignItems: "center",
-        justifyContent: "space-between",
-        borderBottomWidth: 1,
+        gap: 9,
+        paddingHorizontal: 10,
+        borderBottomWidth: StyleSheet.hairlineWidth,
         borderBottomColor: "#EEF1EF",
-        paddingHorizontal: 4,
     },
-    countryPickerLabel: {
+    countryDropdownName: {
+        flex: 1,
         color: COLORS.darkText,
-        fontSize: 14,
+        fontSize: 13,
     },
-    countryPickerDialCode: {
+    countryDropdownDialCode: {
         color: COLORS.mutedText,
-        fontSize: 14,
+        fontSize: 13,
     },
     phoneDivider: {
         height: 28,
