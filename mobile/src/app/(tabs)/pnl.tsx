@@ -12,6 +12,7 @@ import { useAuth } from "../../services/auth/AuthContext";
 import { useSidebarDrawer } from "../../components/navigation/SidebarDrawerContext";
 import PreviewModeOverlay from "../../components/ui/PreviewModeOverlay";
 import { useMarketplacePreview } from "../../hooks/useMarketplacePreview";
+import FinanceGraphs from "../../components/finance/FinanceGraphs";
 
 type CardMetrics = { current: Record<string, number>; previous: Record<string, number>; deltas: Record<string, number | null> };
 const cards = [
@@ -35,11 +36,12 @@ export default function PnlScreen() {
   const [period, setPeriod] = useState<FinancePeriod>(() => normalizeFinancePeriod({ range: "yearly", month: new Date().getMonth() + 1, quarter: Math.ceil((new Date().getMonth() + 1) / 3), year: new Date().getFullYear() }));
   const [openPeriodDropdown, setOpenPeriodDropdown] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<CardMetrics | null>(null);
+  const [financeResponse, setFinanceResponse] = useState<Record<string, any> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!token || previewMode) { setMetrics(null); return; }
+    if (!token || previewMode) { setMetrics(null); setFinanceResponse(null); return; }
     const safePeriod = normalizeFinancePeriod(period);
     if (safePeriod.year !== period.year || safePeriod.month !== period.month || safePeriod.quarter !== period.quarter) {
       setPeriod(safePeriod);
@@ -61,11 +63,15 @@ export default function PnlScreen() {
     setLoading(true);
     setError(null);
     setMetrics(null);
+    setFinanceResponse(null);
     void fetch(url.toString(), { headers: { Accept: "application/json", Authorization: `Bearer ${token}` }, signal: controller.signal })
       .then(async (response) => {
         const data = await response.json();
         if (!response.ok) throw new Error(data?.error || "Could not load financial metrics.");
-        if (!controller.signal.aborted) setMetrics(data?.card_metrics ?? null);
+        if (!controller.signal.aborted) {
+          setMetrics(data?.card_metrics ?? null);
+          setFinanceResponse(data);
+        }
       })
       .catch((reason) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Could not load financial metrics."); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
@@ -106,6 +112,7 @@ export default function PnlScreen() {
             borderColor={card.color}
           />)}
         </View>}
+        {!loading && !error && financeResponse && <FinanceGraphs period={period} country={selectedMarket} token={token} response={financeResponse} />}
         {!loading && !error && !metrics?.current && !previewMode && <Text style={styles.message}>No financial metrics found for this period.</Text>}
       </ScrollView>
       <PreviewModeOverlay visible={previewMode} />
