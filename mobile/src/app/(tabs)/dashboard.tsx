@@ -1214,6 +1214,7 @@ export default function DashboardScreen() {
                             {!isRefreshing && <Animated.View pointerEvents="none" style={[styles.refreshButtonShimmer, { opacity: refreshShimmer.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0.3, 0.55, 0.3] }), transform: [{ translateX: refreshShimmer.interpolate({ inputRange: [0, 1], outputRange: [-48, 110] }) }, { rotate: "12deg" }] }]} />}
                             <Ionicons name="sparkles" size={15} color="#F8EDCE" />
                             <Text style={styles.refreshButtonText}>{isRefreshing ? "Refreshing…" : "Refresh"}</Text>
+                            {isRefreshing && <View pointerEvents="none" style={styles.refreshButtonLoadingOverlay} />}
                         </TouchableOpacity>
                         ) : null}
                         <Text style={styles.lastUpdated} numberOfLines={1}>
@@ -1457,6 +1458,7 @@ const styles = StyleSheet.create({
     refreshButtonAnimatedBackground: { position: "absolute", top: 0, left: 0 },
     refreshButtonShimmer: { position: "absolute", top: -10, bottom: -10, left: 0, width: 28, backgroundColor: "rgba(248,237,206,0.22)" },
     refreshButtonText: { color: "#F8EDCE", fontSize: 12, fontWeight: "700", zIndex: 2 },
+    refreshButtonLoadingOverlay: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, zIndex: 3, backgroundColor: "rgba(255,255,255,0.35)" },
     lastUpdated: { flexShrink: 1, textAlign: "right", color: COLORS.mutedText, fontSize: 10 },
     /* view selector */
     dashboardTabSelector: { marginBottom: 12, alignItems: "flex-start" },

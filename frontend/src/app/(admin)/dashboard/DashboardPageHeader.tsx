@@ -182,6 +182,7 @@ export default function DashboardPageHeader<TTab extends string = string>({
                                 <AiButton
                                     onClick={handleHardRefresh}
                                     disabled={pageLoading || refreshDisabled}
+                                    loadingOverlay={pageLoading}
                                     className={`shrink-0 rounded-md shadow-sm
                         px-2 py-1 text-[10px]
                         sm:px-3 sm:py-1.5 sm:text-xs

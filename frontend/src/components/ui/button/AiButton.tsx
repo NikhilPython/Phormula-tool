@@ -5,6 +5,7 @@ type AiButtonProps = {
   onClick?: () => void;
   disabled?: boolean;
   loading?: boolean;
+  loadingOverlay?: boolean;
   children?: React.ReactNode;
   className?: string;
 };
@@ -13,6 +14,7 @@ export const AiButton: React.FC<AiButtonProps> = ({
   onClick,
   disabled = false,
   loading = false,
+  loadingOverlay = false,
   children = "AI Insights",
   className = "",
 }) => {
@@ -21,6 +23,7 @@ export const AiButton: React.FC<AiButtonProps> = ({
       type="button"
       onClick={onClick}
       disabled={disabled}
+      aria-busy={loadingOverlay}
       className={[
         "relative overflow-hidden",
         "bg-custom-effect",
@@ -47,6 +50,8 @@ export const AiButton: React.FC<AiButtonProps> = ({
 
       {/* Shimmer overlay */}
       <span className="ai-shimmer" aria-hidden="true" />
+
+      {loadingOverlay && <span className="ai-loading-overlay" aria-hidden="true" />}
 
       {/* Content */}
       <span className="relative z-10 flex items-center gap-1 text-xs 2xl:text-sm">
@@ -108,6 +113,15 @@ export const AiButton: React.FC<AiButtonProps> = ({
           mix-blend-mode: overlay;
           pointer-events: none;
           z-index: 2;
+        }
+
+        .ai-loading-overlay {
+          position: absolute;
+          inset: 0;
+          z-index: 3;
+          border-radius: inherit;
+          background: rgba(255, 255, 255, 0.4);
+          pointer-events: none;
         }
 
         button:hover .ai-animated-bg {
