@@ -13,6 +13,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useFocusEffect } from "expo-router";
 import { Text } from "../typography";
 import { COLORS } from "../../constants/colors";
 import { useAuth } from "../../services/auth/AuthContext";
@@ -87,6 +88,14 @@ export default function AppSidebar({
     ? [...SIDEBAR_SECTIONS, MEMBER_INTELLIGENCE_SECTION].filter((section) => allowedModules.includes(SECTION_MODULE[section.title]))
     : SIDEBAR_SECTIONS;
   const { isOpen, open, close } = useSidebarDrawer();
+  const [isFocused, setIsFocused] = useState(false);
+  useFocusEffect(useCallback(() => {
+    setIsFocused(true);
+    return () => {
+      setIsFocused(false);
+      close();
+    };
+  }, [close]));
   const { width: windowWidth } = useWindowDimensions();
   const panelWidth = Math.min(280, windowWidth * 0.82);
   const panelTranslateX = useRef(new Animated.Value(panelWidth)).current;
@@ -104,7 +113,7 @@ export default function AppSidebar({
   });
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !isFocused) return;
     isClosingRef.current = false;
     panelTranslateX.setValue(panelWidth);
     backdropOpacity.setValue(0);
@@ -121,7 +130,7 @@ export default function AppSidebar({
         useNativeDriver: true,
       }),
     ]).start();
-  }, [isOpen, panelWidth, panelTranslateX, backdropOpacity]);
+  }, [isOpen, isFocused, panelWidth, panelTranslateX, backdropOpacity]);
 
   const closeSidebar = useCallback(() => {
     if (!isOpen || isClosingRef.current) return;
@@ -180,7 +189,7 @@ export default function AppSidebar({
       </TouchableOpacity>
 
       <Modal
-        visible={isOpen}
+        visible={isOpen && isFocused}
         transparent
         animationType="none"
         onRequestClose={closeSidebar}

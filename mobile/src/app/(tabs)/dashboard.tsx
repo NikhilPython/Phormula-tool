@@ -9,7 +9,6 @@ import {
     StyleSheet,
     TouchableOpacity,
     ScrollView,
-    ActivityIndicator,
     useWindowDimensions,
     PanResponder,
 } from "react-native";
@@ -1171,14 +1170,14 @@ export default function DashboardScreen() {
                         {!isMember ? (
                         <TouchableOpacity
                             accessibilityRole="button"
-                            accessibilityLabel="Refresh dashboard"
+                            accessibilityLabel={isRefreshing ? "Refreshing dashboard" : "Refresh dashboard"}
                             onPress={() => void handleRefresh()}
                             onLayout={(event) => {
                                 const { width, height } = event.nativeEvent.layout;
                                 setRefreshButtonSize((size) => size.width === width && size.height === height ? size : { width, height });
                             }}
                             disabled={isRefreshing}
-                            style={[styles.refreshButton, isRefreshing && styles.refreshButtonDisabled]}
+                            style={styles.refreshButton}
                         >
                             <Svg pointerEvents="none" style={styles.refreshButtonBackground} width="100%" height="100%">
                                 <Defs>
@@ -1189,7 +1188,7 @@ export default function DashboardScreen() {
                                 </Defs>
                                 <Rect width="100%" height="100%" fill="url(#refreshBase)" />
                             </Svg>
-                            {refreshButtonSize.width > 0 && refreshButtonSize.height > 0 && (
+                            {!isRefreshing && refreshButtonSize.width > 0 && refreshButtonSize.height > 0 && (
                                 <Animated.View pointerEvents="none" style={[styles.refreshButtonAnimatedBackground, {
                                     width: refreshButtonSize.width * 3.2,
                                     height: refreshButtonSize.height * 3.2,
@@ -1212,12 +1211,8 @@ export default function DashboardScreen() {
                                     </Svg>
                                 </Animated.View>
                             )}
-                            <Animated.View pointerEvents="none" style={[styles.refreshButtonShimmer, { opacity: refreshShimmer.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0.3, 0.55, 0.3] }), transform: [{ translateX: refreshShimmer.interpolate({ inputRange: [0, 1], outputRange: [-48, 110] }) }, { rotate: "12deg" }] }]} />
-                            {isRefreshing ? (
-                                <ActivityIndicator size="small" color="#F8EDCE" />
-                            ) : (
-                                <Ionicons name="sparkles" size={15} color="#F8EDCE" />
-                            )}
+                            {!isRefreshing && <Animated.View pointerEvents="none" style={[styles.refreshButtonShimmer, { opacity: refreshShimmer.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0.3, 0.55, 0.3] }), transform: [{ translateX: refreshShimmer.interpolate({ inputRange: [0, 1], outputRange: [-48, 110] }) }, { rotate: "12deg" }] }]} />}
+                            <Ionicons name="sparkles" size={15} color="#F8EDCE" />
                             <Text style={styles.refreshButtonText}>{isRefreshing ? "Refreshing…" : "Refresh"}</Text>
                         </TouchableOpacity>
                         ) : null}
@@ -1461,7 +1456,6 @@ const styles = StyleSheet.create({
     refreshButtonBackground: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
     refreshButtonAnimatedBackground: { position: "absolute", top: 0, left: 0 },
     refreshButtonShimmer: { position: "absolute", top: -10, bottom: -10, left: 0, width: 28, backgroundColor: "rgba(248,237,206,0.22)" },
-    refreshButtonDisabled: { opacity: 0.5 },
     refreshButtonText: { color: "#F8EDCE", fontSize: 12, fontWeight: "700", zIndex: 2 },
     lastUpdated: { flexShrink: 1, textAlign: "right", color: COLORS.mutedText, fontSize: 10 },
     /* view selector */
