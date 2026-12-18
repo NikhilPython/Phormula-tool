@@ -153,6 +153,17 @@ function AnalysisCard({ item, currency }: { item: MetricCard; currency: string }
 }
 
 export default function BusinessAnalysis({ token, view, response, loading, previewMode = false, comparisonPeriod, onComparisonPeriodChange, pendingActionItem, dashboardScrollRef, dashboardScrollOffsetRef, onActionItemHandled }: Props) {
+  const [keepActionItemsMounted, setKeepActionItemsMounted] = useState(false);
+  const [notificationPeriod, setNotificationPeriod] = useState<{ month: string; year: number } | null>(null);
+  useEffect(() => {
+    if (!pendingActionItem) return;
+    setKeepActionItemsMounted(true);
+    const now = new Date();
+    setNotificationPeriod({
+      month: pendingActionItem.assignment?.month || new Intl.DateTimeFormat("en-US", { month: "long" }).format(now),
+      year: pendingActionItem.assignment?.year || now.getFullYear(),
+    });
+  }, [pendingActionItem]);
   const scope: MtdView = view;
   const [ageSummary, setAgeSummary] = useState<any[]>([]);
   const [currentInventory, setCurrentInventory] = useState<any>(null);
@@ -374,12 +385,13 @@ export default function BusinessAnalysis({ token, view, response, loading, previ
     ];
   }, [response, comparisonPeriod, view, scope, ageSummary, currentInventory, month, year, globalMtdTacos]);
 
-  if (loading && !response) return <ViewportLoader size={150} label="Loading Business Analysis…" />;
-  if (!response) return <View style={styles.empty}><Text style={styles.emptyTitle}>Business Analysis data is not available yet</Text></View>;
   const currency = currencyFor(view, scope);
+  const actionMonth = notificationPeriod?.month || pendingActionItem?.assignment?.month || month || new Intl.DateTimeFormat("en-US", { month: "long" }).format(new Date());
+  const actionYear = notificationPeriod?.year || pendingActionItem?.assignment?.year || Number(year);
 
   return (
     <View style={styles.container}>
+      {!response && (pendingActionItem || keepActionItemsMounted) ? <Heading variant="section">Business Analysis</Heading> : loading && !response ? <ViewportLoader size={150} label="Loading Business Analysis…" /> : !response ? <View style={styles.empty}><Text style={styles.emptyTitle}>Business Analysis data is not available yet</Text></View> : <>
       <View style={styles.headingRow}>
         <View style={styles.headingCopy}>
           <Heading variant="section">Business Analysis</Heading>
@@ -390,13 +402,17 @@ export default function BusinessAnalysis({ token, view, response, loading, previ
       <View style={styles.grid}>
         {cardItems.map((item) => <AnalysisCard key={item.key} item={item} currency={currency} />)}
       </View>
-      <ActionItems token={token} country={view} month={month} year={Number(year)} previewMode={previewMode} pendingTarget={pendingActionItem} dashboardScrollRef={dashboardScrollRef} dashboardScrollOffsetRef={dashboardScrollOffsetRef} onTargetHandled={onActionItemHandled} />
+      </>}
+      <View style={!response && !pendingActionItem && !keepActionItemsMounted ? styles.hiddenActionItems : undefined}>
+        <ActionItems token={token} country={view} month={actionMonth} year={actionYear} previewMode={previewMode} pendingTarget={pendingActionItem} dashboardScrollRef={dashboardScrollRef} dashboardScrollOffsetRef={dashboardScrollOffsetRef} onTargetHandled={onActionItemHandled} />
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { marginTop: 8, gap: 10 },
+  hiddenActionItems: { display: "none" },
   headingRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   headingCopy: { flex: 1, minWidth: 0 },
   subtitle: { color: "#50627A", fontSize: 10, lineHeight: 14, marginTop: 2 },

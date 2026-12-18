@@ -830,7 +830,7 @@ export default function DashboardScreen() {
     const { token } = useAuth();
     const profile = useUserProfile();
     const isMember = profile?.is_member === true;
-    const { selectedCountry: view, setSelectedCountry: setView } = useSidebarDrawer();
+    const { selectedCountry: view, setSelectedCountry: setView, notificationTarget, setNotificationTarget } = useSidebarDrawer();
     const [refreshing, setRefreshing] = useState(false);
     const [remoteRefreshing, setRemoteRefreshing] = useState(false);
     const isRefreshing = refreshing || remoteRefreshing;
@@ -877,6 +877,11 @@ export default function DashboardScreen() {
         if (target.assignment) setView(target.assignment.country as MtdView);
         setActiveDashboardTab("Business Analysis");
     }, []);
+    useFocusEffect(useCallback(() => {
+        if (!notificationTarget) return;
+        handleNotificationActionItem(notificationTarget);
+        setNotificationTarget(null);
+    }, [notificationTarget, handleNotificationActionItem, setNotificationTarget]));
     const handleActionItemHandled = useCallback(() => setPendingActionItem(null), []);
     const activeDashboardTabRef = useRef(activeDashboardTab);
     activeDashboardTabRef.current = activeDashboardTab;
@@ -1240,17 +1245,7 @@ export default function DashboardScreen() {
 
                 <View style={{ width: "100%", overflow: "hidden" }} {...dashboardSwipeResponder.panHandlers}>
                 <Animated.View style={{ width: "100%", transform: [{ translateX: dashboardPageTranslateX }] }}>
-                {activeDashboardTab === "Inventory Insights" ? (
-                    <InventoryInsights
-                        token={token}
-                        view={view}
-                        globalCountry={globalMtdView === "us" ? "us" : "uk"}
-                        onGlobalCountryChange={(country) => setGlobalMtdView(country)}
-                        month={activeResponse?.monthName ?? new Intl.DateTimeFormat("en-US", { month: "long" }).format(new Date())}
-                        year={activeResponse?.year ?? new Date().getFullYear()}
-                        previewMode={previewMode}
-                    />
-                ) : activeDashboardTab === "Business Analysis" ? (
+                <View style={activeDashboardTab !== "Business Analysis" && styles.hiddenDashboardSection}>
                     <BusinessAnalysis
                         token={token}
                         view={view}
@@ -1265,6 +1260,17 @@ export default function DashboardScreen() {
                         dashboardScrollRef={dashboardScrollRef}
                         dashboardScrollOffsetRef={dashboardScrollOffsetRef}
                         onActionItemHandled={handleActionItemHandled}
+                    />
+                </View>
+                {activeDashboardTab === "Inventory Insights" ? (
+                    <InventoryInsights
+                        token={token}
+                        view={view}
+                        globalCountry={globalMtdView === "us" ? "us" : "uk"}
+                        onGlobalCountryChange={(country) => setGlobalMtdView(country)}
+                        month={activeResponse?.monthName ?? new Intl.DateTimeFormat("en-US", { month: "long" }).format(new Date())}
+                        year={activeResponse?.year ?? new Date().getFullYear()}
+                        previewMode={previewMode}
                     />
                 ) : activeDashboardTab === "MTD Sales" ? (
                     <>
@@ -1377,7 +1383,7 @@ export default function DashboardScreen() {
                     comparisonPeriod={salesComparisonPeriod}
                 />
                     </>
-                ) : (
+                ) : activeDashboardTab === "P&L Breakdown" ? (
                     <>
                         <View style={styles.pnlScopeControls}>
                             <View style={styles.pnlScopeLeft}>
@@ -1418,7 +1424,7 @@ export default function DashboardScreen() {
                             </View>
                         )}
                     </>
-                )}
+                ) : null}
                 </Animated.View>
                 </View>
             </ScrollView>
@@ -1434,6 +1440,7 @@ export default function DashboardScreen() {
    ========================================================= */
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: COLORS.bgApp, paddingHorizontal: 16 },
+    hiddenDashboardSection: { display: "none" },
 
     /* header */
     pageHeading: { marginBottom: 16, gap: 8 },

@@ -8,6 +8,7 @@ import { useUserProfile } from "../../services/auth/useUserProfile";
 import type { MtdView } from "../../services/dashboard/dashboardApi";
 import DashboardHeader from "./DashboardHeader";
 import { useSidebarDrawer } from "./SidebarDrawerContext";
+import type { ActionItemNavigationTarget } from "../dashboard/ActionItems";
 
 type Props = {
   title: string;
@@ -21,10 +22,14 @@ type Props = {
 
 export default function OverviewPageHeader({ title, subtitle, activeItem, activeSection, previewMode, country: controlledCountry, onCountryChange }: Props) {
   const profile = useUserProfile();
-  const { selectedCountry, setSelectedCountry } = useSidebarDrawer();
+  const { selectedCountry, setSelectedCountry, setNotificationTarget } = useSidebarDrawer();
   const country = controlledCountry ?? selectedCountry;
   const setCountry = onCountryChange ?? setSelectedCountry;
   const userName = profile?.member_name || profile?.name || profile?.email?.split("@")[0] || "there";
+  const openActionItem = (target: ActionItemNavigationTarget) => {
+    setNotificationTarget(target);
+    router.navigate("/(tabs)/dashboard" as any);
+  };
 
   return (
     <View>
@@ -36,6 +41,7 @@ export default function OverviewPageHeader({ title, subtitle, activeItem, active
         activeItem={activeItem}
         activeSection={activeSection}
         previewMode={previewMode}
+        onActionItemOpen={openActionItem}
       />
       <View style={styles.heading}>
         <Heading variant="dashboard">
