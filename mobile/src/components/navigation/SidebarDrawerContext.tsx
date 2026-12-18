@@ -1,10 +1,13 @@
 import React, { createContext, useCallback, useContext, useMemo, useState } from "react";
 import { PanResponder, useWindowDimensions, View } from "react-native";
+import type { MtdView } from "../../services/dashboard/dashboardApi";
 
 type SidebarDrawerContextValue = {
   isOpen: boolean;
   open: () => void;
   close: () => void;
+  selectedCountry: MtdView;
+  setSelectedCountry: (country: MtdView) => void;
 };
 
 const SidebarDrawerContext = createContext<SidebarDrawerContextValue | null>(null);
@@ -13,6 +16,7 @@ const SIDEBAR_SWIPE_ZONE_WIDTH = 128;
 
 export function SidebarDrawerProvider({ children }: { children: React.ReactNode }) {
   const [isOpen, setIsOpen] = useState(false);
+  const [selectedCountry, setSelectedCountry] = useState<MtdView>("uk");
   const { width } = useWindowDimensions();
   const open = useCallback(() => setIsOpen(true), []);
   const close = useCallback(() => setIsOpen(false), []);
@@ -33,7 +37,7 @@ export function SidebarDrawerProvider({ children }: { children: React.ReactNode 
   }), [width, open]);
 
   return (
-    <SidebarDrawerContext.Provider value={{ isOpen, open, close }}>
+    <SidebarDrawerContext.Provider value={{ isOpen, open, close, selectedCountry, setSelectedCountry }}>
       <View style={{ flex: 1 }} {...swipeResponder.panHandlers}>
         {children}
       </View>

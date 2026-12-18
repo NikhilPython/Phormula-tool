@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import { StyleSheet, View } from "react-native";
 import { router } from "expo-router";
 import { Text } from "../typography";
@@ -7,6 +7,7 @@ import { COLORS } from "../../constants/colors";
 import { useUserProfile } from "../../services/auth/useUserProfile";
 import type { MtdView } from "../../services/dashboard/dashboardApi";
 import DashboardHeader from "./DashboardHeader";
+import { useSidebarDrawer } from "./SidebarDrawerContext";
 
 type Props = {
   title: string;
@@ -14,11 +15,15 @@ type Props = {
   activeItem: string;
   activeSection: string;
   previewMode: boolean;
+  country?: MtdView;
+  onCountryChange?: (country: MtdView) => void;
 };
 
-export default function OverviewPageHeader({ title, subtitle, activeItem, activeSection, previewMode }: Props) {
+export default function OverviewPageHeader({ title, subtitle, activeItem, activeSection, previewMode, country: controlledCountry, onCountryChange }: Props) {
   const profile = useUserProfile();
-  const [country, setCountry] = useState<MtdView>("uk");
+  const { selectedCountry, setSelectedCountry } = useSidebarDrawer();
+  const country = controlledCountry ?? selectedCountry;
+  const setCountry = onCountryChange ?? setSelectedCountry;
   const userName = profile?.member_name || profile?.name || profile?.email?.split("@")[0] || "there";
 
   return (

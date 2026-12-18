@@ -24,6 +24,7 @@ import type { ActionItemNavigationTarget } from "../../components/dashboard/Acti
 import SegmentedToggle from "../../components/ui/SegmentedToggle";
 import { Ionicons } from "@expo/vector-icons";
 import DashboardHeader from "../../components/navigation/DashboardHeader";
+import { useSidebarDrawer } from "../../components/navigation/SidebarDrawerContext";
 import { useBottomTabBarVisibility } from "../../components/navigation/BottomTabBarVisibilityContext";
 import MtdRangePicker from "../../components/dashboard/MtdRangePicker";
 import Svg, {
@@ -829,7 +830,7 @@ export default function DashboardScreen() {
     const { token } = useAuth();
     const profile = useUserProfile();
     const isMember = profile?.is_member === true;
-    const [view, setView] = useState<MtdView>("uk");
+    const { selectedCountry: view, setSelectedCountry: setView } = useSidebarDrawer();
     const [refreshing, setRefreshing] = useState(false);
     const [remoteRefreshing, setRemoteRefreshing] = useState(false);
     const isRefreshing = refreshing || remoteRefreshing;
