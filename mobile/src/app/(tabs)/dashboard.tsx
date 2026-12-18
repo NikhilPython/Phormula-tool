@@ -4,6 +4,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
     Animated,
+    Easing,
     View,
     StyleSheet,
     TouchableOpacity,
@@ -28,6 +29,8 @@ import { useBottomTabBarVisibility } from "../../components/navigation/BottomTab
 import MtdRangePicker from "../../components/dashboard/MtdRangePicker";
 import Svg, {
     Defs,
+    LinearGradient,
+    Stop,
     ClipPath,
     Path,
     Line,
@@ -831,9 +834,23 @@ export default function DashboardScreen() {
     const [refreshing, setRefreshing] = useState(false);
     const [remoteRefreshing, setRemoteRefreshing] = useState(false);
     const isRefreshing = refreshing || remoteRefreshing;
+    const refreshShimmer = useRef(new Animated.Value(0)).current;
+    const refreshGradient = useRef(new Animated.Value(0)).current;
+    const [refreshButtonSize, setRefreshButtonSize] = useState({ width: 0, height: 0 });
     const [loading, setLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
     const [previewMode, setPreviewMode] = useState(false);
+
+    useEffect(() => {
+        if (isRefreshing || previewMode) return;
+        refreshShimmer.setValue(0);
+        refreshGradient.setValue(0);
+        const shimmer = Animated.loop(Animated.timing(refreshShimmer, { toValue: 1, duration: 1500, isInteraction: false, useNativeDriver: true }));
+        const gradient = Animated.loop(Animated.timing(refreshGradient, { toValue: 1, duration: 3000, easing: Easing.linear, isInteraction: false, useNativeDriver: true }));
+        shimmer.start();
+        gradient.start();
+        return () => { shimmer.stop(); gradient.stop(); };
+    }, [isRefreshing, previewMode, refreshShimmer, refreshGradient]);
+    const [error, setError] = useState<string | null>(null);
     const [data, setData] = useState<MtdDashboardData | null>(null);
     const [savedResponse, setSavedResponse] = useState<MtdDashboardApiResponse | null>(null);
     const [dataView, setDataView] = useState<MtdView | null>(null);
@@ -1156,13 +1173,50 @@ export default function DashboardScreen() {
                             accessibilityRole="button"
                             accessibilityLabel="Refresh dashboard"
                             onPress={() => void handleRefresh()}
+                            onLayout={(event) => {
+                                const { width, height } = event.nativeEvent.layout;
+                                setRefreshButtonSize((size) => size.width === width && size.height === height ? size : { width, height });
+                            }}
                             disabled={isRefreshing}
                             style={[styles.refreshButton, isRefreshing && styles.refreshButtonDisabled]}
                         >
+                            <Svg pointerEvents="none" style={styles.refreshButtonBackground} width="100%" height="100%">
+                                <Defs>
+                                    <LinearGradient id="refreshBase" x1="0%" y1="0%" x2="100%" y2="0%">
+                                        <Stop offset="0%" stopColor="#5EA68E" />
+                                        <Stop offset="100%" stopColor="#37455F" />
+                                    </LinearGradient>
+                                </Defs>
+                                <Rect width="100%" height="100%" fill="url(#refreshBase)" />
+                            </Svg>
+                            {refreshButtonSize.width > 0 && refreshButtonSize.height > 0 && (
+                                <Animated.View pointerEvents="none" style={[styles.refreshButtonAnimatedBackground, {
+                                    width: refreshButtonSize.width * 3.2,
+                                    height: refreshButtonSize.height * 3.2,
+                                    transform: [
+                                        { translateX: refreshGradient.interpolate({ inputRange: [0, 1], outputRange: [0, -refreshButtonSize.width * 2.2] }) },
+                                        { translateY: refreshGradient.interpolate({ inputRange: [0, 1], outputRange: [-refreshButtonSize.height * 2.2, 0] }) },
+                                    ],
+                                }]}>
+                                    <Svg width="100%" height="100%">
+                                        <Defs>
+                                            <LinearGradient id="refreshAnimated" x1="0%" y1="100%" x2="100%" y2="0%">
+                                                <Stop offset="0%" stopColor="#5EA68E" />
+                                                <Stop offset="22%" stopColor="#4F8F7B" />
+                                                <Stop offset="55%" stopColor="#37455F" />
+                                                <Stop offset="78%" stopColor="#4F8F7B" />
+                                                <Stop offset="100%" stopColor="#5EA68E" />
+                                            </LinearGradient>
+                                        </Defs>
+                                        <Rect width="100%" height="100%" fill="url(#refreshAnimated)" />
+                                    </Svg>
+                                </Animated.View>
+                            )}
+                            <Animated.View pointerEvents="none" style={[styles.refreshButtonShimmer, { opacity: refreshShimmer.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0.3, 0.55, 0.3] }), transform: [{ translateX: refreshShimmer.interpolate({ inputRange: [0, 1], outputRange: [-48, 110] }) }, { rotate: "12deg" }] }]} />
                             {isRefreshing ? (
-                                <ActivityIndicator size="small" color={COLORS.white} />
+                                <ActivityIndicator size="small" color="#F8EDCE" />
                             ) : (
-                                <Ionicons name="sparkles" size={15} color={COLORS.white} />
+                                <Ionicons name="sparkles" size={15} color="#F8EDCE" />
                             )}
                             <Text style={styles.refreshButtonText}>{isRefreshing ? "Refreshing…" : "Refresh"}</Text>
                         </TouchableOpacity>
@@ -1393,6 +1447,8 @@ const styles = StyleSheet.create({
     dashboardTitleAccent: { color: COLORS.green },
     pageHeadingActions: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
     refreshButton: {
+        position: "relative",
+        overflow: "hidden",
         minHeight: 34,
         flexDirection: "row",
         alignItems: "center",
@@ -1400,10 +1456,13 @@ const styles = StyleSheet.create({
         gap: 5,
         paddingHorizontal: 10,
         borderRadius: 9,
-        backgroundColor: COLORS.green,
+        backgroundColor: "#37455F",
     },
-    refreshButtonDisabled: { opacity: 0.65 },
-    refreshButtonText: { color: COLORS.white, fontSize: 12, fontWeight: "700" },
+    refreshButtonBackground: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
+    refreshButtonAnimatedBackground: { position: "absolute", top: 0, left: 0 },
+    refreshButtonShimmer: { position: "absolute", top: -10, bottom: -10, left: 0, width: 28, backgroundColor: "rgba(248,237,206,0.22)" },
+    refreshButtonDisabled: { opacity: 0.5 },
+    refreshButtonText: { color: "#F8EDCE", fontSize: 12, fontWeight: "700", zIndex: 2 },
     lastUpdated: { flexShrink: 1, textAlign: "right", color: COLORS.mutedText, fontSize: 10 },
     /* view selector */
     dashboardTabSelector: { marginBottom: 12, alignItems: "flex-start" },

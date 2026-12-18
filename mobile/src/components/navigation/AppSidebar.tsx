@@ -40,7 +40,7 @@ const COUNTRY_LABEL: Record<MtdView, string> = {
 };
 
 const SIDEBAR_SECTIONS = [
-  { title: "LIVE DASHBOARD", items: ["Business Scenario", "AI Insights", "MTD Sales", "P&L Breakdown", "Inventory Insights", "Customer Reviews"] },
+  { title: "LIVE DASHBOARD", items: ["Business Scenario", "MTD Sales", "P&L Breakdown", "Inventory Insights"] },
   { title: "FINANCIAL METRICS", items: ["AI Insights", "Finance Dashboard", "P&L Breakdown", "Cash Flow", "SKU Journey", "Inventory Insights"] },
   { title: "INVENTORY PLANNING", items: ["Inventory Forecast", "Dispatch Planning", "Purchase Order (PO) Planning", "P&L Forecast", "What-if Simulator"] },
   { title: "CURRENT INVENTORY", items: ["Inventory Insights", "SKU Information", "Recon Table", "Lost vs Compensation", "Expense Reconciliation"] },
