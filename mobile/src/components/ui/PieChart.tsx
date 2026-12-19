@@ -10,6 +10,7 @@ export type PieChartData = {
   value: number;
   color: string;
   previousValue?: number;
+  percentage?: number;
 };
 
 type DataPieChartProps = {
@@ -91,22 +92,13 @@ function ContributionPieChart({
     if (!valid.length) return [];
     const existingOthers = valid.filter((item) => item.row.isOthers || nameKey(item.row.product_name) === "others");
     const products = valid.filter((item) => !item.row.isOthers && nameKey(item.row.product_name) !== "others");
-    const rankValue = (item: typeof valid[number]) => mode === "cm2"
-      ? item.currentValue > 0 ? item.currentValue : 0
-      : Math.abs(item.currentValue);
+    const rankValue = (item: typeof valid[number]) => Math.abs(item.currentValue);
     const sorted = [...products].sort((a, b) => rankValue(b) - rankValue(a) || b.chartValue - a.chartValue);
-    const totalRankValue = sorted.reduce((sum, item) => sum + rankValue(item), 0) || 1;
     const totalChartValue = valid.reduce((sum, item) => sum + item.chartValue, 0);
-    let cumulative = 0;
-    let cutoff = 0;
-    for (let index = 0; index < sorted.length; index += 1) {
-      cumulative += rankValue(sorted[index]);
-      cutoff = index + 1;
-      if (cumulative / totalRankValue >= 0.8) break;
-    }
-    const keepCount = Math.min(sorted.length, Math.max(5, cutoff));
-    const visible = sorted.slice(0, keepCount);
-    const otherRows = [...sorted.slice(keepCount), ...existingOthers];
+    // Match the web CM chart: show the five highest current values and group
+    // every remaining SKU, including an API-provided Others row, together.
+    const visible = sorted.slice(0, 5);
+    const otherRows = [...sorted.slice(5), ...existingOthers];
     const result = visible.map((item) => ({
       row: item.row,
       value: item.currentValue,
@@ -328,7 +320,9 @@ function DataPieChart({
       : visibleData[activeSliceIndex] ?? null;
 
   const activePercentage = activeSlice
-    ? percentageBase && percentageBase > 0
+    ? activeSlice.percentage != null
+      ? activeSlice.percentage
+      : percentageBase && percentageBase > 0
       ? (activeSlice.value / percentageBase) * 100
       : total > 0
         ? (activeSlice.value / total) * 100
@@ -471,8 +465,9 @@ function DataPieChart({
             {row.map((item, columnIndex) => {
               const index = rowIndex * 2 + columnIndex;
 
-              const percentage =
-                percentageBase && percentageBase > 0
+              const percentage = item.percentage != null
+                ? item.percentage
+                : percentageBase && percentageBase > 0
                   ? (item.value / percentageBase) * 100
                   : total > 0
                     ? (item.value / total) * 100

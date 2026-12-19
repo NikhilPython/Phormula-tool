@@ -10,10 +10,12 @@ import { Text } from "../typography";
 import PieChart, { type PieChartData } from "../ui/PieChart";
 import SegmentedToggle from "../ui/SegmentedToggle";
 import { COLORS } from "../../constants/colors";
+import { API_BASE_URL } from "../../constants/config";
 import type { FinancePeriod } from "./PeriodSelector";
 
 type CmMetric = "net_sales" | "cm1" | "cm2";
 type Row = Record<string, any>;
+type PiePayload = Record<string, any>;
 
 type Slice = {
     name: string;
@@ -21,6 +23,7 @@ type Slice = {
     prevValue: number;
     pct: number;
     deltaPct: number | null;
+    webPct?: number;
 };
 
 type Props = {
@@ -75,6 +78,114 @@ function getProductKey(row: Row): string {
         row.product_name ||
         row.product
     );
+}
+
+function fromWebPiePayload(payload: PiePayload, metric: CmMetric): Slice[] {
+    const numeric = (value: unknown) => toNumber(value);
+    const normalizedName = (value: unknown) => normalize(value).replace(/\s+/g, " ");
+    const finish = (rows: Array<{ name: string; value: number; prevValue: number; deltaPct?: number | null; webPct?: number | null }>) => {
+        const visible = rows.filter((row) => row.name && Number.isFinite(row.value) && row.value !== 0);
+        const total = visible.reduce((sum, row) => sum + Math.abs(row.value), 0);
+        return visible.map((row) => ({
+            name: row.name,
+            value: Math.abs(row.value),
+            prevValue: Math.abs(row.prevValue),
+            pct: row.webPct != null ? Math.abs(row.webPct) : total ? Math.abs(row.value) / total * 100 : 0,
+            deltaPct: row.deltaPct ?? (row.prevValue === 0 ? null : (Math.abs(row.value) - Math.abs(row.prevValue)) / Math.abs(row.prevValue) * 100),
+        }));
+    };
+
+    if (metric === "net_sales") {
+        const compareRows = Array.isArray(payload.compare_top5_net_sales) ? payload.compare_top5_net_sales : [];
+        if (compareRows.length) {
+            const rows = compareRows.map((row: Row) => ({
+                name: String(row.product ?? "").trim(),
+                value: numeric(row.current_net_sales),
+                prevValue: numeric(row.previous_net_sales),
+                deltaPct: row.net_sales_delta_percentage == null ? null : numeric(row.net_sales_delta_percentage),
+                webPct: row.current_sales_mix_percentage ?? row.sales_mix_curr ?? null,
+            }));
+            const total = rows.reduce((sum, row) => sum + Math.abs(row.value), 0);
+            return rows.filter((row) => row.name && row.value !== 0).map((row) => ({
+                name: row.name,
+                value: Math.abs(row.value),
+                prevValue: Math.abs(row.prevValue),
+                pct: total ? (Math.abs(row.value) / total) * 100 : 0,
+                deltaPct: row.deltaPct ?? (row.prevValue === 0 ? null : (Math.abs(row.value) - Math.abs(row.prevValue)) / Math.abs(row.prevValue) * 100),
+                webPct: row.webPct,
+            }));
+        }
+        const labels = Array.isArray(payload.net_sales_labels) ? payload.net_sales_labels : [];
+        const values = Array.isArray(payload.net_sales_values) ? payload.net_sales_values : [];
+        const previous = Array.isArray(payload.previous?.net_sales_values) ? payload.previous.net_sales_values : [];
+        if (labels.length) return finish(labels.map((name: string, index: number) => ({ name, value: numeric(values[index]), prevValue: numeric(previous[index]) })));
+        return [];
+    }
+
+    if (metric === "cm2") {
+        const cm2Rows = Array.isArray(payload.cm2_profit) ? payload.cm2_profit : [];
+        const previousRows = Array.isArray(payload.previous?.cm2_profit) ? payload.previous.cm2_profit : [];
+        const previousByName = new Map<string, number>(previousRows.map((row: Row) => [normalizedName(row.product_name), numeric(row.cm2_profit)]));
+        const sorted = cm2Rows.map((row: Row) => ({
+            name: String(row.product_name ?? "").trim(),
+            value: numeric(row.cm2_profit),
+            prevValue: previousByName.get(normalizedName(row.product_name)) ?? 0,
+        })).filter((row: { name: string; value: number }) => row.name && row.value !== 0)
+            .sort((a: { value: number }, b: { value: number }) => Math.abs(b.value) - Math.abs(a.value));
+        const top5 = sorted.slice(0, 5);
+        const rest = sorted.slice(5);
+        const finalRows = rest.length ? [...top5, {
+            name: "Others",
+            value: rest.reduce((sum: number, row: { value: number }) => sum + row.value, 0),
+            prevValue: rest.reduce((sum: number, row: { prevValue: number }) => sum + row.prevValue, 0),
+        }] : top5;
+        return finish(finalRows);
+    }
+
+    const isTotalOrEmpty = (row: Row) => {
+        const name = String(row.product_name ?? "").trim().toLowerCase();
+        const sku = String(row.sku ?? "").trim().toLowerCase();
+        return !name || name === "total" || sku === "total" || name === "others" || sku === "others";
+    };
+    const current = Array.isArray(payload.current_data) ? payload.current_data : [];
+    const previous = Array.isArray(payload.previous_data) ? payload.previous_data : [];
+    if (current.length && previous.length) {
+        const previousBySku = new Map<string, Row>();
+        previous.filter((row: Row) => !isTotalOrEmpty(row)).forEach((row: Row) => {
+            const key = String(row.sku || row.product_name || "").trim().toLowerCase();
+            if (key) previousBySku.set(key, row);
+        });
+        const sorted = current.filter((row: Row) => !isTotalOrEmpty(row)).map((row: Row) => {
+            const key = String(row.sku || row.product_name || "").trim().toLowerCase();
+            const prior = previousBySku.get(key);
+            return {
+                name: String(row.product_name || row.sku || "-").trim(),
+                value: numeric(row.profit),
+                prevValue: numeric(prior?.profit),
+            };
+        }).filter((row: { value: number }) => row.value !== 0)
+            .sort((a: { value: number }, b: { value: number }) => Math.abs(b.value) - Math.abs(a.value));
+        const top5 = sorted.slice(0, 5);
+        const rest = sorted.slice(5);
+        const finalRows = rest.length ? [...top5, {
+            name: "Others",
+            value: rest.reduce((sum: number, row: { value: number }) => sum + row.value, 0),
+            prevValue: rest.reduce((sum: number, row: { prevValue: number }) => sum + row.prevValue, 0),
+        }] : top5;
+        return finish(finalRows);
+    }
+
+    const compareRows = Array.isArray(payload.compare_top5) ? payload.compare_top5 : [];
+    if (compareRows.length) return finish(compareRows.map((row: Row) => ({
+        name: String(row.product ?? "").trim(),
+        value: numeric(row.current_profit),
+        prevValue: numeric(row.previous_profit),
+    })));
+    return finish((Array.isArray(payload.labels) ? payload.labels : []).map((name: string, index: number) => ({
+        name,
+        value: numeric(payload.values?.[index]),
+        prevValue: 0,
+    })));
 }
 
 
@@ -343,12 +454,49 @@ export default function CMChartOfSku({
         useState<CmMetric>("net_sales");
 
     const [loading, setLoading] = useState(false);
+    const [webPayload, setWebPayload] = useState<PiePayload | null>(null);
 
     useEffect(() => {
         if (activeMetric === "cm2" && !showCm2Toggle) {
             setActiveMetric("net_sales");
         }
     }, [activeMetric, showCm2Toggle]);
+
+    useEffect(() => {
+        if (!token || period.range === "last12months") {
+            setWebPayload(null);
+            setLoading(false);
+            return;
+        }
+        const controller = new AbortController();
+        const params = new URLSearchParams({
+            country,
+            year: String(period.year),
+            range: period.range,
+        });
+        if (homeCurrency) params.set("homeCurrency", homeCurrency.toLowerCase());
+        if (period.range === "monthly") {
+            params.set("month", new Date(period.year, period.month - 1, 1)
+                .toLocaleString("en-US", { month: "long" }).toLowerCase());
+        } else if (period.range === "quarterly") {
+            params.set("quarter", `Q${period.quarter}`);
+        }
+        setWebPayload(null);
+        setLoading(true);
+        void fetch(`${API_BASE_URL}/pie-chart?${params.toString()}`, {
+            headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+            signal: controller.signal,
+        }).then(async (result) => {
+            const body = await result.json();
+            if (!result.ok) throw new Error(body?.error || "Could not load pie chart data.");
+            if (!controller.signal.aborted) setWebPayload(body?.data ?? body ?? {});
+        }).catch(() => {
+            if (!controller.signal.aborted) setWebPayload(null);
+        }).finally(() => {
+            if (!controller.signal.aborted) setLoading(false);
+        });
+        return () => controller.abort();
+    }, [token, country, period.range, period.year, period.month, period.quarter, homeCurrency]);
 
     const rows = useMemo(
         () => getResponseRows(response, period),
@@ -357,14 +505,15 @@ export default function CMChartOfSku({
 
 
     const slices = useMemo(
-        () =>
-            buildSlices(
+        () => webPayload
+            ? fromWebPiePayload(webPayload, activeMetric)
+            : buildSlices(
                 rows.current,
                 rows.previous,
                 activeMetric,
                 country.toLowerCase() === "global"
             ),
-        [rows, activeMetric, country]
+        [rows, activeMetric, country, webPayload]
     );
 
 
@@ -374,6 +523,7 @@ export default function CMChartOfSku({
                 label: slice.name,
                 value: slice.value,
                 previousValue: slice.prevValue,
+                percentage: slice.pct,
                 color: SLICE_COLORS[index % SLICE_COLORS.length],
             })),
         [slices]
