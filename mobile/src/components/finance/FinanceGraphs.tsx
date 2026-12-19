@@ -83,19 +83,43 @@ export default function FinanceGraphs({
   country,
   token,
   response,
+  homeCurrency,
   showCm2Toggle = false,
 }: {
   period: FinancePeriod;
   country: string;
   token: string | null;
   response: Record<string, any>;
+  homeCurrency?: string;
   showCm2Toggle?: boolean;
 }) {
   const [trend, setTrend] = useState<Trend | null>(null);
   const [points, setPoints] = useState<Point[]>([]);
   const [trendLoading, setTrendLoading] = useState(false);
   const [pnlLoading, setPnlLoading] = useState(false);
-  const currency = country === "us" ? "$" : country === "ca" ? "C$" : "£";
+  const resolvedCurrency = homeCurrency || (
+    country === "us" ? "usd" :
+      country === "ca" ? "cad" :
+        "gbp"
+  );
+
+  const currencyCode =
+    homeCurrency ||
+    (country === "us"
+      ? "USD"
+      : country === "ca"
+        ? "CAD"
+        : country === "global"
+          ? "USD"
+          : "GBP");
+
+  const currency =
+    currencyCode === "USD"
+      ? "$"
+      : currencyCode === "CAD"
+        ? "C$"
+        : "£";
+
 
   useEffect(() => {
     if (!token) return;
@@ -117,6 +141,11 @@ export default function FinanceGraphs({
     }
     const trendUrl = new URL(`${API_BASE_URL}/upload_history`);
     trendUrl.searchParams.set("country", country);
+
+    if (homeCurrency) {
+      trendUrl.searchParams.set("homeCurrency", homeCurrency);
+    }
+
     trendUrl.searchParams.set("period", period.range);
     trendUrl.searchParams.set("timeline", period.range === "monthly" ? String(period.month) : period.range === "quarterly" ? `Q${period.quarter}` : "ALL");
     trendUrl.searchParams.set("year", String(period.year));
@@ -143,6 +172,11 @@ export default function FinanceGraphs({
       if (period.year >= now.getFullYear() && month >= now.getMonth() + 1) return { label, row: {} };
       const url = new URL(`${API_BASE_URL}/skutableprofit`);
       url.searchParams.set("country", country);
+
+      if (homeCurrency) {
+        url.searchParams.set("homeCurrency", homeCurrency);
+      }
+
       url.searchParams.set("month", MONTHS[month - 1].toLowerCase());
       url.searchParams.set("year", String(period.year));
       url.searchParams.set("promotionsPlacement", "in_net_sales");
@@ -157,7 +191,16 @@ export default function FinanceGraphs({
     })).then((rows) => { if (!controller.signal.aborted) setPoints(rows); })
       .finally(() => { if (!controller.signal.aborted) setPnlLoading(false); });
     return () => controller.abort();
-  }, [period.range, period.month, period.quarter, period.year, country, token, response]);
+  }, [ 
+    period.range,
+    period.month,
+    period.quarter,
+    period.year,
+    country,
+    token,
+    response,
+    homeCurrency,
+  ]);
 
   const trendLabels = useMemo(() => trend ? trendXAxis(trend, period) : [], [trend, period.range, period.year]);
   const axisLabels = useMemo(() => period.range === "quarterly"
@@ -188,7 +231,7 @@ export default function FinanceGraphs({
       : trend?.series.length && trendLabels.length ? <DailySalesChart
         key={`trend-${country}-${period.range}-${period.year}-${period.month}-${period.quarter}`}
         series={chartSeries}
-        currency={(country === "us" ? "USD" : country === "ca" ? "CAD" : "GBP") as CurrencyCode}
+        currency={currencyCode as CurrencyCode}
         currentMonthLabel={trend.series[0]?.label ?? "Current"}
         previousMonthLabel={trend.series[1]?.label ?? "Previous"}
         comparisonPeriod="mtd"
@@ -211,12 +254,14 @@ export default function FinanceGraphs({
         response?.summary ??
         response
       }
-      currency={country === "us" ? "USD" : country === "ca" ? "CAD" : "GBP"}
+      currency={currencyCode as CurrencyCode}
     />
     <CMChartOfSku
       period={period}
       country={country}
       token={token}
+      response={response}
+      homeCurrency={currencyCode}
       showCm2Toggle={
         period.range === "monthly" || showCm2Toggle
       }

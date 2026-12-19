@@ -212,7 +212,7 @@ function ContributionPieChart({
                       <Text style={styles.contributionTileName} numberOfLines={2}>{slice.row.product_name}</Text>
                     </View>
                     <Text style={styles.contributionTileValues} numberOfLines={1} adjustsFontSizeToFit>
-                      {moneyText(Math.abs(slice.value), currency)} ({Math.round(slice.pct)}%) (<Text style={{ color: delta == null ? COLORS.mutedText : delta >= 0 ? COLORS.green : COLORS.red }}>{deltaLabel}</Text>)
+                      {moneyText(Math.abs(slice.value), currency)} ({slice.pct.toFixed(2)}%) (<Text style={{ color: delta == null ? COLORS.mutedText : delta >= 0 ? COLORS.green : COLORS.red }}>{deltaLabel}</Text>)
                     </Text>
                   </View>
                 </View>
@@ -442,7 +442,7 @@ function DataPieChart({
               >
                 {activeSlice.label}:{" "}
                 {moneyText(activeSlice.value, currency)}{" "}
-                ({Math.round(activePercentage)}%)
+                ({activePercentage.toFixed(2)}%)
 
                 {activeSlice.previousValue !== undefined && (
                   <Text
@@ -518,7 +518,7 @@ function DataPieChart({
                       numberOfLines={1}
                       adjustsFontSizeToFit
                     >
-                      {moneyText(item.value, currency)} ({Math.round(percentage)}%)
+                      {moneyText(item.value, currency)} ({percentage.toFixed(2)}%)
                       {item.previousValue !== undefined && (
                         <>
                           {" ("}

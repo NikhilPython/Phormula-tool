@@ -1,3 +1,4 @@
+
 import React, { useEffect, useMemo, useState } from "react";
 import {
     ActivityIndicator,
@@ -9,7 +10,6 @@ import { Text } from "../typography";
 import PieChart, { type PieChartData } from "../ui/PieChart";
 import SegmentedToggle from "../ui/SegmentedToggle";
 import { COLORS } from "../../constants/colors";
-import { API_BASE_URL } from "../../constants/config";
 import type { FinancePeriod } from "./PeriodSelector";
 
 type CmMetric = "net_sales" | "cm1" | "cm2";
@@ -27,6 +27,7 @@ type Props = {
     period: FinancePeriod;
     country: string;
     token: string | null;
+    response: Row;
     homeCurrency?: string;
     showCm2Toggle?: boolean;
 };
@@ -40,190 +41,308 @@ const SLICE_COLORS = [
     "#B8C78C",
 ];
 
-const MONTHS = [
-    "January", "February", "March", "April",
-    "May", "June", "July", "August",
-    "September", "October", "November", "December",
-];
+const toNumber = (value: unknown): number => {
+    if (value === null || value === undefined || value === "") return 0;
 
-const toNumber = (value: unknown) => {
-    const n = Number(value);
-    return Number.isFinite(n) ? n : 0;
+    const parsed = Number(String(value).replace(/,/g, "").trim());
+    return Number.isFinite(parsed) ? parsed : 0;
 };
 
 const normalize = (value: unknown) =>
     String(value ?? "").trim().toLowerCase();
 
-function buildCurrentPreviousSlices(
+function getMetricValue(row: Row, metric: CmMetric): number {
+    if (metric === "net_sales") {
+        return toNumber(row.net_sales ?? row.total_sales);
+    }
+
+    if (metric === "cm2") {
+        return toNumber(
+            row.cm2_profit ??
+            row.cm2_profit_total ??
+            row.total_cm2_profit
+        );
+    }
+
+    return toNumber(row.profit ?? row.total_profit);
+}
+
+function getProductKey(row: Row): string {
+    return normalize(
+        row.sku ||
+        row.SKU ||
+        row.seller_sku ||
+        row.product_name ||
+        row.product
+    );
+}
+
+
+function buildSlices(
     currentRows: Row[],
     previousRows: Row[],
-    metric: CmMetric
+    metric: CmMetric,
+    globalView: boolean
 ): Slice[] {
-    const getValue = (row: Row) => {
-        if (metric === "net_sales") return toNumber(row.net_sales);
-        if (metric === "cm2") return toNumber(row.cm2_profit);
-        return toNumber(row.profit);
-    };
+    const normalizeName = (value: unknown) =>
+        normalize(value).replace(/\s+/g, " ");
 
-    const previousMap = new Map<string, Row>();
+    const previousBySku = new Map<string, Row>();
+    const previousByName = new Map<string, Row>();
 
     previousRows.forEach((row) => {
-        const key = normalize(row.sku || row.product_name);
-        if (key) previousMap.set(key, row);
+        const sku = String(row.sku ?? row.SKU ?? "").trim().toUpperCase();
+        const name = normalizeName(row.product_name || row.product);
+
+        if (sku && !["TOTAL", "GRAND_TOTAL", "TOTAL_SEGMENT"].includes(sku)) {
+            previousBySku.set(sku, row);
+        }
+
+        if (name && !["total", "grand total"].includes(name)) {
+            previousByName.set(name, row);
+        }
     });
 
-    const rows = currentRows
+    const valid = currentRows
         .filter((row) => {
-            const name = normalize(row.product_name);
-            const sku = normalize(row.sku);
+            const name = normalizeName(row.product_name || row.product);
+            const sku = String(row.sku ?? row.SKU ?? "").trim().toUpperCase();
 
             return (
                 name &&
-                name !== "total" &&
-                sku !== "total"
+                !["total", "grand total"].includes(name) &&
+                !["TOTAL", "GRAND_TOTAL", "TOTAL_SEGMENT"].includes(sku)
             );
         })
         .map((row) => {
-            const key = normalize(row.sku || row.product_name);
-            const previous = previousMap.get(key);
+            const sku = String(row.sku ?? row.SKU ?? "").trim().toUpperCase();
+            const name = normalizeName(row.product_name || row.product);
+
+            const previous =
+                (sku ? previousBySku.get(sku) : undefined) ??
+                previousByName.get(name);
+
+            const currentValue = getMetricValue(row, metric);
+
+            let previousValue: number;
+
+            // Match the web app's previous-period value selection.
+            if (metric === "cm2" && row.previous_cm2_profit != null) {
+                previousValue = toNumber(row.previous_cm2_profit);
+            } else if (metric === "cm1" && row.previous_profit != null) {
+                previousValue = toNumber(row.previous_profit);
+            } else if (
+                globalView &&
+                metric === "net_sales" &&
+                row.previous_net_sales != null
+            ) {
+                previousValue = toNumber(row.previous_net_sales);
+            } else if (
+                !globalView &&
+                metric === "cm2" &&
+                row.previous_profit != null
+            ) {
+                previousValue = toNumber(row.previous_profit);
+            } else if (previous) {
+                previousValue = getMetricValue(previous, metric);
+
+                if (
+                    globalView &&
+                    metric === "cm2" &&
+                    previousValue === 0
+                ) {
+                    previousValue = toNumber(previous.profit);
+                }
+            } else {
+                previousValue =
+                    metric === "net_sales"
+                        ? toNumber(row.previous_net_sales)
+                        : metric === "cm1"
+                            ? toNumber(row.previous_profit)
+                            : toNumber(row.previous_cm2_profit) ||
+                            (globalView
+                                ? toNumber(row.previous_profit)
+                                : 0);
+            }
 
             return {
-                name: String(row.product_name || row.sku || "-"),
-                value: getValue(row),
-                prevValue: previous ? getValue(previous) : 0,
+                row,
+                currentValue,
+                previousValue,
             };
         })
-        .filter((row) => row.value !== 0)
-        .sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+        .filter(
+            (item) =>
+                item.currentValue !== 0 ||
+                item.previousValue !== 0
+        );
 
-    return buildTopFiveAndOthers(rows);
-}
+    if (!valid.length) return [];
 
-function buildTopFiveAndOthers(
-    rows: Array<{
-        name: string;
-        value: number;
-        prevValue: number;
-    }>
-): Slice[] {
-    // Keep existing Others rows separate from individual products.
-    const existingOthers = rows.filter(
-        (row) => normalize(row.name) === "others"
+    const existingOthers = valid.filter(
+        (item) =>
+            item.row.isOthers ||
+            normalizeName(item.row.product_name || item.row.product) === "others"
     );
 
-    // Sort only actual products by current value.
-    const products = rows
-        .filter((row) => normalize(row.name) !== "others")
-        .sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+    const products = valid.filter(
+        (item) =>
+            !item.row.isOthers &&
+            normalizeName(item.row.product_name || item.row.product) !== "others"
+    );
 
-    const topFive = products.slice(0, 5);
-    const remainingProducts = products.slice(5);
+    // Same ranking logic as the web app.
+    const rankValue = (item: typeof valid[number]) =>
+        metric === "cm2"
+            ? item.currentValue > 0
+                ? item.currentValue
+                : 0
+            : Math.abs(item.currentValue);
 
-    // Combine API-provided Others with products outside the top five.
-    const othersRows = [...existingOthers, ...remainingProducts];
+    const sorted = [...products].sort(
+        (a, b) => rankValue(b) - rankValue(a)
+    );
 
-    const finalRows = [
-        ...topFive,
-        ...(othersRows.length > 0
-            ? [
-                {
-                    name: "Others",
-                    value: othersRows.reduce(
-                        (sum, row) => sum + row.value,
-                        0
-                    ),
-                    prevValue: othersRows.reduce(
-                        (sum, row) => sum + row.prevValue,
-                        0
-                    ),
-                },
-            ]
-            : []),
+    // Web app keeps products covering at least 80%,
+    // with a minimum of 5 products.
+    const totalRankValue =
+        sorted.reduce((sum, item) => sum + rankValue(item), 0) || 1;
+
+    let cumulative = 0;
+    let cutoff = 0;
+
+    for (let index = 0; index < sorted.length; index++) {
+        cumulative += rankValue(sorted[index]);
+        cutoff = index + 1;
+
+        if (cumulative / totalRankValue >= 0.8) break;
+    }
+
+    const keepCount = Math.min(
+        sorted.length,
+        Math.max(5, cutoff)
+    );
+
+    const visible = sorted.slice(0, keepCount);
+
+    const otherRows = [
+        ...sorted.slice(keepCount),
+        ...existingOthers,
     ];
 
-    const total = finalRows.reduce(
-        (sum, row) => sum + Math.abs(row.value),
+    const createSlice = (
+        name: string,
+        value: number,
+        prevValue: number,
+        apiDelta?: unknown
+    ): Slice => {
+        const deltaPct =
+            metric === "net_sales" &&
+                apiDelta != null &&
+                Number.isFinite(Number(apiDelta))
+                ? Number(apiDelta)
+                : prevValue === 0
+                    ? null
+                    : ((value - prevValue) / Math.abs(prevValue)) * 100;
+
+        return {
+            name,
+            value: Math.abs(value),
+            prevValue,
+            pct: 0,
+            deltaPct,
+        };
+    };
+
+    const result = visible.map((item) =>
+        createSlice(
+            String(
+                item.row.product_name ||
+                item.row.product ||
+                item.row.sku ||
+                "-"
+            ),
+            item.currentValue,
+            item.previousValue,
+            item.row.net_sales_delta_percentage
+        )
+    );
+
+    if (otherRows.length) {
+        const otherValue = otherRows.reduce(
+            (sum, item) => sum + item.currentValue,
+            0
+        );
+
+        const otherPreviousValue = otherRows.reduce(
+            (sum, item) => sum + item.previousValue,
+            0
+        );
+
+        result.push(
+            createSlice(
+                "Others",
+                otherValue,
+                otherPreviousValue
+            )
+        );
+    }
+
+    const totalChartValue = result.reduce(
+        (sum, item) => sum + item.value,
         0
     );
 
-    return finalRows.map((row) => {
-        const current = Math.abs(row.value);
-        const previous = Math.abs(row.prevValue);
+    return result.map((item) => ({
+        ...item,
+        pct: totalChartValue
+            ? (item.value / totalChartValue) * 100
+            : 0,
+    }));
+}
 
+
+function getResponseRows(
+    response: Row,
+    period: FinancePeriod
+): { current: Row[]; previous: Row[] } {
+    // Standard finance API response.
+    if (
+        Array.isArray(response?.current_data) ||
+        Array.isArray(response?.previous_data)
+    ) {
         return {
-            name: row.name,
-            value: current,
-            prevValue: previous,
-            pct: total ? (current / total) * 100 : 0,
-            deltaPct:
-                previous === 0
-                    ? null
-                    : ((current - previous) / previous) * 100,
+            current: response.current_data ?? [],
+            previous: response.previous_data ?? [],
         };
-    });
-}
+    }
 
-function buildNetSalesSlices(rows: Row[]): Slice[] {
-    const normalizedRows = rows
-        .map((row) => ({
-            name: String(row.product || "").trim(),
-            value: Math.abs(toNumber(row.current_net_sales)),
-            prevValue: Math.abs(toNumber(row.previous_net_sales)),
-        }))
-        .filter((row) => row.name && row.value > 0)
-        .sort((a, b) => b.value - a.value);
+    // Rolling 12-month response.
+    if (period.range === "last12months") {
+        return {
+            current: response?.current_period?.skus ?? [],
+            previous: response?.previous_period?.skus ?? [],
+        };
+    }
 
-    return buildTopFiveAndOthers(normalizedRows);
-}
-
-function buildCm2Slices(
-    currentRows: Row[],
-    previousRows: Row[]
-): Slice[] {
-    const previousMap = new Map<string, number>();
-
-    previousRows.forEach((row) => {
-        const key = normalize(row.product_name);
-        if (key) previousMap.set(key, toNumber(row.cm2_profit));
-    });
-
-    const rows = currentRows
-        .map((row) => {
-            const name = String(row.product_name || "").trim();
-
-            return {
-                name,
-                value: toNumber(row.cm2_profit),
-                prevValue: previousMap.get(normalize(name)) ?? 0,
-            };
-        })
-        .filter((row) => row.name && row.value !== 0)
-        .sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
-
-    return buildTopFiveAndOthers(rows);
+    return {
+        current: [],
+        previous: [],
+    };
 }
 
 export default function CMChartOfSku({
     period,
     country,
     token,
+    response,
     homeCurrency,
     showCm2Toggle = false,
 }: Props) {
     const [activeMetric, setActiveMetric] =
         useState<CmMetric>("net_sales");
 
-    const [slices, setSlices] = useState<Slice[]>([]);
     const [loading, setLoading] = useState(false);
-    const [noData, setNoData] = useState(false);
-
-    const currency = homeCurrency || (
-        country.toLowerCase() === "us"
-            ? "USD"
-            : country.toLowerCase() === "ca"
-                ? "CAD"
-                : "GBP"
-    );
 
     useEffect(() => {
         if (activeMetric === "cm2" && !showCm2Toggle) {
@@ -231,151 +350,23 @@ export default function CMChartOfSku({
         }
     }, [activeMetric, showCm2Toggle]);
 
-    useEffect(() => {
-        if (!token) {
-            setSlices([]);
-            setNoData(true);
-            return;
-        }
+    const rows = useMemo(
+        () => getResponseRows(response, period),
+        [response, period]
+    );
 
-        if (activeMetric === "cm2" && !showCm2Toggle) {
-            setSlices([]);
-            setNoData(true);
-            return;
-        }
 
-        const controller = new AbortController();
+    const slices = useMemo(
+        () =>
+            buildSlices(
+                rows.current,
+                rows.previous,
+                activeMetric,
+                country.toLowerCase() === "global"
+            ),
+        [rows, activeMetric, country]
+    );
 
-        async function fetchChartData() {
-            setLoading(true);
-            setNoData(false);
-            setSlices([]);
-
-            try {
-                const params = new URLSearchParams({
-                    country,
-                    year: String(period.year),
-                    range:
-                        period.range === "last12months"
-                            ? "yearly"
-                            : period.range,
-                    homeCurrency: currency.toLowerCase(),
-                });
-
-                if (period.range === "monthly") {
-                    params.set("month", MONTHS[period.month - 1]);
-                }
-
-                if (period.range === "quarterly") {
-                    params.set("quarter", `Q${period.quarter}`);
-                }
-
-                const response = await fetch(
-                    `${API_BASE_URL}/pie-chart?${params.toString()}`,
-                    {
-                        method: "GET",
-                        headers: {
-                            Accept: "application/json",
-                            Authorization: `Bearer ${token}`,
-                        },
-                        signal: controller.signal,
-                    }
-                );
-
-                const raw = await response.json();
-
-                if (!response.ok) {
-                    throw new Error(
-                        raw?.error || "Failed to load chart data"
-                    );
-                }
-
-                const payload = raw?.data ?? raw ?? {};
-                let result: Slice[] = [];
-
-                if (activeMetric === "net_sales") {
-                    if (Array.isArray(payload.compare_top5_net_sales)) {
-                        result = buildNetSalesSlices(
-                            payload.compare_top5_net_sales
-                        );
-                    } else if (
-                        Array.isArray(payload.net_sales_labels) &&
-                        Array.isArray(payload.net_sales_values)
-                    ) {
-                        const rows = payload.net_sales_labels.map(
-                            (name: string, index: number) => ({
-                                name,
-                                value: Math.abs(
-                                    toNumber(payload.net_sales_values[index])
-                                ),
-                                prevValue: Math.abs(
-                                    toNumber(
-                                        payload.previous?.net_sales_values?.[index]
-                                    )
-                                ),
-                            })
-                        );
-
-                        result = buildTopFiveAndOthers(
-                            rows.filter((row: any) => row.value > 0)
-                        );
-                    }
-                } else if (activeMetric === "cm2") {
-                    if (Array.isArray(payload.cm2_profit)) {
-                        result = buildCm2Slices(
-                            payload.cm2_profit,
-                            payload.previous?.cm2_profit ?? []
-                        );
-                    }
-                } else if (
-                    Array.isArray(payload.current_data) &&
-                    Array.isArray(payload.previous_data)
-                ) {
-                    result = buildCurrentPreviousSlices(
-                        payload.current_data,
-                        payload.previous_data,
-                        "cm1"
-                    );
-                } else if (Array.isArray(payload.compare_top5)) {
-                    result = buildTopFiveAndOthers(
-                        payload.compare_top5.map((row: Row) => ({
-                            name: String(row.product || ""),
-                            value: toNumber(row.current_profit),
-                            prevValue: toNumber(row.previous_profit),
-                        }))
-                    );
-                }
-
-                if (!controller.signal.aborted) {
-                    setSlices(result);
-                    setNoData(result.length === 0);
-                }
-            } catch {
-                if (!controller.signal.aborted) {
-                    setSlices([]);
-                    setNoData(true);
-                }
-            } finally {
-                if (!controller.signal.aborted) {
-                    setLoading(false);
-                }
-            }
-        }
-
-        fetchChartData();
-
-        return () => controller.abort();
-    }, [
-        period.range,
-        period.month,
-        period.quarter,
-        period.year,
-        country,
-        token,
-        currency,
-        activeMetric,
-        showCm2Toggle,
-    ]);
 
     const chartData = useMemo<PieChartData[]>(
         () =>
@@ -389,9 +380,22 @@ export default function CMChartOfSku({
     );
 
     const percentageBase = useMemo(
-        () => slices.reduce((sum, slice) => sum + slice.value, 0),
+        () => slices.reduce(
+            (sum, slice) => sum + slice.value,
+            0
+        ),
         [slices]
     );
+
+    const currency =
+        homeCurrency ||
+        (country.toLowerCase() === "us"
+            ? "USD"
+            : country.toLowerCase() === "ca"
+                ? "CAD"
+                : country.toLowerCase() === "global"
+                    ? "USD"
+                    : "GBP");
 
     const title =
         activeMetric === "net_sales"
@@ -408,6 +412,8 @@ export default function CMChartOfSku({
                 ? [{ value: "cm2" as CmMetric, label: "CM2" }]
                 : []),
         ];
+
+    const noData = !slices.length;
 
     return (
         <View style={styles.container}>
@@ -441,13 +447,11 @@ export default function CMChartOfSku({
                     </Text>
                 </View>
             ) : (
-                <>
-                    <PieChart
-                        data={chartData}
-                        currency={currency}
-                        percentageBase={percentageBase}
-                    />
-                </>
+                <PieChart
+                    data={chartData}
+                    currency={currency}
+                    percentageBase={percentageBase}
+                />
             )}
         </View>
     );
@@ -488,48 +492,5 @@ const styles = StyleSheet.create({
     empty: {
         color: COLORS.mutedText,
         fontSize: 13,
-    },
-    comparison: {
-        gap: 9,
-    },
-    comparisonTitle: {
-        color: COLORS.darkText,
-        fontSize: 13,
-        fontWeight: "700",
-    },
-    comparisonRow: {
-        flexDirection: "row",
-        justifyContent: "space-between",
-        alignItems: "center",
-        gap: 10,
-    },
-    productName: {
-        flex: 1,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 8,
-    },
-    dot: {
-        width: 9,
-        height: 9,
-        borderRadius: 5,
-    },
-    productText: {
-        flex: 1,
-        color: "#414042",
-        fontSize: 11,
-    },
-    delta: {
-        fontSize: 11,
-        fontWeight: "600",
-    },
-    positive: {
-        color: "#16A34A",
-    },
-    negative: {
-        color: "#DC2626",
-    },
-    neutral: {
-        color: "#414042",
     },
 });

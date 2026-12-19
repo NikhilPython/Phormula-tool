@@ -36,6 +36,11 @@ export default function PnlScreen() {
   const { selectedCountry: country, setSelectedCountry: setCountry } = useSidebarDrawer();
   const [financeMarket, setFinanceMarket] = useState<"global" | "uk" | "us">("global");
   const selectedMarket = country === "global" ? financeMarket : country;
+  const isGlobalUkSelection = country === "global" && financeMarket === "uk";
+
+  // Global dashboard uses the home currency (USD).
+  // Individual Amazon UK must continue using GBP.
+  const requestCurrency = country === "global" ? "usd" : undefined;
   const [period, setPeriod] = useState<FinancePeriod>(() => normalizeFinancePeriod({ range: "yearly", month: new Date().getMonth() + 1, quarter: Math.ceil((new Date().getMonth() + 1) / 3), year: new Date().getFullYear() }));
   const [openPeriodDropdown, setOpenPeriodDropdown] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<CardMetrics | null>(null);
@@ -80,6 +85,9 @@ export default function PnlScreen() {
     setError(null);
     setMetrics(null);
     setFinanceResponse(null);
+    if (requestCurrency) {
+      url.searchParams.set("homeCurrency", requestCurrency);
+    }
     void fetch(url.toString(), { headers: { Accept: "application/json", Authorization: `Bearer ${token}` }, signal: controller.signal })
       .then(async (response) => {
         const data = await response.json();
@@ -92,10 +100,17 @@ export default function PnlScreen() {
       .catch((reason) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Could not load financial metrics."); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [token, previewMode, selectedMarket, period, activeTab]);
+  }, [token, previewMode, selectedMarket, period, activeTab, requestCurrency]);
 
   const comparisonLabel = previousFinancePeriodLabel(period);
-  const currency = selectedMarket === "us" ? "$" : selectedMarket === "ca" ? "C$" : "£";
+  const currency =
+    country === "global"
+      ? "$"
+      : selectedMarket === "us"
+        ? "$"
+        : selectedMarket === "ca"
+          ? "C$"
+          : "£";
   const fullWidthFilters = country === "global" && (period.range === "monthly" || period.range === "quarterly");
   return (
     <View style={[styles.container, { paddingTop: insets.top + 2 }]}>
@@ -161,6 +176,7 @@ export default function PnlScreen() {
                 country={selectedMarket}
                 token={token}
                 response={financeResponse}
+                homeCurrency={requestCurrency?.toUpperCase()}
               />
             )}
 

@@ -207,7 +207,18 @@ export default function DailySalesChart({
     };
     const tooltipWidth = fixedPeriodLabels ? Math.min(width - 16, 176) : comparisonPeriod === "last30" ? Math.min(width - 16, 200) : 148;
     const tooltipHeight = fixedPeriodLabels ? (additionalSeries ? 70 : 58) : comparisonPeriod === "last30" ? 66 : 72;
-    const formatValue = (value: number | null) => metric === "quantity" ? formatInt(value) : formatMoney(value, currency, 2);
+    const formatValue = (value: number | null) => {
+        if (metric === "quantity") {
+            return formatInt(value);
+        }
+
+        if (metric === "net_sales") {
+            return formatMoney(value, currency, 0);
+        }
+
+        // ASP remains at 2 decimal places
+        return formatMoney(value, currency, 2);
+    };
     const tooltipLeft = selectedPoint
         ? Math.max(4, Math.min(width - tooltipWidth - 4, selectedPoint.x > width - tooltipWidth - 12 ? selectedPoint.x - tooltipWidth - 8 : selectedPoint.x + 8))
         : 0;
@@ -237,169 +248,169 @@ export default function DailySalesChart({
             </View>
 
             <View style={{ width, height, position: "relative" }} {...chartPanResponder.panHandlers}>
-            <Svg width={width} height={height}>
-                <Defs>
-                    <ClipPath id="performance-trend-plot-clip">
-                        <Rect x={padding.left} y={padding.top} width={innerW} height={innerH} />
-                    </ClipPath>
-                </Defs>
-                {yTicks.map((v, i) => (
-                    <G key={`yt-${i}`}>
-                        <Line
-                            x1={padding.left}
-                            y1={yFor(v)}
-                            x2={width - padding.right}
-                            y2={yFor(v)}
-                            stroke={COLORS.borderLine}
-                            strokeWidth={1}
-                        />
-                        <SvgText
-                            x={padding.left - 8}
-                            y={yFor(v) + 4}
-                            fontSize={10}
-                            fontFamily="Lato"
-                            fill={COLORS.mutedText}
-                            textAnchor="end"
-                        >
-                            {formatAxisValue(v)}
-                        </SvgText>
-                    </G>
-                ))}
+                <Svg width={width} height={height}>
+                    <Defs>
+                        <ClipPath id="performance-trend-plot-clip">
+                            <Rect x={padding.left} y={padding.top} width={innerW} height={innerH} />
+                        </ClipPath>
+                    </Defs>
+                    {yTicks.map((v, i) => (
+                        <G key={`yt-${i}`}>
+                            <Line
+                                x1={padding.left}
+                                y1={yFor(v)}
+                                x2={width - padding.right}
+                                y2={yFor(v)}
+                                stroke={COLORS.borderLine}
+                                strokeWidth={1}
+                            />
+                            <SvgText
+                                x={padding.left - 8}
+                                y={yFor(v) + 4}
+                                fontSize={10}
+                                fontFamily="Lato"
+                                fill={COLORS.mutedText}
+                                textAnchor="end"
+                            >
+                                {formatAxisValue(v)}
+                            </SvgText>
+                        </G>
+                    ))}
 
-                <Line
-                    x1={padding.left}
-                    y1={height - padding.bottom}
-                    x2={width - padding.right}
-                    y2={height - padding.bottom}
-                    stroke="#D1D5DB"
-                    strokeWidth={1}
-                />
-                <Line
-                    x1={padding.left}
-                    y1={padding.top}
-                    x2={padding.left}
-                    y2={height - padding.bottom}
-                    stroke="#D1D5DB"
-                    strokeWidth={1}
-                />
-
-                <SvgText
-                    x={12}
-                    y={padding.top + innerH / 2}
-                    fontSize={9}
-                    fontFamily="Lato"
-                    fill={COLORS.mutedText}
-                    textAnchor="middle"
-                    transform={`rotate(-90 12 ${padding.top + innerH / 2})`}
-                >
-                    {metric === "quantity" ? "Units" : `(${CURRENCY_SYMBOL[currency]})`}
-                </SvgText>
-
-                <G clipPath="url(#performance-trend-plot-clip)">
-                {prevPath ? (
-                    <Path
-                        d={prevPath}
-                        stroke={COLORS.chartPrevLine}
-                        strokeWidth={2}
-                        fill="none"
+                    <Line
+                        x1={padding.left}
+                        y1={height - padding.bottom}
+                        x2={width - padding.right}
+                        y2={height - padding.bottom}
+                        stroke="#D1D5DB"
+                        strokeWidth={1}
                     />
-                ) : null}
-
-                {currentPath ? (
-                    <Path
-                        d={currentPath}
-                        stroke={COLORS.orange}
-                        strokeWidth={2.5}
-                        fill="none"
+                    <Line
+                        x1={padding.left}
+                        y1={padding.top}
+                        x2={padding.left}
+                        y2={height - padding.bottom}
+                        stroke="#D1D5DB"
+                        strokeWidth={1}
                     />
-                ) : null}
 
-                {additionalPath ? <Path d={additionalPath} stroke="#97A95F" strokeWidth={2} fill="none" /> : null}
-
-                {showPrevious && previousPoints.map((point, index) => (
-                    <Circle
-                        key={`previous-dot-${index}`}
-                        cx={xForDay(dayFor(point))}
-                        cy={yFor(valueFor(point) ?? 0)}
-                        r={2.5}
-                        fill={COLORS.chartPrevLine}
-                    />
-                ))}
-
-                {showCurrent && currentPoints.map((p, i) => (
-                    <Circle
-                        key={`current-dot-${i}`}
-                        cx={xForDay(dayFor(p))}
-                        cy={yFor(valueFor(p) ?? 0)}
-                        r={3.5}
-                        fill={COLORS.orange}
-                    />
-                ))}
-                {showAdditional && additionalPoints.map((point, index) => (
-                    <Circle key={`additional-dot-${index}`} cx={xForDay(dayFor(point))} cy={yFor(valueFor(point) ?? 0)} r={2.5} fill="#97A95F" />
-                ))}
-                </G>
-
-                {days.filter((day) => day >= clampedStartDay && day <= clampedStartDay + visibleDaySpan - 1).map((day) => {
-                    const touchWidth = visibleDaySpan <= 1 ? innerW : innerW / (visibleDaySpan - 1);
-                    const touchLeft = Math.max(padding.left, xForDay(day) - touchWidth / 2);
-                    const touchRight = Math.min(width - padding.right, xForDay(day) + touchWidth / 2);
-                    return (
-                        <Rect
-                            key={`point-hit-${day}`}
-                            x={touchLeft}
-                            y={padding.top}
-                            width={Math.max(1, touchRight - touchLeft)}
-                            height={innerH}
-                            fill="rgba(0,0,0,0.01)"
-                            onPress={() => setDayTooltip(day)}
-                        />
-                    );
-                })}
-
-                {xLabels.map((day) => (
                     <SvgText
-                        key={`x-label-${day}`}
-                        x={Math.max(padding.left, Math.min(width - padding.right, xForDay(day)))}
-                        y={height - 8}
-                        fontSize={comparisonPeriod === "last30" ? 8 : axisLabels ? 9 : 10}
+                        x={12}
+                        y={padding.top + innerH / 2}
+                        fontSize={9}
                         fontFamily="Lato"
                         fill={COLORS.mutedText}
-                        textAnchor={axisLabels && day === xLabels[xLabels.length - 1] ? "end" : comparisonPeriod === "last30"
-                            ? day === xLabels[0] ? "start" : day === xLabels[xLabels.length - 1] ? "end" : "middle"
-                            : "middle"}
+                        textAnchor="middle"
+                        transform={`rotate(-90 12 ${padding.top + innerH / 2})`}
                     >
-                        {dateLabelForDay(day)}
+                        {metric === "quantity" ? "Units" : `(${CURRENCY_SYMBOL[currency]})`}
                     </SvgText>
-                ))}
-            </Svg>
-            {selectedPoint && (
-                <View pointerEvents="none" style={[styles.chartTooltip, fixedPeriodLabels && styles.chartTooltipCompact, { width: tooltipWidth, minHeight: tooltipHeight, left: tooltipLeft, top: tooltipTop }]}>
-                    <Text style={styles.chartTooltipTitle}>{axisLabels ? dateLabelForDay(selectedPoint.day) : comparisonPeriod === "last30" ? dateLabelForDay(selectedPoint.day) : `Day ${selectedPoint.day}`}</Text>
-                    {showCurrent && valueAtDay(currentPoints, selectedPoint.day) != null && (
-                        <View style={styles.chartTooltipRow}>
-                            <View style={[styles.chartTooltipDot, { backgroundColor: COLORS.orange }]} />
-                            <Text style={styles.chartTooltipText} numberOfLines={1}>
-                                {currentLabel} <Text style={styles.chartTooltipValue}>{formatValue(valueAtDay(currentPoints, selectedPoint.day))}</Text>
-                            </Text>
-                        </View>
-                    )}
-                    {showPrevious && valueAtDay(previousPoints, selectedPoint.day) != null && (
-                        <View style={styles.chartTooltipRow}>
-                            <View style={[styles.chartTooltipDot, { backgroundColor: COLORS.chartPrevLine }]} />
-                            <Text style={styles.chartTooltipText} numberOfLines={1}>
-                                {previousLabel} <Text style={styles.chartTooltipValue}>{formatValue(valueAtDay(previousPoints, selectedPoint.day))}</Text>
-                            </Text>
-                        </View>
-                    )}
-                    {showAdditional && additionalLabel && valueAtDay(additionalPoints, selectedPoint.day) != null && (
-                        <View style={styles.chartTooltipRow}>
-                            <View style={[styles.chartTooltipDot, { backgroundColor: "#97A95F" }]} />
-                            <Text style={styles.chartTooltipText} numberOfLines={1}>{additionalLabel} <Text style={styles.chartTooltipValue}>{formatValue(valueAtDay(additionalPoints, selectedPoint.day))}</Text></Text>
-                        </View>
-                    )}
-                </View>
-            )}
+
+                    <G clipPath="url(#performance-trend-plot-clip)">
+                        {prevPath ? (
+                            <Path
+                                d={prevPath}
+                                stroke={COLORS.chartPrevLine}
+                                strokeWidth={2}
+                                fill="none"
+                            />
+                        ) : null}
+
+                        {currentPath ? (
+                            <Path
+                                d={currentPath}
+                                stroke={COLORS.orange}
+                                strokeWidth={2.5}
+                                fill="none"
+                            />
+                        ) : null}
+
+                        {additionalPath ? <Path d={additionalPath} stroke="#97A95F" strokeWidth={2} fill="none" /> : null}
+
+                        {showPrevious && previousPoints.map((point, index) => (
+                            <Circle
+                                key={`previous-dot-${index}`}
+                                cx={xForDay(dayFor(point))}
+                                cy={yFor(valueFor(point) ?? 0)}
+                                r={2.5}
+                                fill={COLORS.chartPrevLine}
+                            />
+                        ))}
+
+                        {showCurrent && currentPoints.map((p, i) => (
+                            <Circle
+                                key={`current-dot-${i}`}
+                                cx={xForDay(dayFor(p))}
+                                cy={yFor(valueFor(p) ?? 0)}
+                                r={3.5}
+                                fill={COLORS.orange}
+                            />
+                        ))}
+                        {showAdditional && additionalPoints.map((point, index) => (
+                            <Circle key={`additional-dot-${index}`} cx={xForDay(dayFor(point))} cy={yFor(valueFor(point) ?? 0)} r={2.5} fill="#97A95F" />
+                        ))}
+                    </G>
+
+                    {days.filter((day) => day >= clampedStartDay && day <= clampedStartDay + visibleDaySpan - 1).map((day) => {
+                        const touchWidth = visibleDaySpan <= 1 ? innerW : innerW / (visibleDaySpan - 1);
+                        const touchLeft = Math.max(padding.left, xForDay(day) - touchWidth / 2);
+                        const touchRight = Math.min(width - padding.right, xForDay(day) + touchWidth / 2);
+                        return (
+                            <Rect
+                                key={`point-hit-${day}`}
+                                x={touchLeft}
+                                y={padding.top}
+                                width={Math.max(1, touchRight - touchLeft)}
+                                height={innerH}
+                                fill="rgba(0,0,0,0.01)"
+                                onPress={() => setDayTooltip(day)}
+                            />
+                        );
+                    })}
+
+                    {xLabels.map((day) => (
+                        <SvgText
+                            key={`x-label-${day}`}
+                            x={Math.max(padding.left, Math.min(width - padding.right, xForDay(day)))}
+                            y={height - 8}
+                            fontSize={comparisonPeriod === "last30" ? 8 : axisLabels ? 9 : 10}
+                            fontFamily="Lato"
+                            fill={COLORS.mutedText}
+                            textAnchor={axisLabels && day === xLabels[xLabels.length - 1] ? "end" : comparisonPeriod === "last30"
+                                ? day === xLabels[0] ? "start" : day === xLabels[xLabels.length - 1] ? "end" : "middle"
+                                : "middle"}
+                        >
+                            {dateLabelForDay(day)}
+                        </SvgText>
+                    ))}
+                </Svg>
+                {selectedPoint && (
+                    <View pointerEvents="none" style={[styles.chartTooltip, fixedPeriodLabels && styles.chartTooltipCompact, { width: tooltipWidth, minHeight: tooltipHeight, left: tooltipLeft, top: tooltipTop }]}>
+                        <Text style={styles.chartTooltipTitle}>{axisLabels ? dateLabelForDay(selectedPoint.day) : comparisonPeriod === "last30" ? dateLabelForDay(selectedPoint.day) : `Day ${selectedPoint.day}`}</Text>
+                        {showCurrent && valueAtDay(currentPoints, selectedPoint.day) != null && (
+                            <View style={styles.chartTooltipRow}>
+                                <View style={[styles.chartTooltipDot, { backgroundColor: COLORS.orange }]} />
+                                <Text style={styles.chartTooltipText} numberOfLines={1}>
+                                    {currentLabel} <Text style={styles.chartTooltipValue}>{formatValue(valueAtDay(currentPoints, selectedPoint.day))}</Text>
+                                </Text>
+                            </View>
+                        )}
+                        {showPrevious && valueAtDay(previousPoints, selectedPoint.day) != null && (
+                            <View style={styles.chartTooltipRow}>
+                                <View style={[styles.chartTooltipDot, { backgroundColor: COLORS.chartPrevLine }]} />
+                                <Text style={styles.chartTooltipText} numberOfLines={1}>
+                                    {previousLabel} <Text style={styles.chartTooltipValue}>{formatValue(valueAtDay(previousPoints, selectedPoint.day))}</Text>
+                                </Text>
+                            </View>
+                        )}
+                        {showAdditional && additionalLabel && valueAtDay(additionalPoints, selectedPoint.day) != null && (
+                            <View style={styles.chartTooltipRow}>
+                                <View style={[styles.chartTooltipDot, { backgroundColor: "#97A95F" }]} />
+                                <Text style={styles.chartTooltipText} numberOfLines={1}>{additionalLabel} <Text style={styles.chartTooltipValue}>{formatValue(valueAtDay(additionalPoints, selectedPoint.day))}</Text></Text>
+                            </View>
+                        )}
+                    </View>
+                )}
             </View>
         </View>
     );

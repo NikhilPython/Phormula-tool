@@ -15,6 +15,7 @@ import {
 
 import { COLORS } from "../../constants/colors";
 import { API_BASE_URL } from "../../constants/config";
+import CashFlowChart from "./CashFlowChart";
 
 type CardMetrics = {
     current?: Record<string, number>;
@@ -34,6 +35,13 @@ const MONTHS = [
     "May", "June", "July", "August",
     "September", "October", "November", "December",
 ];
+
+const QUARTER_MONTHS: Record<number, string[]> = {
+    1: ["January", "February", "March"],
+    2: ["April", "May", "June"],
+    3: ["July", "August", "September"],
+    4: ["October", "November", "December"],
+};
 
 const cashFlowCards = [
     {
@@ -110,11 +118,19 @@ export default function CashFlowTab({
     const [response, setResponse] = useState<CashFlowResponse | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [monthlyData, setMonthlyData] = useState<
+        Record<string, Record<string, number | string | null | undefined>>
+    >({});
+    const [chartLoading, setChartLoading] = useState(false);
 
     const currency =
-        country === "us" ? "$" :
-            country === "ca" ? "C$" :
-                country === "global" ? "$" : "£";
+        country === "us" || country === "global"
+            ? "$"
+            : country === "ca"
+                ? "C$"
+                : country === "india"
+                    ? "₹"
+                    : "£";
 
     useEffect(() => {
         if (!token) {
@@ -216,6 +232,96 @@ export default function CashFlowTab({
         period.year,
     ]);
 
+    useEffect(() => {
+        let cancelled = false;
+
+        const loadChartData = async () => {
+            if (!token || !response) {
+                setMonthlyData({});
+                return;
+            }
+
+            if (period.range === "monthly") {
+                setMonthlyData({});
+                return;
+            }
+
+            if (period.range === "last12months") {
+                setMonthlyData(
+                    (response.monthlyBreakdown ?? {}) as Record<
+                        string,
+                        Record<string, number | string | null | undefined>
+                    >
+                );
+                return;
+            }
+
+            setChartLoading(true);
+
+            try {
+                let monthsToFetch: string[] = [];
+
+                if (period.range === "quarterly") {
+                    const quarter = Number(period.quarter);
+                    monthsToFetch = QUARTER_MONTHS[quarter] ?? [];
+                }
+
+                if (period.range === "yearly") {
+                    const selectedYear = Number(period.year);
+                    const currentDate = new Date();
+                    const currentYear = currentDate.getFullYear();
+
+                    // Match the web behaviour: exclude the ongoing month
+                    // when the selected year is the current year.
+                    const monthCount =
+                        selectedYear === currentYear
+                            ? currentDate.getMonth()
+                            : 12;
+
+                    monthsToFetch = MONTHS.slice(0, monthCount);
+                }
+
+                const results = await Promise.all(
+                    monthsToFetch.map(async month => {
+                        try {
+                            const summary = await fetchMonthlySummary(
+                                month,
+                                period.year ?? ""
+                            );
+
+                            return [month, summary] as const;
+                        } catch {
+                            return [month, {}] as const;
+                        }
+                    })
+                );
+
+                if (!cancelled) {
+                    setMonthlyData(
+                        Object.fromEntries(results)
+                    );
+                }
+            } finally {
+                if (!cancelled) {
+                    setChartLoading(false);
+                }
+            }
+        };
+
+        void loadChartData();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [
+        token,
+        country,
+        period.range,
+        period.year,
+        period.quarter,
+        response,
+    ]);
+
     const metrics = response?.card_metrics;
     const comparisonLabel = previousFinancePeriodLabel(period);
 
@@ -228,6 +334,40 @@ export default function CashFlowTab({
         }
 
         return `${currency}${Math.round(value).toLocaleString("en-GB")}`;
+    };
+
+    const fetchMonthlySummary = async (
+        month: string,
+        year: number | string
+    ) => {
+        const params = new URLSearchParams();
+
+        params.set("country", country.toLowerCase());
+        params.set("year", String(year));
+        params.set("month", month.toLowerCase());
+        params.set("period_type", "monthly");
+
+        if (country.toLowerCase() === "global") {
+            params.set("homeCurrency", "usd");
+        }
+
+        const res = await fetch(
+            `${API_BASE_URL}/cashflow?${params.toString()}`,
+            {
+                method: "GET",
+                headers: {
+                    Authorization: `Bearer ${token}`,
+                },
+            }
+        );
+
+        if (!res.ok) {
+            throw new Error(`Unable to fetch ${month} ${year}`);
+        }
+
+        const data = await res.json();
+
+        return data?.summary ?? {};
     };
 
     return (
@@ -252,9 +392,7 @@ export default function CashFlowTab({
                             current={metrics.current?.[card.key] ?? 0}
                             previous={metrics.previous?.[card.key] ?? null}
                             loading={false}
-                            formatter={(value) =>
-                                formatValue(value, card.kind)
-                            }
+                            formatter={(value) => formatValue(value, card.kind)}
                             bottomLabel={comparisonLabel}
                             deltaPct={metrics.deltas?.[card.key] ?? null}
                             inverseDelta={
@@ -290,6 +428,24 @@ export default function CashFlowTab({
                 </View>
             )}
 
+            {/* Cashflow Graph */}
+            {/* {chartLoading ? (
+                <View style={styles.chartLoader}>
+                    <ActivityIndicator
+                        size="small"
+                        color={COLORS.green}
+                    />
+                    <Text>Loading cashflow graph...</Text>
+                </View>
+            ) : response ? (
+                <CashFlowChart
+                    period={period}
+                    summary={response.summary ?? {}}
+                    monthlyData={monthlyData}
+                    currency={currency}
+                />
+            ) : null} */}
+
             {!loading && !error && !metrics?.current && (
                 <Text style={styles.message}>
                     No Cash Flow metrics found for this period.
@@ -309,6 +465,12 @@ const styles = StyleSheet.create({
         flexWrap: "wrap",
         justifyContent: "space-between",
         rowGap: 10,
+    },
+    chartLoader: {
+        paddingVertical: 30,
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 10,
     },
     loader: {
         marginTop: 30,
