@@ -16,7 +16,7 @@ export type Assignment = { id: string; item: Item; status: "Pending" | "Action T
 export type ActionItemNavigationTarget = { item: Item; assignment?: Assignment; commentId?: string };
 type Activity = { id?: string; type: string; at: string; actor_name: string; assignee_name?: string; comment?: string; is_mine?: boolean };
 const views = ["Action Items", "Action Taken", "Action Resolved", "Action Assigned"] as const;
-const metricDisplayOrder = new Map([["Products",0],["SKUs",0],["Affected SKUs",0],["New SKUs",0],["Sea dispatch",1],["Air dispatch",2]]);
+const metricDisplayOrder = new Map([["Products", 0], ["SKUs", 0], ["Affected SKUs", 0], ["New SKUs", 0], ["Sea dispatch", 1], ["Air dispatch", 2]]);
 const priorityStyles = StyleSheet.create({
   badge: { minWidth: 68, minHeight: 28, alignItems: "center", justifyContent: "center", borderWidth: 1, borderRadius: 6, paddingHorizontal: 9 },
   critical: { borderColor: "#FFB8B8", backgroundColor: "#FFF2F2" },
@@ -210,8 +210,8 @@ export default function ActionItems({ token, country, month, year, previewMode =
     {country === "global" && tab !== "Action Assigned" && <Text style={s.hint}>Choose a country dashboard to assign work.</Text>}
     {!!error && <View style={s.errorBox}><Text style={s.error}>{error}</Text><TouchableOpacity onPress={refresh}><Text style={s.link}>Retry</Text></TouchableOpacity></View>}
     {visible.length === 0 && !loading ? <Text style={s.empty}>No action items in this view.</Text> : visible.map(({ item, status, assignment }) => <Animated.View key={assignment?.id || item.id} ref={node => { if (node) actionCardRefs.current.set(item.id, node); else actionCardRefs.current.delete(item.id); }} style={s.card}>
-      <View style={lifecycleStyles.titleRow}><Text style={[s.title,lifecycleStyles.title]}>{item.title}</Text>{assignment ? <TouchableOpacity style={[lifecycleStyles.assigneeBadge,assignment.status==="Pending"?lifecycleStyles.pending:assignment.status==="Action Taken"?lifecycleStyles.assignedTaken:lifecycleStyles.resolved]} onPress={() => void openDetails(item, assignment)}><Text style={assignment.status==="Pending"?lifecycleStyles.pendingText:assignment.status==="Action Taken"?lifecycleStyles.assignedTakenText:lifecycleStyles.resolvedText} numberOfLines={1}>Assigned to {assignment.member_name} · {assignment.status}</Text></TouchableOpacity> : null}{!assignment&&status === "Action Taken" ? <View style={[lifecycleStyles.badge,lifecycleStyles.taken]}><Text style={lifecycleStyles.takenText}>Action Taken</Text></View> : !assignment&&status === "Resolved" ? <View style={[lifecycleStyles.badge,lifecycleStyles.resolved]}><Text style={lifecycleStyles.resolvedText}>Resolved</Text></View> : null}</View><Text style={s.reason}>{item.reason}</Text>
-      {item.metrics?.length > 0 && status !== "Resolved" ? <View style={s.metrics}>{[...item.metrics].map((metric,index)=>({metric,index})).sort((a,b)=>(metricDisplayOrder.get(a.metric.label)??3)-(metricDisplayOrder.get(b.metric.label)??3)||a.index-b.index).slice(0, 3).map(({metric}) => <View key={metric.label} style={s.metric}><Text style={s.metricValue}>{metric.value}</Text><Text style={s.metricLabel}>{metric.label}</Text></View>)}</View> : null}
+      <View style={lifecycleStyles.titleRow}><Text style={[s.title, lifecycleStyles.title]}>{item.title}</Text>{assignment ? <TouchableOpacity style={[lifecycleStyles.assigneeBadge, assignment.status === "Pending" ? lifecycleStyles.pending : assignment.status === "Action Taken" ? lifecycleStyles.assignedTaken : lifecycleStyles.resolved]} onPress={() => void openDetails(item, assignment)}><Text style={assignment.status === "Pending" ? lifecycleStyles.pendingText : assignment.status === "Action Taken" ? lifecycleStyles.assignedTakenText : lifecycleStyles.resolvedText} numberOfLines={1}>Assigned to {assignment.member_name} · {assignment.status}</Text></TouchableOpacity> : null}{!assignment && status === "Action Taken" ? <View style={[lifecycleStyles.badge, lifecycleStyles.taken]}><Text style={lifecycleStyles.takenText}>Action Taken</Text></View> : !assignment && status === "Resolved" ? <View style={[lifecycleStyles.badge, lifecycleStyles.resolved]}><Text style={lifecycleStyles.resolvedText}>Resolved</Text></View> : null}</View><Text style={s.reason}>{item.reason}</Text>
+      {item.metrics?.length > 0 && status !== "Resolved" ? <View style={s.metrics}>{[...item.metrics].map((metric, index) => ({ metric, index })).sort((a, b) => (metricDisplayOrder.get(a.metric.label) ?? 3) - (metricDisplayOrder.get(b.metric.label) ?? 3) || a.index - b.index).slice(0, 3).map(({ metric }) => <View key={metric.label} style={s.metric}><Text style={s.metricValue}>{metric.value}</Text><Text style={s.metricLabel}>{metric.label}</Text></View>)}</View> : null}
       <View style={s.row}><View style={[priorityStyles.badge, item.category === "Custom" ? priorityStyles.custom : item.priority === "Critical" ? priorityStyles.critical : item.priority === "High" ? priorityStyles.high : item.priority === "Medium" ? priorityStyles.medium : item.priority === "Opportunity" ? priorityStyles.opportunity : priorityStyles.custom]}><Text style={item.category === "Custom" ? priorityStyles.customText : item.priority === "Critical" ? priorityStyles.criticalText : item.priority === "High" ? priorityStyles.highText : item.priority === "Medium" ? priorityStyles.mediumText : item.priority === "Opportunity" ? priorityStyles.opportunityText : priorityStyles.customText}>{item.category === "Custom" ? "Custom" : item.priority || "Custom"}</Text></View><View style={s.actions}>{!readOnly && !assignment && role === "owner" && country !== "global" && status !== "Resolved" && <TouchableOpacity style={actionButtonStyles.assign} onPress={() => startAssign(item)}><Text style={actionButtonStyles.assignText}>Assign</Text></TouchableOpacity>}{assignment?.can_reassign && assignment.status !== "Resolved" && <TouchableOpacity style={actionButtonStyles.assign} onPress={() => startAssign(item, assignment)}><Text style={actionButtonStyles.assignText}>Reassign</Text></TouchableOpacity>}{!readOnly && status !== "Resolved" && (assignment?.can_act || !assignment) && <TouchableOpacity style={[status === "Action Taken" ? s.outline : actionButtonStyles.markTaken, actionButtonStyles.centered]} onPress={() => void toggleTaken(item, assignment)}><Text style={status === "Action Taken" ? s.buttonText : actionButtonStyles.markTakenText}>{status === "Action Taken" ? "Undo taken" : "Mark as taken"}</Text></TouchableOpacity>}</View></View>
       {highlightedItemId === item.id ? <>
         <Animated.View pointerEvents="none" style={[s.shimmerSurface, { opacity: shimmerSurfaceProgress.interpolate({ inputRange: [0, 1], outputRange: [0, 0.42] }) }]} />
@@ -222,66 +222,66 @@ export default function ActionItems({ token, country, month, year, previewMode =
 
     <Modal key="action-item-bottom-sheet" visible={Boolean(dialog)} transparent={isBottomSheet} animationType="none" presentationStyle="overFullScreen" statusBarTranslucent navigationBarTranslucent onRequestClose={() => { if (!saving) setDialog(null); }}>
       <GestureHandlerRootView style={{ flex: 1 }}>
-      <View style={modalSheetStyles.overlay}>
-        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, modalSheetStyles.backdrop, { opacity: backdropOpacity }]} />
-        <Pressable accessibilityRole="button" accessibilityLabel="Dismiss action item sheet" onPress={() => { if (!saving) setDialog(null); }} style={StyleSheet.absoluteFill} />
-        <Animated.View style={[modalSheetStyles.content, modalSheetStyles.bottom, { transform: [{ translateY: sheetTranslateY }] }]}>
-        <PanGestureHandler enabled activeOffsetY={8} failOffsetX={[-30, 30]} onGestureEvent={sheetDragEvent} onHandlerStateChange={handleSheetGestureState}><Animated.View>
-          <View style={modalSheetStyles.handleWrap}><View style={modalSheetStyles.handle} /></View>
-          <View style={s.modalHead}>
-            <Text style={s.modalTitle}>{dialog === "create" ? "New Action Item" : dialog === "assign" ? selectedAssignment ? "Reassign Action Item" : "Assign Action Item" : selected?.title || "Action Details"}</Text>
-            {dialog === "details" && selectedAssignment ? (() => {
-              const item = selectedAssignment.item;
-              const badgeStyle = item.category === "Custom" ? priorityStyles.custom : item.priority === "Critical" ? priorityStyles.critical : item.priority === "High" ? priorityStyles.high : item.priority === "Medium" ? priorityStyles.medium : item.priority === "Opportunity" ? priorityStyles.opportunity : priorityStyles.custom;
-              const textStyle = item.category === "Custom" ? priorityStyles.customText : item.priority === "Critical" ? priorityStyles.criticalText : item.priority === "High" ? priorityStyles.highText : item.priority === "Medium" ? priorityStyles.mediumText : item.priority === "Opportunity" ? priorityStyles.opportunityText : priorityStyles.customText;
-              return <View style={[priorityStyles.badge, badgeStyle]}><Text style={textStyle}>{item.category === "Custom" ? "Custom" : item.priority || "Custom"}</Text></View>;
-            })() : null}
-          </View>
-        </Animated.View></PanGestureHandler>
-        <ScrollView contentContainerStyle={[s.modalBody, dialog === "details" && modalSheetStyles.compactBody]} keyboardShouldPersistTaps="handled">
-          {(dialog === "create" || dialog === "assign") ? <>
-            {selected ? <><View style={modalStatusStyles.row}><Text style={[s.title,modalStatusStyles.title]}>{selected.title}</Text>{(() => { const currentStatus = selectedAssignment?.status || "Pending"; const statusStyle = currentStatus === "Pending" ? modalStatusStyles.pending : currentStatus === "Action Taken" ? modalStatusStyles.taken : modalStatusStyles.resolved; const statusTextStyle = currentStatus === "Pending" ? modalStatusStyles.pendingText : currentStatus === "Action Taken" ? modalStatusStyles.takenText : modalStatusStyles.resolvedText; return <View style={[modalStatusStyles.badge,statusStyle]}><Text style={statusTextStyle}>{currentStatus}</Text></View>; })()}</View><Text style={s.reason}>{selected.reason}</Text></> : <>
-              <Text style={s.label}>Title</Text><TextInput value={title} onChangeText={setTitle} maxLength={120} style={s.input} placeholder="Action title" />
-              <Text style={s.label}>Description</Text><TextInput value={description} onChangeText={setDescription} maxLength={2000} multiline style={[s.input, s.textarea]} placeholder="What needs to be done?" />
-              {country === "global" && <><Text style={s.label}>Country</Text><View style={s.actions}>{["us", "uk", "ca"].map(c => <TouchableOpacity key={c} onPress={() => { setCustomCountry(c); setMemberId("") }} style={[s.outline, customCountry === c && s.selected]}><Text style={s.buttonText}>{c.toUpperCase()}</Text></TouchableOpacity>)}</View></>}
-            </>}
-            <Text style={s.label}>Team member</Text>{members.length === 0 ? <Text style={s.reason}>No eligible teammates available for this country.</Text> : members.map(m => <TouchableOpacity key={m.id} onPress={() => setMemberId(String(m.id))} style={[s.member, memberId === String(m.id) && s.memberSelected]}><Text style={s.memberText}>{m.name}{m.email ? ` · ${m.email}` : ""}</Text>{memberId === String(m.id) && <Text style={s.link}>Selected</Text>}</TouchableOpacity>)}
-            <TouchableOpacity disabled={saving || !memberId || (dialog === "create" && (!title.trim() || !description.trim()))} onPress={() => void send()} style={[s.primary, s.wide, actionButtonStyles.sheetSubmit]}><Text style={[s.primaryText, actionButtonStyles.sheetSubmitText]}>{saving ? "Saving…" : dialog === "create" ? "Create and Assign" : selectedAssignment ? "Reassign" : "Assign"}</Text></TouchableOpacity>
-          </> : dialog === "details" && selectedAssignment ? <>
-            {/* <Text style={s.sectionTitle}>Chat Thread</Text> */}
-            <View style={threadStyles.list}>{activity.map((event, i) => {
-              const key = event.id || `${event.at}-${i}`;
-              if (event.type !== "comment") {
-                const label = event.type === "assigned" ? `Assigned to ${event.assignee_name || "a team member"}`
-                  : event.type === "reassigned" ? `Reassigned to ${event.assignee_name || "a team member"}`
-                  : event.type === "taken" ? "Action marked as taken"
-                  : event.type === "resolved" ? "Action resolved" : "Action updated";
-                return <View key={key} style={threadStyles.systemRow}>
-                  <View style={threadStyles.systemBadge}><Text style={threadStyles.systemText}>{label}</Text></View>
-                </View>;
-              }
-              const date = formatCommentTimestamp(event.at);
-              return <View key={key} style={[threadStyles.commentRow, event.is_mine && threadStyles.ownRow]}>
-                <View style={[threadStyles.commentBubble, event.is_mine && threadStyles.ownBubble]}>
-                  <View style={threadStyles.commentMeta}>
-                    <Text style={threadStyles.commentAuthor}>{event.is_mine ? "You" : event.actor_name}</Text>
-                    <Text style={threadStyles.commentDate}>{date}</Text>
-                  </View>
-                  <Text style={threadStyles.commentText}>{event.comment || "Comment added"}</Text>
-                </View>
-              </View>;
-            })}</View>
-            {selectedAssignment.can_comment && <><TextInput value={comment} onChangeText={setComment} maxLength={2000} multiline style={[s.input, s.textarea]} placeholder="Write a comment..." /></>}
-            {(selectedAssignment.can_comment || (selectedAssignment.can_reassign && selectedAssignment.status !== "Resolved")) && <View style={s.detailActionRow}>
-              {selectedAssignment.can_reassign && selectedAssignment.status !== "Resolved" && <TouchableOpacity style={[s.outline, s.detailActionButton]} onPress={() => startAssign(selected || undefined, selectedAssignment)}><Text style={s.buttonText}>Reassign</Text></TouchableOpacity>}
-              {selectedAssignment.can_comment && <TouchableOpacity disabled={saving || !comment.trim()} onPress={() => void postComment()} style={[s.primary, s.detailActionButton]}><Text style={s.primaryText}>{saving ? "Posting…" : "Post Comment"}</Text></TouchableOpacity>}
-            </View>}
-            <View style={s.actions}>{!readOnly && selectedAssignment.can_act && selectedAssignment.status === "Pending" && <TouchableOpacity style={s.primary} onPress={() => void updateAssignment("take")}><Text style={s.primaryText}>Mark action taken</Text></TouchableOpacity>}{!readOnly && selectedAssignment.can_retry_email && !selectedAssignment.email_sent_at && <TouchableOpacity style={s.outline} onPress={() => void updateAssignment("email")}><Text style={s.buttonText}>Retry email</Text></TouchableOpacity>}{!readOnly && selectedAssignment.item.category === "Custom" && selectedAssignment.status === "Action Taken" && <TouchableOpacity style={s.primary} onPress={() => void updateAssignment("resolve")}><Text style={s.primaryText}>Mark resolved</Text></TouchableOpacity>}</View>
-          </> : null}
-          {!!feedback && <Text style={s.error}>{feedback}</Text>}
-        </ScrollView>
-        </Animated.View>
-      </View>
+        <View style={modalSheetStyles.overlay}>
+          <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, modalSheetStyles.backdrop, { opacity: backdropOpacity }]} />
+          <Pressable accessibilityRole="button" accessibilityLabel="Dismiss action item sheet" onPress={() => { if (!saving) setDialog(null); }} style={StyleSheet.absoluteFill} />
+          <Animated.View style={[modalSheetStyles.content, modalSheetStyles.bottom, { transform: [{ translateY: sheetTranslateY }] }]}>
+            <PanGestureHandler enabled activeOffsetY={8} failOffsetX={[-30, 30]} onGestureEvent={sheetDragEvent} onHandlerStateChange={handleSheetGestureState}><Animated.View>
+              <View style={modalSheetStyles.handleWrap}><View style={modalSheetStyles.handle} /></View>
+              <View style={s.modalHead}>
+                <Text style={s.modalTitle}>{dialog === "create" ? "New Action Item" : dialog === "assign" ? selectedAssignment ? "Reassign Action Item" : "Assign Action Item" : selected?.title || "Action Details"}</Text>
+                {dialog === "details" && selectedAssignment ? (() => {
+                  const item = selectedAssignment.item;
+                  const badgeStyle = item.category === "Custom" ? priorityStyles.custom : item.priority === "Critical" ? priorityStyles.critical : item.priority === "High" ? priorityStyles.high : item.priority === "Medium" ? priorityStyles.medium : item.priority === "Opportunity" ? priorityStyles.opportunity : priorityStyles.custom;
+                  const textStyle = item.category === "Custom" ? priorityStyles.customText : item.priority === "Critical" ? priorityStyles.criticalText : item.priority === "High" ? priorityStyles.highText : item.priority === "Medium" ? priorityStyles.mediumText : item.priority === "Opportunity" ? priorityStyles.opportunityText : priorityStyles.customText;
+                  return <View style={[priorityStyles.badge, badgeStyle]}><Text style={textStyle}>{item.category === "Custom" ? "Custom" : item.priority || "Custom"}</Text></View>;
+                })() : null}
+              </View>
+            </Animated.View></PanGestureHandler>
+            <ScrollView contentContainerStyle={[s.modalBody, dialog === "details" && modalSheetStyles.compactBody]} keyboardShouldPersistTaps="handled">
+              {(dialog === "create" || dialog === "assign") ? <>
+                {selected ? <><View style={modalStatusStyles.row}><Text style={[s.title, modalStatusStyles.title]}>{selected.title}</Text>{(() => { const currentStatus = selectedAssignment?.status || "Pending"; const statusStyle = currentStatus === "Pending" ? modalStatusStyles.pending : currentStatus === "Action Taken" ? modalStatusStyles.taken : modalStatusStyles.resolved; const statusTextStyle = currentStatus === "Pending" ? modalStatusStyles.pendingText : currentStatus === "Action Taken" ? modalStatusStyles.takenText : modalStatusStyles.resolvedText; return <View style={[modalStatusStyles.badge, statusStyle]}><Text style={statusTextStyle}>{currentStatus}</Text></View>; })()}</View><Text style={s.reason}>{selected.reason}</Text></> : <>
+                  <Text style={s.label}>Title</Text><TextInput value={title} onChangeText={setTitle} maxLength={120} style={s.input} placeholder="Action title" />
+                  <Text style={s.label}>Description</Text><TextInput value={description} onChangeText={setDescription} maxLength={2000} multiline style={[s.input, s.textarea]} placeholder="What needs to be done?" />
+                  {country === "global" && <><Text style={s.label}>Country</Text><View style={s.actions}>{["us", "uk", "ca"].map(c => <TouchableOpacity key={c} onPress={() => { setCustomCountry(c); setMemberId("") }} style={[s.outline, customCountry === c && s.selected]}><Text style={s.buttonText}>{c.toUpperCase()}</Text></TouchableOpacity>)}</View></>}
+                </>}
+                <Text style={s.label}>Team member</Text>{members.length === 0 ? <Text style={s.reason}>No eligible teammates available for this country.</Text> : members.map(m => <TouchableOpacity key={m.id} onPress={() => setMemberId(String(m.id))} style={[s.member, memberId === String(m.id) && s.memberSelected]}><Text style={s.memberText}>{m.name}{m.email ? ` · ${m.email}` : ""}</Text>{memberId === String(m.id) && <Text style={s.link}>Selected</Text>}</TouchableOpacity>)}
+                <TouchableOpacity disabled={saving || !memberId || (dialog === "create" && (!title.trim() || !description.trim()))} onPress={() => void send()} style={[s.primary, s.wide, actionButtonStyles.sheetSubmit, selectedAssignment && threadActionStyles.postComment]}><Text style={[s.primaryText, selectedAssignment && threadActionStyles.postCommentText, actionButtonStyles.sheetSubmitText]}>{saving ? "Saving…" : dialog === "create" ? "Create and Assign" : selectedAssignment ? "Reassign" : "Assign"}</Text></TouchableOpacity>
+              </> : dialog === "details" && selectedAssignment ? <>
+                {/* <Text style={s.sectionTitle}>Chat Thread</Text> */}
+                <View style={threadStyles.list}>{activity.map((event, i) => {
+                  const key = event.id || `${event.at}-${i}`;
+                  if (event.type !== "comment") {
+                    const label = event.type === "assigned" ? `Assigned to ${event.assignee_name || "a team member"}`
+                      : event.type === "reassigned" ? `Reassigned to ${event.assignee_name || "a team member"}`
+                        : event.type === "taken" ? "Action marked as taken"
+                          : event.type === "resolved" ? "Action resolved" : "Action updated";
+                    return <View key={key} style={threadStyles.systemRow}>
+                      <View style={threadStyles.systemBadge}><Text style={threadStyles.systemText}>{label}</Text></View>
+                    </View>;
+                  }
+                  const date = formatCommentTimestamp(event.at);
+                  return <View key={key} style={[threadStyles.commentRow, event.is_mine && threadStyles.ownRow]}>
+                    <View style={[threadStyles.commentBubble, event.is_mine && threadStyles.ownBubble]}>
+                      <View style={threadStyles.commentMeta}>
+                        <Text style={threadStyles.commentAuthor}>{event.is_mine ? "You" : event.actor_name}</Text>
+                        <Text style={threadStyles.commentDate}>{date}</Text>
+                      </View>
+                      <Text style={threadStyles.commentText}>{event.comment || "Comment added"}</Text>
+                    </View>
+                  </View>;
+                })}</View>
+                {selectedAssignment.can_comment && <><TextInput value={comment} onChangeText={setComment} maxLength={2000} multiline style={[s.input, s.textarea]} placeholder="Write a comment..." /></>}
+                {(selectedAssignment.can_comment || (selectedAssignment.can_reassign && selectedAssignment.status !== "Resolved")) && <View style={s.detailActionRow}>
+                  {selectedAssignment.can_reassign && selectedAssignment.status !== "Resolved" && <TouchableOpacity style={[s.detailActionButton, threadActionStyles.reassign]} onPress={() => startAssign(selected || undefined, selectedAssignment)}><Text style={threadActionStyles.reassignText}>Reassign</Text></TouchableOpacity>}
+                  {selectedAssignment.can_comment && <TouchableOpacity disabled={saving || !comment.trim()} onPress={() => void postComment()} style={[s.detailActionButton, threadActionStyles.postComment, (saving || !comment.trim()) && threadActionStyles.disabled]}><Text style={threadActionStyles.postCommentText}>{saving ? "Posting…" : "Post Comment"}</Text></TouchableOpacity>}
+                </View>}
+                <View style={s.actions}>{!readOnly && selectedAssignment.can_act && selectedAssignment.status === "Pending" && <TouchableOpacity style={s.primary} onPress={() => void updateAssignment("take")}><Text style={s.primaryText}>Mark action taken</Text></TouchableOpacity>}{!readOnly && selectedAssignment.can_retry_email && !selectedAssignment.email_sent_at && <TouchableOpacity style={s.outline} onPress={() => void updateAssignment("email")}><Text style={s.buttonText}>Retry email</Text></TouchableOpacity>}{!readOnly && selectedAssignment.item.category === "Custom" && selectedAssignment.status === "Action Taken" && <TouchableOpacity style={s.primary} onPress={() => void updateAssignment("resolve")}><Text style={s.primaryText}>Mark resolved</Text></TouchableOpacity>}</View>
+              </> : null}
+              {!!feedback && <Text style={s.error}>{feedback}</Text>}
+            </ScrollView>
+          </Animated.View>
+        </View>
       </GestureHandlerRootView>
     </Modal>
   </View>;
@@ -300,6 +300,14 @@ const threadStyles = StyleSheet.create({
   commentAuthor: { flexShrink: 1, color: "#263750", fontSize: 11, fontWeight: "700" },
   commentDate: { color: "#738299", fontSize: 9 },
   commentText: { color: "#334155", fontSize: 12, lineHeight: 18 },
+});
+
+const threadActionStyles = StyleSheet.create({
+  reassign: { borderWidth: 1, borderColor: COLORS.green, borderRadius: 8, backgroundColor: COLORS.white, paddingHorizontal: 10, paddingVertical: 7 },
+  reassignText: { color: COLORS.green, fontSize: 11, fontWeight: "700" },
+  postComment: { borderRadius: 8, backgroundColor: COLORS.green, paddingHorizontal: 11, paddingVertical: 8 },
+  postCommentText: { color: COLORS.lightYellow, fontSize: 11, fontWeight: "700" },
+  disabled: { opacity: 0.5 },
 });
 
 const s = StyleSheet.create({ wrap: { marginTop: 20, gap: 10 }, head: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }, sub: { fontSize: 11, color: "#536781", marginTop: 3 }, editButton: { width: 34, height: 34, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 8, alignItems: "center", justifyContent: "center" }, addButton: { width: 34, height: 34, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: COLORS.green }, tabs: { gap: 7, paddingVertical: 3 }, tab: { borderWidth: 1, borderColor: "#DDE5E8", borderRadius: 9, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: "white" }, selected: { borderColor: "#7ABFB2", backgroundColor: "#E8F7F3" }, tabText: { fontSize: 11, color: "#263750" }, selectedText: { color: "#087D68", fontWeight: "700" }, toolbar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }, count: { fontSize: 11, color: "#65758B" }, hint: { fontSize: 10, color: "#65758B", flex: 1 }, card: { position: "relative", overflow: "hidden", borderWidth: 1, borderColor: "#DDE5E8", borderRadius: 12, backgroundColor: "white", padding: 12, gap: 5 }, shimmerSurface: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: "rgba(255,255,255,0.38)" }, shimmer: { position: "absolute", top: -22, bottom: -22, left: 0, backgroundColor: "rgba(255,255,255,0.72)" }, shimmerCore: { position: "absolute", top: -22, bottom: -22, left: 0, backgroundColor: "rgba(255,255,255,0.98)" }, row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }, priority: { fontSize: 10, fontWeight: "700" }, status: { fontSize: 10, color: "#2878B8" }, title: { fontSize: 13, fontWeight: "700", color: "#17304F" }, reason: { fontSize: 11, lineHeight: 16, color: "#536781" }, metrics: { flexDirection: "row", justifyContent: "space-around", backgroundColor: "#F5F7F9", borderRadius: 9, padding: 8, marginVertical: 4 }, metric: { alignItems: "center", flex: 1 }, metricValue: { fontSize: 12, fontWeight: "700", color: "#17304F" }, metricLabel: { fontSize: 9, color: "#536781", textAlign: "center" }, action: { fontSize: 10, color: "#087D68", paddingVertical: 5 }, actions: { flexDirection: "row", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }, detailActionRow: { flexDirection: "row", gap: 8, marginTop: 2 }, detailActionButton: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center" }, outline: { borderWidth: 1, borderColor: "#9FD1C6", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 7 }, buttonText: { fontSize: 10, color: "#087D68", fontWeight: "600" }, primary: { borderRadius: 8, backgroundColor: "#087D68", paddingHorizontal: 11, paddingVertical: 8 }, primaryText: { fontSize: 11, color: "white", fontWeight: "700" }, empty: { padding: 20, textAlign: "center", color: "#536781" }, error: { color: "#C33", fontSize: 11 }, errorBox: { gap: 5, padding: 9, backgroundColor: "#FFF5F5", borderRadius: 8 }, link: { fontSize: 12, color: "#087D68", fontWeight: "700" }, modal: { flex: 1, backgroundColor: "white" }, modalHead: { padding: 16, borderBottomWidth: 1, borderColor: "#E5E7EB", flexDirection: "row", justifyContent: "space-between", alignItems: "center" }, modalTitle: { fontSize: 17, fontWeight: "700", color: "#17304F", flex: 1 }, modalBody: { padding: 16, gap: 11, paddingBottom: 36 }, label: { fontSize: 12, fontWeight: "700", color: "#354760", marginTop: 4 }, input: { borderWidth: 1, borderColor: "#DDE5E8", borderRadius: 9, padding: 11, fontSize: 13, color: "#17304F", backgroundColor: "white" }, textarea: { minHeight: 90, textAlignVertical: "top" }, member: { padding: 11, borderWidth: 1, borderColor: "#DDE5E8", borderRadius: 9, flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }, memberSelected: { borderColor: "#7ABFB2", backgroundColor: "#E8F7F3" }, memberText: { fontSize: 12, color: "#263750", flex: 1 }, wide: { alignItems: "center", marginTop: 4 }, thresholdField: { gap: 4 }, sectionTitle: { fontSize: 14, fontWeight: "700", color: "#17304F", marginTop: 8 }, threadList: { gap: 2 }, threadRow: { flexDirection: "row", alignItems: "stretch", gap: 9, minHeight: 55 }, threadRail: { width: 18, alignItems: "center", position: "relative" }, threadDot: { zIndex: 1, marginTop: 13, width: 10, height: 10, borderRadius: 5, backgroundColor: "#94A3B8", borderWidth: 2, borderColor: "#E2E8F0" }, threadCommentDot: { backgroundColor: "#087D68", borderColor: "#CDEBE3" }, threadLine: { position: "absolute", top: 22, bottom: -4, width: 2, backgroundColor: "#E2E8F0" }, threadBubble: { flex: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9, marginBottom: 7, gap: 5 }, commentBubble: { backgroundColor: "#EFF8F5", borderWidth: 1, borderColor: "#D6EEE7" }, systemBubble: { backgroundColor: "#F6F8FA", borderWidth: 1, borderColor: "#E8EDF1" }, threadMeta: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }, threadActor: { flex: 1, color: "#263750", fontSize: 11, fontWeight: "700" }, threadDate: { color: "#738299", fontSize: 9 }, threadMessage: { color: "#536781", fontSize: 11, lineHeight: 16 }, threadComment: { color: "#334155", fontSize: 12, lineHeight: 18 }, event: { paddingVertical: 9, borderBottomWidth: 1, borderColor: "#EEF1F3", gap: 3 }, eventText: { fontSize: 12, color: "#263750", lineHeight: 17 }, eventDate: { fontSize: 10, color: "#738299" } });
