@@ -3,6 +3,7 @@ import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { Text } from "../typography";
 import DailySalesChart from "../dashboard/DailySalesChart";
 import PnlChart, { PNL_METRICS, type PnlChartPoint } from "./PnlChart";
+import ExpenseBreakupPieChart from "./ExpenseBreakupPieChart";
 import { COLORS } from "../../constants/colors";
 import { API_BASE_URL } from "../../constants/config";
 import type { BiSeries, CurrencyCode } from "../../services/dashboard/dashboardMapping";
@@ -92,10 +93,12 @@ export default function FinanceGraphs({ period, country, token, response }: { pe
       const current = rollingPoints(response.current_period?.monthly_breakdown);
       const previous = rollingPoints(response.previous_period?.monthly_breakdown);
       setPoints(current);
-      setTrend({ x: current.map((point) => point.label), xType: "month", series: [
-        { label: "Last 12 Months", net_sales: current.map((point) => metricValue(point.row, "sales")), units: current.map((point) => first(point.row, "total_quantity", "quantity_total")), asp: current.map((point) => { const units = first(point.row, "total_quantity", "quantity_total"); return units ? metricValue(point.row, "sales") / units : 0; }) },
-        { label: "Previous 12 Months", net_sales: previous.map((point) => metricValue(point.row, "sales")), units: previous.map((point) => first(point.row, "total_quantity", "quantity_total")), asp: previous.map((point) => { const units = first(point.row, "total_quantity", "quantity_total"); return units ? metricValue(point.row, "sales") / units : 0; }) },
-      ] });
+      setTrend({
+        x: current.map((point) => point.label), xType: "month", series: [
+          { label: "Last 12 Months", net_sales: current.map((point) => metricValue(point.row, "sales")), units: current.map((point) => first(point.row, "total_quantity", "quantity_total")), asp: current.map((point) => { const units = first(point.row, "total_quantity", "quantity_total"); return units ? metricValue(point.row, "sales") / units : 0; }) },
+          { label: "Previous 12 Months", net_sales: previous.map((point) => metricValue(point.row, "sales")), units: previous.map((point) => first(point.row, "total_quantity", "quantity_total")), asp: previous.map((point) => { const units = first(point.row, "total_quantity", "quantity_total"); return units ? metricValue(point.row, "sales") / units : 0; }) },
+        ]
+      });
       setTrendLoading(false); setPnlLoading(false);
       return () => controller.abort();
     }
@@ -170,22 +173,33 @@ export default function FinanceGraphs({ period, country, token, response }: { pe
   return <View style={styles.stack}>
     {trendLoading ? <ChartPanel title="Performance Trend"><ActivityIndicator style={styles.loading} color={COLORS.green} /></ChartPanel>
       : trend?.series.length && trendLabels.length ? <DailySalesChart
-          key={`trend-${country}-${period.range}-${period.year}-${period.month}-${period.quarter}`}
-          series={chartSeries}
-          currency={(country === "us" ? "USD" : country === "ca" ? "CAD" : "GBP") as CurrencyCode}
-          currentMonthLabel={trend.series[0]?.label ?? "Current"}
-          previousMonthLabel={trend.series[1]?.label ?? "Previous"}
-          comparisonPeriod="mtd"
-          axisLabels={axisLabels}
-          defaultVisiblePoints={period.range === "yearly" || period.range === "last12months" ? 6 : 7}
-          additionalSeries={financeSeries[2]}
-          additionalLabel={trend.series[2]?.label}
-          showAsp
-          fixedPeriodLabels
-        /> : <ChartPanel title="Performance Trend"><Text style={styles.empty}>No performance trend is available for this period.</Text></ChartPanel>}
+        key={`trend-${country}-${period.range}-${period.year}-${period.month}-${period.quarter}`}
+        series={chartSeries}
+        currency={(country === "us" ? "USD" : country === "ca" ? "CAD" : "GBP") as CurrencyCode}
+        currentMonthLabel={trend.series[0]?.label ?? "Current"}
+        previousMonthLabel={trend.series[1]?.label ?? "Previous"}
+        comparisonPeriod="mtd"
+        axisLabels={axisLabels}
+        defaultVisiblePoints={period.range === "yearly" || period.range === "last12months" ? 6 : 7}
+        additionalSeries={financeSeries[2]}
+        additionalLabel={trend.series[2]?.label}
+        showAsp
+        fixedPeriodLabels
+      /> : <ChartPanel title="Performance Trend"><Text style={styles.empty}>No performance trend is available for this period.</Text></ChartPanel>}
     {pnlLoading ? <ChartPanel title="P&L"><ActivityIndicator style={styles.loading} color={COLORS.green} /></ChartPanel>
       : hasPnlData ? <PnlChart key={`pnl-${country}-${period.range}-${period.year}-${period.month}-${period.quarter}`} points={pnlPoints} range={period.range} currency={currency} />
-      : <ChartPanel title="P&L"><Text style={styles.empty}>No P&L graph data is available for this period.</Text></ChartPanel>}
+        : <ChartPanel title="P&L"><Text style={styles.empty}>No P&L graph data is available for this period.</Text></ChartPanel>}
+    <ExpenseBreakupPieChart
+      // The Financial Metrics API returns summary values inside current_data.
+      // Use the same Total row already used by the monthly P&L chart.
+      summary={
+        totalRow(response?.current_data) ??
+        response?.current_period?.total ??
+        response?.summary ??
+        response
+      }
+      currency={country === "us" ? "USD" : country === "ca" ? "CAD" : "GBP"}
+    />
   </View>;
 }
 
