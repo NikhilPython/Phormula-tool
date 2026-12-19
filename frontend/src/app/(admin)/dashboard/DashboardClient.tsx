@@ -5709,7 +5709,7 @@ export default function DashboardPage() {
     };
     const actionThresholdsLink = !shouldShowDummyUi && !isMonthYearNA && (
         <Link
-            href={getActionThresholdsHref(inventoryCountry, invMonthYear.month, invMonthYear.year)}
+            href={getActionThresholdsHref(inventoryCountry, invMonthYear.month, invMonthYear.year, !userData?.is_member)}
             className="inline-flex h-9 shrink-0 items-center rounded-lg border border-[#9FD1C6] bg-white px-3 text-xs font-semibold text-[#087D68] transition hover:bg-[#EDF8F5]"
         >
             {userData?.is_member ? "View alert thresholds" : "Edit alert thresholds"}

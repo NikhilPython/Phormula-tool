@@ -4,7 +4,7 @@ const pnlActions = new Map([
     ["shipping-charges-increase", {
         label: "Shipping charges",
         whyItMatters: "Higher shipping costs reduce contribution margin and can change which shipments are economical.",
-        recommendedAction: "Compare shipping line items across the two months. Check shipment volume, carrier rates and any surcharges.",
+        recommendedAction: "Compare current shipping charges with the months used for the average. Check shipment volume, carrier rates and any surcharges.",
     }],
     ["storage-fees-increase", {
         label: "Storage fees",
@@ -19,7 +19,7 @@ const pnlActions = new Map([
     ["disbursement-increase", {
         label: "Disbursement",
         whyItMatters: "A change in Amazon payouts affects cash-flow forecasts and may reflect settlement timing or reserve adjustments.",
-        recommendedAction: "Compare the two settlement periods and review payout dates, reserve movements and adjustments.",
+        recommendedAction: "Compare current payouts with the months used for the average. Review payout dates, reserve movements and adjustments.",
     }],
     ["ads-efficiency", {
         label: "Advertising efficiency",
@@ -61,7 +61,7 @@ export function getPnlActionDiagnosis(id: string, item?: DashboardActionItem, lo
             metrics: item?.metrics ?? [],
             whyItMatters: details.whyItMatters,
             recommendedAction: details.recommendedAction,
-            triggerRule: details.triggerRule ?? "The current amount exceeds the alert limit based on the previous month’s total.",
+            triggerRule: details.triggerRule ?? "The current month’s amount is more than 50% above the selected monthly average.",
         },
     };
 }
