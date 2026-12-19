@@ -10,11 +10,13 @@ from math import isfinite
 from typing import Any, Iterable
 
 import pandas as pd
-from sqlalchemy import func, inspect, text
+from sqlalchemy import bindparam, func, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import db
-from app.utils.action_item_thresholds import DEFAULT_ACTION_ITEM_THRESHOLDS, get_action_item_thresholds
+from app.utils.action_item_thresholds import (
+    ActionItemThresholds, DEFAULT_ACTION_ITEM_THRESHOLDS, get_action_item_thresholds,
+)
 from app.models.user_models import StoredFile
 from app.services.amazon_sku_discovery import detect_stocked_amazon_skus
 from app.routes.inventory_current_routes import (
@@ -1145,7 +1147,7 @@ def build_action_items(
     inventory: dict[str, Any],
     live: dict[str, Any],
     dispatch: dict[str, Any] | None = None,
-    thresholds: dict[str, float] | None = None,
+    thresholds: ActionItemThresholds | None = None,
     observations: dict[str, float] | None = None,
     previous_live: dict[str, Any] | None = None,
     previous_inventory: dict[str, Any] | None = None,
@@ -1550,59 +1552,109 @@ def build_action_items(
     return items
 
 
-def _load_monthly_charge_totals(user_id: int, country: str, period: date) -> dict[str, float]:
-    table = f"skuwisemonthly_{user_id}_{country}_{period:%B%Y}".lower()
-    if country == "global":
-        table += "_table"
+def _load_monthly_charge_totals(
+    user_id: int, country: str, periods: list[date],
+) -> dict[date, dict[str, float]]:
+    suffix = "_table" if country == "global" else ""
+    tables = [f"skuwisemonthly_{user_id}_{country}_{period:%B%Y}{suffix}".lower() for period in periods]
     with engine_hist.connect() as conn:
-        if not inspect(conn).has_table(table, schema="public"):
+        existing_tables = set(conn.execute(text("""
+            SELECT tablename FROM pg_catalog.pg_tables
+            WHERE schemaname = 'public' AND tablename IN :tables
+        """).bindparams(bindparam("tables", expanding=True)), {"tables": tables}).scalars())
+        # An absent current month cannot produce an alert, regardless of history.
+        if tables[0] not in existing_tables:
             return {}
-        source = conn.execute(text(f"""
-            SELECT to_jsonb(row_data)
-            FROM public."{table}" row_data
-            WHERE lower(trim(coalesce(sku, ''))) IN ('total', 'totals', 'grand total', 'grand_total')
-               OR lower(trim(coalesce(product_name, ''))) IN ('total', 'totals', 'grand total', 'grand_total')
-            LIMIT 1
-        """)).scalar() or {}
+        queries = [
+            f"""(
+                SELECT {month_index} AS month_index, to_jsonb(row_data) AS source
+                FROM public."{table}" row_data
+                WHERE lower(trim(coalesce(sku, ''))) IN ('total', 'totals', 'grand total', 'grand_total')
+                   OR lower(trim(coalesce(product_name, ''))) IN ('total', 'totals', 'grand total', 'grand_total')
+                LIMIT 1
+            )"""
+            for month_index, table in enumerate(tables) if table in existing_tables
+        ]
+        return {
+            periods[index]: _read_monthly_charge_totals(source)
+            for index, source in conn.execute(text(" UNION ALL ".join(queries)))
+        }
 
+
+def _read_monthly_charge_totals(source: dict[str, Any]) -> dict[str, float]:
     totals = {}
     for key, (_, aliases) in MONTHLY_CHARGES.items():
-        value = next((source[alias] for alias in aliases if source.get(alias) is not None), None)
+        value = _reported_number(source, *aliases)
         if value is None and key == "storage-fees":
-            storage_fields = ("short_term_storage_fee", "long_term_storage_fee")
-            if any(source.get(field) is not None for field in storage_fields):
-                value = sum(_number(source.get(field)) for field in storage_fields)
-        if value is None and key == "inventory-charges" and source.get("fba_disposal") is not None:
-            value = abs(_number(source["fba_disposal"])) - abs(_number(source.get("lost_total")))
+            short_term = _reported_number(source, "short_term_storage_fee")
+            long_term = _reported_number(source, "long_term_storage_fee")
+            if short_term is not None or long_term is not None:
+                value = (short_term or 0) + (long_term or 0)
+        if value is None and key == "inventory-charges":
+            disposal = _reported_number(source, "fba_disposal")
+            if disposal is not None:
+                value = abs(disposal) - abs(_number(source.get("lost_total")))
         if value is not None:
-            amount = _number(value)
-            totals[key] = max(0.0, amount) if key == "inventory-charges" else abs(amount)
+            totals[key] = max(0.0, value) if key == "inventory-charges" else abs(value)
     return totals
 
 
-def _build_charge_actions(current, previous, symbol, previous_period):
+def _charge_baseline_window(period: date, setting: str) -> tuple[int, str]:
+    if setting == "last_12_months":
+        return 12, "Last 12 months"
+    if setting == "last_6_months" or period.month == 1:
+        return 6, "Last 6 months"
+    return period.month - 1, f"Current year ({period.year})"
+
+
+def _build_charge_actions(
+    user_id: int, country: str, period: date, symbol: str, baseline: str,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    month_count, comparison_label = _charge_baseline_window(period, baseline)
+    periods = [period]
+    for _ in range(month_count):
+        periods.append((periods[-1] - timedelta(days=1)).replace(day=1))
+    monthly_totals = _load_monthly_charge_totals(user_id, country, periods)
+    current = monthly_totals.get(period, {})
+
     items = []
+    verified = []
     threshold = Decimal(str(ACTION_THRESHOLDS["charge_increase_percent"]))
+    multiplier = 1 + threshold / 100
+    cents = Decimal("0.01")
     for key, (label, _) in MONTHLY_CHARGES.items():
-        before = Decimal(str(previous.get(key, 0))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        now = Decimal(str(current.get(key, 0))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        if before <= 0 or now <= before * (1 + threshold / 100):
+        if key not in current:
             continue
-        increase = (now - before) / before * 100
+        reported = [
+            Decimal(str(value)).quantize(cents, rounding=ROUND_HALF_UP)
+            for month in periods[1:]
+            if (value := monthly_totals.get(month, {}).get(key)) is not None
+        ]
+        baseline_total = sum(reported, Decimal(0))
+        if baseline_total <= 0:
+            continue
+        action_id = f"{key}-increase"
+        verified.append(action_id)
+        now = Decimal(str(current[key])).quantize(cents, rounding=ROUND_HALF_UP)
+        if now * len(reported) <= baseline_total * multiplier:
+            continue
+        average = baseline_total / len(reported)
+        increase = (now * len(reported) / baseline_total - 1) * 100
+        sample = f"{len(reported)} reported month{'s' if len(reported) != 1 else ''}"
         items.append({
-            "id": f"{key}-increase",
+            "id": action_id,
             "category": "Finance",
             "priority": "Medium",
             "title": f"{label} increased",
-            "reason": f"{label} were {_money(before, symbol)} in {previous_period:%B %Y}. The increase exceeds the {threshold:.0f}% threshold.",
+            "reason": f"{comparison_label} average was {_money(average, symbol)} across {sample}. The increase exceeds the {threshold:.0f}% threshold.",
             "metrics": [
                 {"value": f"+{increase:.2f}%", "label": "Increase"},
                 {"value": _money(now, symbol), "label": "Current month"},
-                {"value": _money(before * (1 + threshold / 100), symbol), "label": "Alert limit"},
+                {"value": _money(average * multiplier, symbol), "label": "Alert limit"},
             ],
             "action": "Review P&L",
         })
-    return items
+    return items, verified
 
 
 def _load_new_sku_actions(user_id, country, month, year, live_rows, previous_rows_by_market, previous_period):
@@ -1770,15 +1822,12 @@ def get_dashboard_action_items(
             verified_action_ids.append("high-return-rate")
     if not inventory_summary_only:
         try:
-            current_charges = _load_monthly_charge_totals(int(user_id), normalized_country, period)
-            previous_charges = _load_monthly_charge_totals(int(user_id), normalized_country, previous_period)
-            items.extend(_build_charge_actions(
-                current_charges, previous_charges, (live.get("currency") or {}).get("symbol", "$"), previous_period
-            ))
-            verified_action_ids.extend(
-                f"{key}-increase" for key in MONTHLY_CHARGES
-                if key in current_charges and previous_charges.get(key, 0) > 0
+            charge_items, verified_charges = _build_charge_actions(
+                int(user_id), normalized_country, period,
+                (live.get("currency") or {}).get("symbol", "$"), thresholds["charge_baseline"],
             )
+            items.extend(charge_items)
+            verified_action_ids.extend(verified_charges)
         except SQLAlchemyError:
             pass
     items.sort(key=lambda item: PRIORITY_ORDER.get(item.get("priority"), 99))

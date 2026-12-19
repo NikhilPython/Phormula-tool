@@ -1,5 +1,5 @@
 "use client";
-import React, { useEffect, useMemo, useState, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useSelector } from "react-redux";
 import Button from "@/components/ui/button/Button";
@@ -786,10 +786,11 @@ type PlanningDraft = {
 };
 type ThresholdSettings = Awaited<ReturnType<typeof requestActionThresholds>>;
 
-function ObjectivesPager({ view, routeCountry, showThresholds }: {
+function ObjectivesPager({ view, routeCountry, showThresholds, autoEditThresholds }: {
   view: ObjectivesViewProps;
   routeCountry: string;
   showThresholds: boolean;
+  autoEditThresholds: boolean;
 }) {
   const preferredMarket = normalizeActionThresholdMarket(routeCountry);
   const countries = Array.from(new Set([
@@ -806,6 +807,7 @@ function ObjectivesPager({ view, routeCountry, showThresholds }: {
   const touchStartX = useRef<number | null>(null);
   const anchor = useRef<HTMLDivElement>(null);
   const saveRequest = useRef<AbortController | null>(null);
+  const openedThresholdEdit = useRef(false);
   const { refreshNotifications } = useHeaderNotifications();
 
   const preferred = preferredMarket ?? routeCountry.toLowerCase();
@@ -863,7 +865,7 @@ function ObjectivesPager({ view, routeCountry, showThresholds }: {
     setFeedback(null);
   };
 
-  const startEdit = () => {
+  const startEdit = useCallback(() => {
     setDraft({
       country: activeCountry,
       objective: hasObjectives ? view.getObjective(activeCountry) : null,
@@ -871,7 +873,20 @@ function ObjectivesPager({ view, routeCountry, showThresholds }: {
       thresholds: currentThresholds ? toThresholdDraft(currentThresholds.thresholds) : null,
     });
     setFeedback(null);
-  };
+  }, [activeCountry, currentThresholds, hasObjectives, view]);
+
+  useEffect(() => {
+    if (!autoEditThresholds) {
+      openedThresholdEdit.current = false;
+      return;
+    }
+    if (
+      openedThresholdEdit.current || section !== "thresholds" ||
+      !canStartEdit || !market || market !== preferredMarket
+    ) return;
+    openedThresholdEdit.current = true;
+    if (!draft) startEdit();
+  }, [autoEditThresholds, canStartEdit, draft, market, preferredMarket, section, startEdit]);
 
   const save = async () => {
     if (!draft || !view.canEdit || saveRequest.current) return;
@@ -2486,6 +2501,7 @@ export default function ObjectivesPageClient({
                 routeCountry={isMember && !visibleObjectiveCountries.includes(country?.toLowerCase() ?? "")
                   ? visibleObjectiveCountries[0] ?? "" : country || resolvedTargetCountry}
                 showThresholds={!isPreviewMode}
+                autoEditThresholds={searchParams.get("edit") === "thresholds"}
               />
             </section>
 

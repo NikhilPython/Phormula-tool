@@ -2412,14 +2412,14 @@ const SKUtable: React.FC<SKUtableProps> = ({
   ]), []);
 
   const formatValue = useCallback(
-    (value: unknown, key: string) => {
+    (value: unknown, key: string, preserveSign = PRESERVE_SIGN_KEYS.has(key)) => {
       if (value === undefined || value === null || value === "") return "-";
 
       const raw = toNumber(value);
       if (!Number.isFinite(raw)) return "-";
 
       // keep actual sign for selected fields
-      const n = PRESERVE_SIGN_KEYS.has(key) ? raw : Math.abs(raw);
+      const n = preserveSign ? raw : Math.abs(raw);
 
       if (INT_KEYS.has(key)) {
         return Math.trunc(n).toLocaleString();
@@ -4542,6 +4542,10 @@ const SKUtable: React.FC<SKUtableProps> = ({
 
                   if (colKey === "other_transactions") {
                     return formatValue(getBackendOtherTransactionsValue(row), colKey);
+                  }
+
+                  if (isMonthWiseView && isTotal && colKey === "inventory_charges_and_reimbursement") {
+                    return formatValue(row.inventory_charges_and_reimbursement, colKey, false);
                   }
 
                   if (colKey === "promotional_rebates_percentage") {

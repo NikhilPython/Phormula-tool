@@ -1,6 +1,11 @@
-import type { ActionThresholds } from "@/lib/dashboard/actionThresholds";
+import {
+  CHARGE_BASELINE_OPTIONS,
+  type ActionThresholds,
+  type ChargeBaseline,
+} from "@/lib/dashboard/actionThresholds";
 
-const FIELDS: { key: keyof ActionThresholds; label: string; max?: number }[] = [
+type PercentageKey = Exclude<keyof ActionThresholds, "charge_baseline">;
+const FIELDS: { key: PercentageKey; label: string; max?: number }[] = [
   { key: "tacos_percent", label: "TACoS" },
   { key: "promotional_rebate_percent", label: "Promotional rebates" },
   { key: "cm2_margin_percent", label: "Minimum CM2 margin", max: 100 },
@@ -8,14 +13,15 @@ const FIELDS: { key: keyof ActionThresholds; label: string; max?: number }[] = [
   { key: "return_rate_percent", label: "Product returns", max: 100 },
 ];
 
-export type ThresholdDraft = Record<keyof ActionThresholds, string>;
+export type ThresholdDraft = Record<PercentageKey, string> & Pick<ActionThresholds, "charge_baseline">;
 
 export function toThresholdDraft(values: ActionThresholds) {
-  return Object.fromEntries(FIELDS.map(({ key }) => [key, String(values[key])])) as ThresholdDraft;
+  const percentages = Object.fromEntries(FIELDS.map(({ key }) => [key, String(values[key])]));
+  return { ...percentages, charge_baseline: values.charge_baseline } as ThresholdDraft;
 }
 
 export function parseThresholdDraft(draft: ThresholdDraft): ActionThresholds {
-  const values = {} as ActionThresholds;
+  const values = { charge_baseline: draft.charge_baseline } as ActionThresholds;
   for (const { key, label, max } of FIELDS) {
     const value = Number(draft[key]);
     if (!draft[key].trim() || !Number.isFinite(value) || value < 0 || (max !== undefined && value > max)) {
@@ -60,5 +66,36 @@ export default function ActionItemThresholdFields({ current, defaults, draft, on
         <p id={`action-threshold-default-${key}`} className="mt-1 text-xs text-slate-500">Default {defaults[key]}%</p>
       </div>
     ))}
+    <div className="min-w-0">
+      <label htmlFor={draft ? "action-threshold-charge-baseline" : undefined} className="mb-1 block text-xs text-gray-500">
+        Fees Charge
+      </label>
+      {draft ? (
+        <select
+          id="action-threshold-charge-baseline"
+          value={draft.charge_baseline}
+          onChange={(event) => onChange({ ...draft, charge_baseline: event.target.value as ChargeBaseline })}
+          disabled={disabled}
+          aria-describedby="charge-baseline-default charge-baseline-help"
+          className="h-8 w-full max-w-48 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-800 focus:border-[#5EA68E] focus:outline-none"
+        >
+          {Object.entries(CHARGE_BASELINE_OPTIONS).map(([value, label]) => (
+            <option key={value} value={value}>{label}</option>
+          ))}
+        </select>
+      ) : (
+        <div className="flex min-h-8 items-center text-sm font-medium text-slate-800">
+          {current ? CHARGE_BASELINE_OPTIONS[current.charge_baseline] : "—"}
+        </div>
+      )}
+      <p id="charge-baseline-default" className="mt-1 text-xs text-slate-500">
+        Default {CHARGE_BASELINE_OPTIONS[defaults.charge_baseline]}
+      </p>
+    </div>
+    {draft && (
+      <p id="charge-baseline-help" className="col-span-full text-xs text-slate-500">
+        Fees Charge includes Shipping charges, Storage fees, Inventory charges, and Disbursement.
+      </p>
+    )}
   </div>;
 }
