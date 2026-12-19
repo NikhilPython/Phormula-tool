@@ -8,6 +8,7 @@ import { COLORS } from "../../constants/colors";
 import { API_BASE_URL } from "../../constants/config";
 import type { BiSeries, CurrencyCode } from "../../services/dashboard/dashboardMapping";
 import type { FinancePeriod } from "./PeriodSelector";
+import CMChartOfSku from "./CMChartOfSku";
 
 type Row = Record<string, unknown>;
 type TrendSeries = { label: string; net_sales: number[] | Record<string, number>; units: number[] | Record<string, number>; asp?: number[] | Record<string, number> };
@@ -77,7 +78,19 @@ function ChartPanel({ title, children }: { title: string; children: React.ReactN
   return <View style={styles.panel}><Text style={styles.panelTitle}>{title}</Text>{children}</View>;
 }
 
-export default function FinanceGraphs({ period, country, token, response }: { period: FinancePeriod; country: string; token: string | null; response: Record<string, any> }) {
+export default function FinanceGraphs({
+  period,
+  country,
+  token,
+  response,
+  showCm2Toggle = false,
+}: {
+  period: FinancePeriod;
+  country: string;
+  token: string | null;
+  response: Record<string, any>;
+  showCm2Toggle?: boolean;
+}) {
   const [trend, setTrend] = useState<Trend | null>(null);
   const [points, setPoints] = useState<Point[]>([]);
   const [trendLoading, setTrendLoading] = useState(false);
@@ -199,6 +212,14 @@ export default function FinanceGraphs({ period, country, token, response }: { pe
         response
       }
       currency={country === "us" ? "USD" : country === "ca" ? "CAD" : "GBP"}
+    />
+    <CMChartOfSku
+      period={period}
+      country={country}
+      token={token}
+      showCm2Toggle={
+        period.range === "monthly" || showCm2Toggle
+      }
     />
   </View>;
 }

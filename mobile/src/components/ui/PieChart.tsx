@@ -9,6 +9,7 @@ export type PieChartData = {
   label: string;
   value: number;
   color: string;
+  previousValue?: number;
 };
 
 type DataPieChartProps = {
@@ -30,8 +31,11 @@ type PieChartProps = DataPieChartProps | ContributionPieChartProps;
 
 export type PieMode = "net_sales" | "cm1" | "cm2";
 
-const moneyText = (value: number, currency: PnlDashboardData["currency"]) => {
-  const symbol = currency === "GBP" ? "£" : currency === "CAD" ? "CA$" : "$";
+const moneyText = (value: number, currency: string) => {
+  const symbol =
+    currency === "GBP" ? "£" :
+      currency === "CAD" ? "CA$" : "$";
+
   return `${symbol}${Math.round(Number(value) || 0).toLocaleString("en-GB")}`;
 };
 
@@ -253,26 +257,18 @@ const styles = StyleSheet.create({
   emptyText: { color: COLORS.mutedText, fontSize: 12, textAlign: "center", paddingVertical: 20 },
 });
 
+
 function DataPieChart({
   data,
   currency,
   percentageBase,
 }: DataPieChartProps) {
-  const [hiddenLabels, setHiddenLabels] = useState<string[]>([]);
+  const [activeSliceIndex, setActiveSliceIndex] = useState<number | null>(null);
+  const [pieAreaWidth, setPieAreaWidth] = useState(0);
 
-  const visibleData = data.filter(
-    (item) => !hiddenLabels.includes(item.label) && item.value > 0
-  );
+  const visibleData = data.filter((item) => item.value > 0);
 
   const total = visibleData.reduce((sum, item) => sum + item.value, 0);
-
-  const formatMoney = (value: number) => {
-    const symbol =
-      currency === "GBP" ? "£" :
-        currency === "CAD" ? "CA$" : "$";
-
-    return `${symbol}${Math.round(value).toLocaleString("en-GB")}`;
-  };
 
   const cx = 90;
   const cy = 90;
@@ -281,16 +277,19 @@ function DataPieChart({
   let angle = -Math.PI / 2;
 
   const paths = visibleData.map((item, index) => {
-    const sweep = total > 0 ? (item.value / total) * Math.PI * 2 : 0;
+    const sweep = total > 0
+      ? (item.value / total) * Math.PI * 2
+      : 0;
 
     if (sweep >= Math.PI * 1.999) {
       return (
         <Circle
-          key={item.label}
+          key={`${item.label}-${index}`}
           cx={cx}
           cy={cy}
           r={radius}
           fill={item.color}
+          onPress={() => setActiveSliceIndex(index)}
         />
       );
     }
@@ -315,16 +314,90 @@ function DataPieChart({
 
     return (
       <Path
-        key={item.label}
+        key={`${item.label}-${index}`}
         d={path}
         fill={item.color}
+        onPress={() => setActiveSliceIndex(index)}
       />
     );
   });
 
+  const activeSlice =
+    activeSliceIndex == null
+      ? null
+      : visibleData[activeSliceIndex] ?? null;
+
+  const activePercentage = activeSlice
+    ? percentageBase && percentageBase > 0
+      ? (activeSlice.value / percentageBase) * 100
+      : total > 0
+        ? (activeSlice.value / total) * 100
+        : 0
+    : 0;
+
+  const activeDelta = activeSlice
+    ? activeSlice.previousValue == null ||
+      activeSlice.previousValue === 0
+      ? null
+      : ((activeSlice.value - activeSlice.previousValue) /
+        Math.abs(activeSlice.previousValue)) * 100
+    : null;
+
+  const activeDeltaColor =
+    activeDelta == null
+      ? COLORS.mutedText
+      : activeDelta >= 0
+        ? COLORS.green
+        : COLORS.red;
+
+  let activeTooltipPosition = { left: 4, top: 4 };
+
+  if (activeSlice && activeSliceIndex != null && pieAreaWidth > 0) {
+    const startAngle =
+      -Math.PI / 2 +
+      visibleData
+        .slice(0, activeSliceIndex)
+        .reduce(
+          (sum, slice) =>
+            sum + (slice.value / total) * Math.PI * 2,
+          0
+        );
+
+    const middleAngle =
+      startAngle + (activeSlice.value / total) * Math.PI;
+
+    const radialOffset = radius * 0.68 * (200 / 180);
+
+    const anchorX =
+      pieAreaWidth / 2 +
+      Math.cos(middleAngle) * radialOffset;
+
+    const anchorY =
+      100 + Math.sin(middleAngle) * radialOffset;
+
+    activeTooltipPosition = {
+      left: Math.max(
+        4,
+        Math.min(pieAreaWidth - 214, anchorX - 105)
+      ),
+      top: Math.max(4, Math.min(144, anchorY - 30)),
+    };
+  }
+
+  const legendRows = [
+    visibleData.slice(0, 2),
+    visibleData.slice(2, 4),
+    visibleData.slice(4, 6),
+  ].filter((row) => row.length > 0);
+
   return (
     <View style={styles.contributionBody}>
-      <View style={styles.contributionPieArea}>
+      <View
+        style={styles.contributionPieArea}
+        onLayout={(event) =>
+          setPieAreaWidth(event.nativeEvent.layout.width)
+        }
+      >
         <View style={styles.contributionPie}>
           <Svg width={200} height={200} viewBox="0 0 180 180">
             {paths}
@@ -339,58 +412,143 @@ function DataPieChart({
             )}
           </Svg>
         </View>
-      </View>
 
-      <View style={styles.genericLegendGrid}>
-        {data.map((item, index) => {
-          const isHidden = hiddenLabels.includes(item.label);
-
-          const percentage = percentageBase && percentageBase > 0
-            ? (item.value / percentageBase) * 100
-            : total > 0
-              ? (item.value / total) * 100
-              : 0;
-
-          return (
-            <View
-              key={`${item.label}-${index}`}
-              style={styles.genericLegendItem}
+        {activeSlice && (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.pieSliceTooltip,
+              activeTooltipPosition,
+            ]}
+          >
+            <Text
+              style={styles.pieSliceTooltipTitle}
+              numberOfLines={1}
             >
+              {activeSlice.label}
+            </Text>
+
+            <View style={styles.pieSliceTooltipValueRow}>
               <View
                 style={[
-                  styles.contributionTile,
-                  isHidden && { opacity: 0.4 },
+                  styles.legendDot,
+                  { backgroundColor: activeSlice.color },
                 ]}
-              >
-                <Text
-                  onPress={() => {
-                    setHiddenLabels((previous) =>
-                      isHidden
-                        ? previous.filter((label) => label !== item.label)
-                        : [...previous, item.label]
-                    );
-                  }}
-                  style={styles.contributionTileName}
-                  numberOfLines={2}
-                >
-                  <Text style={{ color: item.color }}>● </Text>
-                  {item.label}
-                </Text>
+              />
 
-                <Text
-                  style={styles.contributionTileValues}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                >
-                  {formatMoney(item.value)} ({percentage.toFixed(1)}%)
-                </Text>
-              </View>
+              <Text
+                style={styles.pieSliceTooltipValue}
+                numberOfLines={2}
+              >
+                {activeSlice.label}:{" "}
+                {moneyText(activeSlice.value, currency)}{" "}
+                ({Math.round(activePercentage)}%)
+
+                {activeSlice.previousValue !== undefined && (
+                  <Text
+                    style={[
+                      styles.pieSliceTooltipDelta,
+                      { color: activeDeltaColor },
+                    ]}
+                  >
+                    {activeDelta == null
+                      ? " (—)"
+                      : ` (${activeDelta > 0 ? "▲" : activeDelta < 0 ? "▼" : "■"} ${Math.abs(activeDelta).toFixed(2)}%)`}
+                  </Text>
+                )}
+              </Text>
             </View>
-          );
-        })}
+          </View>
+        )}
+      </View>
+
+      <View style={styles.contributionGrid}>
+        {legendRows.map((row, rowIndex) => (
+          <View
+            key={`data-legend-row-${rowIndex}`}
+            style={styles.contributionGridRow}
+          >
+            {row.map((item, columnIndex) => {
+              const index = rowIndex * 2 + columnIndex;
+
+              const percentage =
+                percentageBase && percentageBase > 0
+                  ? (item.value / percentageBase) * 100
+                  : total > 0
+                    ? (item.value / total) * 100
+                    : 0;
+
+              const delta =
+                item.previousValue == null ||
+                  item.previousValue === 0
+                  ? null
+                  : ((item.value - item.previousValue) /
+                    Math.abs(item.previousValue)) *
+                  100;
+
+              const deltaLabel =
+                delta == null
+                  ? "—"
+                  : `${delta > 0 ? "▲ " : delta < 0 ? "▼ " : "■ "}${Math.abs(delta).toFixed(2)}%`;
+
+              return (
+                <View
+                  key={`${item.label}-${index}`}
+                  style={styles.contributionTileCell}
+                >
+                  <View style={styles.contributionTile}>
+                    <View style={styles.contributionTileNameRow}>
+                      <View
+                        style={[
+                          styles.legendDot,
+                          { backgroundColor: item.color },
+                        ]}
+                      />
+
+                      <Text
+                        style={styles.contributionTileName}
+                        numberOfLines={2}
+                      >
+                        {item.label}
+                      </Text>
+                    </View>
+
+                    <Text
+                      style={styles.contributionTileValues}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                    >
+                      {moneyText(item.value, currency)} ({Math.round(percentage)}%)
+                      {item.previousValue !== undefined && (
+                        <>
+                          {" ("}
+                          <Text
+                            style={{
+                              color:
+                                delta == null
+                                  ? COLORS.mutedText
+                                  : delta >= 0
+                                    ? COLORS.green
+                                    : COLORS.red,
+                            }}
+                          >
+                            {deltaLabel}
+                          </Text>
+                          {")"}
+                        </>
+                      )}
+                    </Text>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        ))}
 
         {!data.length && (
-          <Text style={styles.emptyText}>No expense data available.</Text>
+          <Text style={styles.emptyText}>
+            No product contribution data for this metric.
+          </Text>
         )}
       </View>
     </View>
