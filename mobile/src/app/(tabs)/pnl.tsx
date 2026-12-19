@@ -13,8 +13,11 @@ import { useSidebarDrawer } from "../../components/navigation/SidebarDrawerConte
 import PreviewModeOverlay from "../../components/ui/PreviewModeOverlay";
 import { useMarketplacePreview } from "../../hooks/useMarketplacePreview";
 import FinanceGraphs from "../../components/finance/FinanceGraphs";
+import CashFlowTab from "../../components/finance/CashFlowTab";
 
 type CardMetrics = { current: Record<string, number>; previous: Record<string, number>; deltas: Record<string, number | null> };
+type PnlTab = "finance" | "cashflow";
+
 const cards = [
   { key: "units", label: "Units", color: "#FDD36F", kind: "units" },
   { key: "asp", label: "ASP", color: "#ED9F50", kind: "asp" },
@@ -39,8 +42,21 @@ export default function PnlScreen() {
   const [financeResponse, setFinanceResponse] = useState<Record<string, any> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<"finance" | "cashflow">("finance");
 
   useEffect(() => {
+    if (activeTab !== "finance") {
+      setLoading(false);
+      setError(null);
+      return;
+    }
+
+    if (!token || previewMode) {
+      setMetrics(null);
+      setFinanceResponse(null);
+      return;
+    }
+
     if (!token || previewMode) { setMetrics(null); setFinanceResponse(null); return; }
     const safePeriod = normalizeFinancePeriod(period);
     if (safePeriod.year !== period.year || safePeriod.month !== period.month || safePeriod.quarter !== period.quarter) {
@@ -76,7 +92,7 @@ export default function PnlScreen() {
       .catch((reason) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Could not load financial metrics."); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [token, previewMode, selectedMarket, period]);
+  }, [token, previewMode, selectedMarket, period, activeTab]);
 
   const comparisonLabel = previousFinancePeriodLabel(period);
   const currency = selectedMarket === "us" ? "$" : selectedMarket === "ca" ? "C$" : "£";
@@ -86,34 +102,83 @@ export default function PnlScreen() {
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
         {openPeriodDropdown && <Pressable accessibilityRole="button" accessibilityLabel="Close period dropdown" onPress={() => setOpenPeriodDropdown(null)} style={styles.dropdownDismissArea} />}
         <OverviewPageHeader title="Financial Metrics" subtitle="Track your profitability and key metrics" activeItem="Finance Dashboard" activeSection="FINANCIAL METRICS" previewMode={previewMode} country={country} onCountryChange={setCountry} />
+        <View style={styles.tabContainer}>
+          <SegmentedToggle
+            value={activeTab}
+            options={[
+              { value: "finance", label: "Finance Dashboard" },
+              { value: "cashflow", label: "Cash Flow" },
+            ]}
+            onChange={(value) => setActiveTab(value as PnlTab)}
+          />
+        </View>
         <View style={[styles.filtersRow, fullWidthFilters && styles.filtersRowStacked]}>
           {country === "global" && <SegmentedToggle value={financeMarket} options={[{ value: "global", label: "Global" }, { value: "uk", label: "UK" }, { value: "us", label: "US" }]} onChange={setFinanceMarket} />}
           <View style={[styles.periodFilters, fullWidthFilters && styles.periodFiltersStacked, country !== "global" && styles.periodFiltersFull]}><PeriodSelector value={period} onChange={setPeriod} openDropdown={openPeriodDropdown} onOpenDropdownChange={setOpenPeriodDropdown} /></View>
         </View>
-        {loading && <ActivityIndicator color={COLORS.green} />}
-        {error && <Text style={styles.message}>{error}</Text>}
-        {!loading && !error && metrics?.current && <View style={styles.cardsGrid}>
-          {cards.map((card) => <AmazonStatCard
-            key={card.key}
-            label={card.label}
-            current={metrics.current[card.key]}
-            previous={metrics.previous?.[card.key] ?? null}
-            loading={false}
-            formatter={(amount) => card.kind === "units" ? Math.round(amount).toLocaleString("en-GB") : card.kind === "percent" ? `${amount.toFixed(2)}%` : `${currency}${card.kind === "asp" ? amount.toFixed(2) : Math.round(amount).toLocaleString("en-GB")}`}
-            bottomLabel={comparisonLabel}
-            deltaPct={metrics.deltas?.[card.key] ?? null}
-            inverseDelta={"inverse" in card && card.inverse}
-            currentPerUnit={"perUnit" in card ? metrics.current[card.perUnit] : undefined}
-            previousPerUnit={"perUnit" in card ? metrics.previous?.[card.perUnit] : undefined}
-            perUnitFormatter={(amount) => `${currency}${Math.round(amount).toLocaleString("en-GB")}`}
-            currentSecondaryPct={"secondary" in card ? metrics.current[card.secondary] : undefined}
-            previousSecondaryPct={"secondary" in card ? metrics.previous?.[card.secondary] : undefined}
-            secondaryIsAbsolute={card.key === "promotions"}
-            borderColor={card.color}
-          />)}
-        </View>}
-        {!loading && !error && financeResponse && <FinanceGraphs period={period} country={selectedMarket} token={token} response={financeResponse} />}
-        {!loading && !error && !metrics?.current && !previewMode && <Text style={styles.message}>No financial metrics found for this period.</Text>}
+        {activeTab === "finance" && (
+          <>
+            {loading && <ActivityIndicator color={COLORS.green} />}
+
+            {error && <Text style={styles.message}>{error}</Text>}
+
+            {!loading && !error && metrics?.current && (
+              <View style={styles.cardsGrid}>
+                {cards.map((card) => (
+                  <AmazonStatCard
+                    key={card.key}
+                    label={card.label}
+                    current={metrics.current[card.key]}
+                    previous={metrics.previous?.[card.key] ?? null}
+                    loading={false}
+                    formatter={(amount) =>
+                      card.kind === "units"
+                        ? Math.round(amount).toLocaleString("en-GB")
+                        : card.kind === "percent"
+                          ? `${amount.toFixed(2)}%`
+                          : `${currency}${card.kind === "asp" ? amount.toFixed(2) : Math.round(amount).toLocaleString("en-GB")}`
+                    }
+                    bottomLabel={comparisonLabel}
+                    deltaPct={metrics.deltas?.[card.key] ?? null}
+                    inverseDelta={"inverse" in card && card.inverse}
+                    currentPerUnit={"perUnit" in card ? metrics.current[card.perUnit] : undefined}
+                    previousPerUnit={"perUnit" in card ? metrics.previous?.[card.perUnit] : undefined}
+                    perUnitFormatter={(amount) =>
+                      `${currency}${Math.round(amount).toLocaleString("en-GB")}`
+                    }
+                    currentSecondaryPct={"secondary" in card ? metrics.current[card.secondary] : undefined}
+                    previousSecondaryPct={"secondary" in card ? metrics.previous?.[card.secondary] : undefined}
+                    secondaryIsAbsolute={card.key === "promotions"}
+                    borderColor={card.color}
+                  />
+                ))}
+              </View>
+            )}
+
+            {!loading && !error && financeResponse && (
+              <FinanceGraphs
+                period={period}
+                country={selectedMarket}
+                token={token}
+                response={financeResponse}
+              />
+            )}
+
+            {!loading && !error && !metrics?.current && !previewMode && (
+              <Text style={styles.message}>
+                No financial metrics found for this period.
+              </Text>
+            )}
+          </>
+        )}
+
+        {activeTab === "cashflow" && (
+          <CashFlowTab
+            country={selectedMarket}
+            token={token}
+            period={period}
+          />
+        )}
       </ScrollView>
       <PreviewModeOverlay visible={previewMode} />
     </View>
@@ -127,6 +192,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   content: { width: "100%", flexGrow: 1, paddingBottom: 130 },
+  tabContainer: {
+    marginTop: 12,
+    marginBottom: 14,
+  },
   dropdownDismissArea: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, zIndex: 10 },
   filtersRow: { width: "100%", flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 8, zIndex: 20 },
   filtersRowStacked: { flexDirection: "column", alignItems: "stretch" },
