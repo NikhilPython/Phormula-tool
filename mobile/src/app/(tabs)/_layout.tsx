@@ -20,6 +20,7 @@ import {
 const IONICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
   pnl: "trending-up",
   "what-if": "flask-outline",
+  reviews: "star-outline",
   account: "person-outline",
 };
 
@@ -132,6 +133,7 @@ export default function TabsLayout() {
         <Tabs.Screen name="dashboard" options={{ title: "Dashboard" }} />
         <Tabs.Screen name="pnl" options={{ title: "P&L" }} />
         <Tabs.Screen name="what-if" options={{ title: "What-If Simulator" }} />
+        <Tabs.Screen name="reviews" options={{ title: "Customer Reviews" }} />
         <Tabs.Screen name="account" options={{ title: "Account" }} />
       </Tabs>
       </BottomTabBarVisibilityProvider>
