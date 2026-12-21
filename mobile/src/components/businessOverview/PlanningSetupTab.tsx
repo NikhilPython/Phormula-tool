@@ -16,14 +16,17 @@ type CountryObjective = {
   website_url?: string | null;
   ppt_file_name?: string | null;
 };
+type ChargeBaseline = "current_year" | "last_12_months" | "last_6_months";
 type ThresholdValues = {
   tacos_percent: number;
   promotional_rebate_percent: number;
   fee_variance_percent: number;
   return_rate_percent: number;
   cm2_margin_percent: number;
+  charge_baseline: ChargeBaseline;
 };
-type ThresholdDraft = Record<keyof ThresholdValues, string>;
+type PercentageThresholdKey = Exclude<keyof ThresholdValues, "charge_baseline">;
+type ThresholdDraft = Record<PercentageThresholdKey, string> & Pick<ThresholdValues, "charge_baseline">;
 
 const DEFAULT_THRESHOLDS: ThresholdValues = {
   tacos_percent: 20,
@@ -31,8 +34,14 @@ const DEFAULT_THRESHOLDS: ThresholdValues = {
   fee_variance_percent: 5,
   return_rate_percent: 2,
   cm2_margin_percent: 0,
+  charge_baseline: "current_year",
 };
-const THRESHOLD_FIELDS: Array<{ key: keyof ThresholdValues; label: string; max?: number }> = [
+const CHARGE_BASELINE_OPTIONS: Record<ChargeBaseline, string> = {
+  current_year: "Current Year Avg",
+  last_12_months: "Last 12 Months Avg",
+  last_6_months: "Last 6 Months Avg",
+};
+const THRESHOLD_FIELDS: Array<{ key: PercentageThresholdKey; label: string; max?: number }> = [
   { key: "tacos_percent", label: "TACoS" },
   { key: "promotional_rebate_percent", label: "Promotional rebates" },
   { key: "cm2_margin_percent", label: "Minimum CM2 margin", max: 100 },
@@ -71,7 +80,10 @@ function normalizeMarket(value: unknown) {
 }
 
 function toThresholdDraft(values: ThresholdValues): ThresholdDraft {
-  return Object.fromEntries(THRESHOLD_FIELDS.map(({ key }) => [key, String(values[key])])) as ThresholdDraft;
+  return {
+    ...Object.fromEntries(THRESHOLD_FIELDS.map(({ key }) => [key, String(values[key])])),
+    charge_baseline: values.charge_baseline,
+  } as ThresholdDraft;
 }
 
 function InfoCard({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {
@@ -256,6 +268,7 @@ export default function PlanningSetupTab({ profile, token, initialSection = "obj
           }
           parsed[key] = value;
         }
+        parsed.charge_baseline = thresholdDraft.charge_baseline;
         const response = await fetch(`${API_BASE_URL}/dashboard/action-item-thresholds/${country}`, {
           method: "PUT", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
           body: JSON.stringify({ thresholds: parsed }),
@@ -342,11 +355,21 @@ export default function PlanningSetupTab({ profile, token, initialSection = "obj
               {objectiveDraft ? <TextInput value={targetDraft} onChangeText={setTargetDraft} keyboardType="decimal-pad" style={styles.numberInput} /> : null}
             </PlanningField>
           </View> : <>
-            <View style={styles.thresholdGrid}>{THRESHOLD_FIELDS.map(({ key, label }) => <View key={key} style={styles.thresholdField}>
-              <Text style={styles.fieldLabel}>{label}</Text>
-              {thresholdDraft ? <View style={styles.thresholdInputWrap}><TextInput value={thresholdDraft[key]} onChangeText={(value) => setThresholdDraft({ ...thresholdDraft, [key]: value })} keyboardType="decimal-pad" style={styles.thresholdInput} /><Text style={styles.percent}>%</Text></View> : <Text style={styles.fieldValue}>{thresholds[key]}%</Text>}
-              <Text style={styles.defaultText}>Default {thresholdDefaults[key]}%</Text>
-            </View>)}</View>
+            <View style={styles.thresholdGrid}>
+              {THRESHOLD_FIELDS.map(({ key, label }) => <View key={key} style={styles.thresholdField}>
+                <Text style={styles.fieldLabel}>{label}</Text>
+                {thresholdDraft ? <View style={styles.thresholdInputWrap}><TextInput value={thresholdDraft[key]} onChangeText={(value) => setThresholdDraft({ ...thresholdDraft, [key]: value })} keyboardType="decimal-pad" style={styles.thresholdInput} /><Text style={styles.percent}>%</Text></View> : <Text style={styles.fieldValue}>{thresholds[key]}%</Text>}
+                <Text style={styles.defaultText}>Default {thresholdDefaults[key]}%</Text>
+              </View>)}
+              <View style={[styles.thresholdField, styles.thresholdDropdownField]}>
+                <Text style={styles.fieldLabel}>Fees Charge</Text>
+                {thresholdDraft
+                  ? <InlineDropdownField value={thresholdDraft.charge_baseline} options={Object.entries(CHARGE_BASELINE_OPTIONS).map(([value, label]) => ({ value, label }))} onChange={(value) => setThresholdDraft({ ...thresholdDraft, charge_baseline: value as ChargeBaseline })} />
+                  : <Text style={styles.fieldValue}>{CHARGE_BASELINE_OPTIONS[thresholds.charge_baseline] || CHARGE_BASELINE_OPTIONS.current_year}</Text>}
+                <Text style={styles.defaultText}>Default {CHARGE_BASELINE_OPTIONS[thresholdDefaults.charge_baseline] || CHARGE_BASELINE_OPTIONS.current_year}</Text>
+              </View>
+            </View>
+            {thresholdDraft ? <Text style={styles.muted}>Fees Charge includes Shipping charges, Storage fees, Inventory charges, and Disbursement.</Text> : null}
             {thresholdDraft ? <TouchableOpacity onPress={useThresholdDefaults} style={styles.defaultButton}><Text style={styles.linkText}>Use defaults</Text></TouchableOpacity> : null}
           </>}
           </Animated.View>
@@ -383,10 +406,39 @@ function PickerField({ value, options, onChange }: { value: string; options: Arr
   </>;
 }
 
+function InlineDropdownField({ value, options, onChange }: { value: string; options: Array<{ value: string; label: string }>; onChange: (value: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const selected = options.find((item) => item.value === value)?.label || value;
+  return <View style={styles.inlineDropdownWrap}>
+    <TouchableOpacity
+      accessibilityRole="button"
+      accessibilityState={{ expanded: open }}
+      accessibilityLabel={`Fees Charge: ${selected}`}
+      onPress={() => setOpen((current) => !current)}
+      style={styles.pickerButton}
+    >
+      <Text numberOfLines={1} style={styles.pickerText}>{selected}</Text>
+      <Ionicons name={open ? "chevron-up" : "chevron-down"} size={15} color={COLORS.mutedText} />
+    </TouchableOpacity>
+    {open ? <View style={styles.inlineDropdownMenu}>
+      {options.map((item) => <TouchableOpacity
+        key={item.value}
+        accessibilityRole="button"
+        accessibilityState={{ selected: item.value === value }}
+        onPress={() => { onChange(item.value); setOpen(false); }}
+        style={styles.inlineDropdownOption}
+      >
+        <Text style={styles.pickerText}>{item.label}</Text>
+        {item.value === value ? <Ionicons name="checkmark" size={16} color={COLORS.green} /> : null}
+      </TouchableOpacity>)}
+    </View> : null}
+  </View>;
+}
+
 const styles = StyleSheet.create({
   stack: { gap: 14 }, columns: { gap: 14 }, card: { borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 17, overflow: "hidden", backgroundColor: COLORS.bgCard }, cardHeader: { minHeight: 58, flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10, paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine }, cardTitle: { flex: 1, color: "#37455F", fontSize: 14, fontWeight: "700" }, cardBody: { padding: 16, gap: 15 }, objectiveHeaderActions: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", flexWrap: "wrap", gap: 7 }, headerIconPair: { flexDirection: "row", gap: 6 }, iconButton: { width: 34, height: 33, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 9, backgroundColor: COLORS.bgCard }, iconButtonPrimary: { borderColor: "#37455F", backgroundColor: "#37455F" }, editButton: { width: 34, height: 34, alignItems: "center", justifyContent: "center" }, disabled: { opacity: 0.5 },
   countrySlide: { gap: 15 }, countryRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 2 }, countryName: { color: COLORS.green, fontSize: 18, fontWeight: "700" }, flag: { fontSize: 25 }, objectiveGrid: { flexDirection: "row", flexWrap: "wrap", rowGap: 14 }, planningField: { width: "50%", minWidth: 130, gap: 6, paddingRight: 8 }, fieldLabel: { color: COLORS.mutedText, fontSize: 11 }, fieldValue: { color: COLORS.darkText, fontSize: 14, minHeight: 26 }, valueSlot: { minHeight: 37, justifyContent: "center" }, controlWrap: { alignSelf: "flex-start", maxWidth: "100%" }, pickerButton: { minHeight: 36, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 7, paddingHorizontal: 9, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 8, backgroundColor: COLORS.bgCard }, pickerText: { flex: 1, color: COLORS.darkText, fontSize: 12 }, numberInput: { minHeight: 36, paddingHorizontal: 9, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 8, color: COLORS.darkText, fontSize: 13 },
-  thresholdGrid: { flexDirection: "row", flexWrap: "wrap", rowGap: 16 }, thresholdField: { width: "50%", minWidth: 130, gap: 5, paddingRight: 10 }, thresholdInputWrap: { maxWidth: 145, minHeight: 36, flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 9, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 8 }, thresholdInput: { flex: 1, minWidth: 0, color: COLORS.darkText, fontSize: 13 }, percent: { color: COLORS.mutedText, fontSize: 12 }, defaultText: { color: COLORS.mutedText, fontSize: 10 }, defaultButton: { alignSelf: "flex-start" }, feedback: { fontSize: 12 }, successText: { color: COLORS.green }, error: { color: COLORS.red, fontSize: 12 }, countryPager: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 13, paddingTop: 5 }, pagerButton: { width: 34, height: 34, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 18 }, pagerDots: { flexDirection: "row", alignItems: "center", gap: 7 }, pagerDot: { width: 8, height: 8, borderRadius: 5, backgroundColor: "#D1D5DB" }, pagerDotSelected: { width: 20, backgroundColor: COLORS.green },
+  thresholdGrid: { flexDirection: "row", flexWrap: "wrap", rowGap: 16 }, thresholdField: { width: "50%", minWidth: 130, gap: 5, paddingRight: 10 }, thresholdDropdownField: { zIndex: 90, elevation: 90 }, thresholdInputWrap: { maxWidth: 145, minHeight: 36, flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 9, borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 8 }, thresholdInput: { flex: 1, minWidth: 0, color: COLORS.darkText, fontSize: 13 }, inlineDropdownWrap: { width: "100%", position: "relative", zIndex: 100, elevation: 100 }, inlineDropdownMenu: { position: "absolute", top: 39, left: 0, right: 10, zIndex: 101, elevation: 101, overflow: "hidden", borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 8, backgroundColor: COLORS.bgCard, shadowColor: "#000000", shadowOpacity: 0.14, shadowRadius: 6, shadowOffset: { width: 0, height: 3 } }, inlineDropdownOption: { minHeight: 38, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 5, paddingHorizontal: 8, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine, backgroundColor: COLORS.bgCard }, percent: { color: COLORS.mutedText, fontSize: 12 }, defaultText: { color: COLORS.mutedText, fontSize: 10 }, defaultButton: { alignSelf: "flex-start" }, feedback: { fontSize: 12 }, successText: { color: COLORS.green }, error: { color: COLORS.red, fontSize: 12 }, countryPager: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 13, paddingTop: 5 }, pagerButton: { width: 34, height: 34, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: COLORS.lightGray, borderRadius: 18 }, pagerDots: { flexDirection: "row", alignItems: "center", gap: 7 }, pagerDot: { width: 8, height: 8, borderRadius: 5, backgroundColor: "#D1D5DB" }, pagerDotSelected: { width: 20, backgroundColor: COLORS.green },
   muted: { color: COLORS.mutedText, fontSize: 11, lineHeight: 16 }, linkText: { color: COLORS.green, fontSize: 12, fontWeight: "600" }, loading: { minHeight: 110, alignItems: "center", justifyContent: "center", gap: 10 },
   pickerBackdrop: { flex: 1, justifyContent: "center", padding: 26, backgroundColor: "rgba(0,0,0,0.35)" }, pickerMenu: { overflow: "hidden", borderRadius: 13, backgroundColor: COLORS.bgCard }, pickerOption: { minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, borderBottomWidth: 1, borderBottomColor: COLORS.borderLine },
 });
