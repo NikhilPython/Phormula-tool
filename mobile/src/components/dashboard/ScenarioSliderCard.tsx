@@ -15,27 +15,32 @@ type Props = {
 };
 
 export default function ScenarioSliderCard({ label, value, max, step, prefix, suffix, color, onChange }: Props) {
-  const [trackWidth, setTrackWidth] = useState(1);
-  const startPosition = React.useRef(0);
+  const trackWidth = React.useRef(1);
   const trackLeft = React.useRef(0);
   const trackRef = React.useRef<any>(null);
   const precision = step >= 1 ? 0 : Math.min(6, Math.max(0, String(step).split(".")[1]?.length ?? 0));
   const sliderMax = Math.max(max, value, step);
+  const latest = React.useRef({ sliderMax, step, precision, onChange });
+  latest.current = { sliderMax, step, precision, onChange };
   const ratio = sliderMax > 0 ? Math.max(0, Math.min(1, value / sliderMax)) : 0;
-  const normalizeValue = (next: number) => {
-    const bounded = Math.max(0, Math.min(sliderMax, next));
-    return step >= 1 ? Math.round(bounded) : Number((Math.round(bounded / step) * step).toFixed(precision));
-  };
-  const updateFromPosition = (x: number) => onChange(normalizeValue(x / trackWidth * sliderMax));
   const sliderResponder = React.useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: (_event, gesture) => Math.abs(gesture.dx) > Math.abs(gesture.dy),
     onPanResponderGrant: (event) => {
-      startPosition.current = event.nativeEvent.pageX - trackLeft.current;
-      updateFromPosition(startPosition.current);
+      const { sliderMax: currentMax, step: currentStep, precision: currentPrecision, onChange: change } = latest.current;
+      const ratioAtTouch = Math.max(0, Math.min(1, (event.nativeEvent.pageX - trackLeft.current) / trackWidth.current));
+      const raw = ratioAtTouch * currentMax;
+      change(currentStep >= 1 ? Math.round(raw) : Number((Math.round(raw / currentStep) * currentStep).toFixed(currentPrecision)));
     },
-    onPanResponderMove: (_event, gesture) => updateFromPosition(startPosition.current + gesture.dx),
-  }), [trackWidth, sliderMax, step, onChange]);
+    onPanResponderMove: (_event, gesture) => {
+      const { sliderMax: currentMax, step: currentStep, precision: currentPrecision, onChange: change } = latest.current;
+      const ratioAtFinger = Math.max(0, Math.min(1, (gesture.moveX - trackLeft.current) / trackWidth.current));
+      const raw = ratioAtFinger * currentMax;
+      change(currentStep >= 1 ? Math.round(raw) : Number((Math.round(raw / currentStep) * currentStep).toFixed(currentPrecision)));
+    },
+    onPanResponderTerminationRequest: () => false,
+    onShouldBlockNativeResponder: () => true,
+  }), []);
 
   return <View style={[styles.card, { borderColor: color }]}>
     <Text style={styles.label} numberOfLines={2}>{label}</Text>
@@ -53,7 +58,7 @@ export default function ScenarioSliderCard({ label, value, max, step, prefix, su
     </View>
     <View style={styles.sliderBlock}>
       <View ref={trackRef} style={styles.trackWrap} onLayout={(event) => {
-        setTrackWidth(event.nativeEvent.layout.width);
+        trackWidth.current = Math.max(1, event.nativeEvent.layout.width);
         trackRef.current?.measureInWindow((x: number) => { trackLeft.current = x; });
       }}>
         <View style={styles.track} />
