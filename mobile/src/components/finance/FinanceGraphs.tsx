@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { Text } from "../typography";
 import DailySalesChart from "../dashboard/DailySalesChart";
 import PnlChart, { PNL_METRICS, type PnlChartPoint } from "./PnlChart";
@@ -9,6 +9,7 @@ import { API_BASE_URL } from "../../constants/config";
 import type { BiSeries, CurrencyCode } from "../../services/dashboard/dashboardMapping";
 import type { FinancePeriod } from "./PeriodSelector";
 import CMChartOfSku from "./CMChartOfSku";
+import Loader from "../ui/Loader";
 
 type Row = Record<string, unknown>;
 type TrendSeries = { label: string; net_sales: number[] | Record<string, number>; units: number[] | Record<string, number>; asp?: number[] | Record<string, number> };
@@ -227,7 +228,7 @@ export default function FinanceGraphs({
   }));
   const hasPnlData = pnlPoints.some((point) => Object.values(point.values).some((value) => Math.abs(value) > 0.01));
   return <View style={styles.stack}>
-    {trendLoading ? <ChartPanel title="Performance Trend"><ActivityIndicator style={styles.loading} color={COLORS.green} /></ChartPanel>
+    {trendLoading ? <ChartPanel title="Performance Trend"><Loader size={96} label="Loading performance trend…" style={styles.loading} /></ChartPanel>
       : trend?.series.length && trendLabels.length ? <DailySalesChart
         key={`trend-${country}-${period.range}-${period.year}-${period.month}-${period.quarter}`}
         series={chartSeries}
@@ -242,7 +243,7 @@ export default function FinanceGraphs({
         showAsp
         fixedPeriodLabels
       /> : <ChartPanel title="Performance Trend"><Text style={styles.empty}>No performance trend is available for this period.</Text></ChartPanel>}
-    {pnlLoading ? <ChartPanel title="P&L"><ActivityIndicator style={styles.loading} color={COLORS.green} /></ChartPanel>
+    {pnlLoading ? <ChartPanel title="P&L"><Loader size={96} label="Loading P&L…" style={styles.loading} /></ChartPanel>
       : hasPnlData ? <PnlChart key={`pnl-${country}-${period.range}-${period.year}-${period.month}-${period.quarter}`} points={pnlPoints} range={period.range} currency={currency} />
         : <ChartPanel title="P&L"><Text style={styles.empty}>No P&L graph data is available for this period.</Text></ChartPanel>}
     <ExpenseBreakupPieChart
@@ -273,6 +274,6 @@ const styles = StyleSheet.create({
   stack: { gap: 14, marginTop: 18 },
   panel: { padding: 12, gap: 12, borderWidth: 1, borderColor: "#E2E8F0", borderRadius: 12, backgroundColor: COLORS.white },
   panelTitle: { color: COLORS.darkText, fontSize: 18, fontWeight: "700" },
-  loading: { height: 180 },
+  loading: { alignSelf: "center", height: 140 },
   empty: { color: COLORS.mutedText, fontSize: 12, paddingVertical: 24 },
 });

@@ -1,16 +1,13 @@
 
 import React, { useEffect, useMemo, useState } from "react";
-import {
-    ActivityIndicator,
-    StyleSheet,
-    View,
-} from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { Text } from "../typography";
 import PieChart, { type PieChartData } from "../ui/PieChart";
 import SegmentedToggle from "../ui/SegmentedToggle";
 import { COLORS } from "../../constants/colors";
 import { API_BASE_URL } from "../../constants/config";
+import Loader from "../ui/Loader";
 import type { FinancePeriod } from "./PeriodSelector";
 
 type CmMetric = "net_sales" | "cm1" | "cm2";
@@ -582,13 +579,7 @@ export default function CMChartOfSku({
 
             {loading ? (
                 <View style={styles.center}>
-                    <ActivityIndicator
-                        color={COLORS.green}
-                        size="large"
-                    />
-                    <Text style={styles.helper}>
-                        Loading chart data...
-                    </Text>
+                    <Loader size={96} label="Loading chart data…" />
                 </View>
             ) : noData ? (
                 <View style={styles.center}>

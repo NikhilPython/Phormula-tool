@@ -1,23 +1,20 @@
 import React, { useEffect, useState } from "react";
-import { View, StyleSheet, ScrollView, ActivityIndicator, Pressable } from "react-native";
+import { View, StyleSheet, ScrollView, Pressable } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import OverviewPageHeader from "../../components/navigation/OverviewPageHeader";
 import PeriodSelector, { normalizeFinancePeriod, previousFinancePeriodLabel, type FinancePeriod } from "../../components/finance/PeriodSelector";
 import AmazonStatCard from "../../components/dashboard/AmazonStatCard";
 import SegmentedToggle from "../../components/ui/SegmentedToggle";
 import { Text } from "../../components/typography";
-import { COLORS } from "../../constants/colors";
 import { API_BASE_URL } from "../../constants/config";
 import { useAuth } from "../../services/auth/AuthContext";
 import { useSidebarDrawer } from "../../components/navigation/SidebarDrawerContext";
 import PreviewModeOverlay from "../../components/ui/PreviewModeOverlay";
 import { useMarketplacePreview } from "../../hooks/useMarketplacePreview";
 import FinanceGraphs from "../../components/finance/FinanceGraphs";
-import CashFlowTab from "../../components/finance/CashFlowTab";
+import Loader from "../../components/ui/Loader";
 
 type CardMetrics = { current: Record<string, number>; previous: Record<string, number>; deltas: Record<string, number | null> };
-type PnlTab = "finance" | "cashflow";
-
 const cards = [
   { key: "units", label: "Units", color: "#FDD36F", kind: "units" },
   { key: "asp", label: "ASP", color: "#ED9F50", kind: "asp" },
@@ -47,15 +44,8 @@ export default function PnlScreen() {
   const [financeResponse, setFinanceResponse] = useState<Record<string, any> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"finance" | "cashflow">("finance");
 
   useEffect(() => {
-    if (activeTab !== "finance") {
-      setLoading(false);
-      setError(null);
-      return;
-    }
-
     if (!token || previewMode) {
       setMetrics(null);
       setFinanceResponse(null);
@@ -100,7 +90,7 @@ export default function PnlScreen() {
       .catch((reason) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Could not load financial metrics."); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [token, previewMode, selectedMarket, period, activeTab, requestCurrency]);
+  }, [token, previewMode, selectedMarket, period, requestCurrency]);
 
   const comparisonLabel = previousFinancePeriodLabel(period);
   const currency =
@@ -117,23 +107,11 @@ export default function PnlScreen() {
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
         {openPeriodDropdown && <Pressable accessibilityRole="button" accessibilityLabel="Close period dropdown" onPress={() => setOpenPeriodDropdown(null)} style={styles.dropdownDismissArea} />}
         <OverviewPageHeader title="Financial Metrics" subtitle="Track your profitability and key metrics" activeItem="Finance Dashboard" activeSection="FINANCIAL METRICS" previewMode={previewMode} country={country} onCountryChange={setCountry} />
-        <View style={styles.tabContainer}>
-          <SegmentedToggle
-            value={activeTab}
-            options={[
-              { value: "finance", label: "Finance Dashboard" },
-              { value: "cashflow", label: "Cash Flow" },
-            ]}
-            onChange={(value) => setActiveTab(value as PnlTab)}
-          />
-        </View>
         <View style={[styles.filtersRow, fullWidthFilters && styles.filtersRowStacked]}>
           {country === "global" && <SegmentedToggle value={financeMarket} options={[{ value: "global", label: "Global" }, { value: "uk", label: "UK" }, { value: "us", label: "US" }]} onChange={setFinanceMarket} />}
           <View style={[styles.periodFilters, fullWidthFilters && styles.periodFiltersStacked, country !== "global" && styles.periodFiltersFull]}><PeriodSelector value={period} onChange={setPeriod} openDropdown={openPeriodDropdown} onOpenDropdownChange={setOpenPeriodDropdown} /></View>
         </View>
-        {activeTab === "finance" && (
-          <>
-            {loading && <ActivityIndicator color={COLORS.green} />}
+        {loading && <View style={styles.loader}><Loader size={88} label="Loading Financial Metrics…" /></View>}
 
             {error && <Text style={styles.message}>{error}</Text>}
 
@@ -185,16 +163,6 @@ export default function PnlScreen() {
                 No financial metrics found for this period.
               </Text>
             )}
-          </>
-        )}
-
-        {activeTab === "cashflow" && (
-          <CashFlowTab
-            country={selectedMarket}
-            token={token}
-            period={period}
-          />
-        )}
       </ScrollView>
       <PreviewModeOverlay visible={previewMode} />
     </View>
@@ -208,10 +176,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   content: { width: "100%", flexGrow: 1, paddingBottom: 130 },
-  tabContainer: {
-    marginTop: 12,
-    marginBottom: 14,
-  },
+  loader: { alignItems: "center", justifyContent: "center", minHeight: 120 },
   dropdownDismissArea: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, zIndex: 10 },
   filtersRow: { width: "100%", flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 8, zIndex: 20 },
   filtersRowStacked: { flexDirection: "column", alignItems: "stretch" },
