@@ -156,10 +156,9 @@ export default function AnimatedHeroSection() {
     min-[1700px]:!text-[66px]
   "
 >
-  Empowering D2C <br className="hidden min-[1700px]:block "/> Founders with
+  Empowering D2C &amp; Amazon <br className="hidden min-[1700px]:block "/> Founders with
 
-  
-   
+  {" "}
   <span
     className={`
       hero-rotating-copy
@@ -201,8 +200,8 @@ export default function AnimatedHeroSection() {
     2xl:!leading-7
   "
 >
-  AI-powered financial clarity that helps founders lead, not just
-  read reports.
+  Phormula is an AI-powered financial dashboard for D2C and Amazon sellers. It brings
+  sales, costs, profitability, cash flow, advertising, and inventory into one place.
 </p>
 
         <a

@@ -12,11 +12,7 @@ import PricingSection from "@/components/landing-page/PricingSection";
 import ProblemSolutionSection from "@/components/landing-page/ProblemSolutionSection";
 import WorkflowSection from "@/components/landing-page/WorkflowSection";
 import PlatformDashboardSection from "@/components/landing-page/PlatformDashboardSection";
-
-export const metadata = {
-  title: "Phormula — AI Financial Intelligence for D2C & Amazon Sellers",
-  description: "Phormula gives D2C and Amazon founders one AI-powered dashboard for profit, cash flow, inventory, ads, fees, and financial clarity.",
-};
+import LandingResourceCard from "@/components/landing-page/LandingResourceCard";
 
 export default function LandingPage() {
   return (
@@ -25,13 +21,16 @@ export default function LandingPage() {
       <main className="flex-1">
         <AnimatedHeroSection />
         <PlatformDashboardSection/>
+        <LandingResourceCard resource="sku" />
         <MetricStrip />
         <ProblemSolutionSection />
+        <LandingResourceCard resource="fba" />
         <BeforeAfterSection />
         <HowItWorks />
         <div className=""><PhormulaBeamHero /></div>
         <WorkflowSection />
         <PhormulaHero />
+        <LandingResourceCard resource="simulator" />
         <PricingSection />
         <FaqSection />
         <DemoSection />

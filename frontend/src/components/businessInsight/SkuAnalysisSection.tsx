@@ -11,7 +11,12 @@ import axios from "axios";
 import Drawer from "@mui/material/Drawer";
 import IconButton from "@mui/material/IconButton";
 import { FaThumbsUp, FaThumbsDown } from "react-icons/fa";
-import Productinfoinpopup from "@/components/businessInsight/Productinfoinpopup";
+import dynamic from "next/dynamic";
+
+const Productinfoinpopup = dynamic(
+  () => import("@/components/businessInsight/Productinfoinpopup"),
+  { ssr: false },
+);
 import { AnimatePresence, motion } from "framer-motion";
 import { exportSkuAnalysisMtdExcel } from "@/lib/excel/exportCurrentInventoryExcel";
 import { useGetUserDataQuery } from "@/lib/api/profileApi";

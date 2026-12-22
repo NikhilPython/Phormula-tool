@@ -46,7 +46,8 @@ export default function Services() {
 
           <Image
             src={circleImage[currentCircleImage]}
-            alt="circle text"
+            alt=""
+            aria-hidden="true"
             width={570}
             height={570}
             className="absolute ml-6 -mt-6 pointer-events-none"

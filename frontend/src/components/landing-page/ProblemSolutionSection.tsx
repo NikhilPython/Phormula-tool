@@ -267,7 +267,7 @@ function ReconciledArrow() {
 export default function ProblemSolutionSection() {
   return (
     <section
-      id="platform"
+      id="problem-solution"
       className="
         relative overflow-hidden
         bg-[#FCFCFA]

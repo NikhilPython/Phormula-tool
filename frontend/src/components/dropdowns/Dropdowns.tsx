@@ -8640,16 +8640,16 @@ const Dropdowns: React.FC<DropdownsProps> = ({
       const url = rolling12Months
         ? new URL(`${process.env.NEXT_PUBLIC_API_BASE_URL}/MonthsforBI/rolling-12-months`)
         : new URL(
-            buildParentSkuUrl(
-              rangeType,
-              monthVal,
-              quarterVal,
-              yearVal,
-              country,
-              promotionsPlacement,
-              amazonFeesPlacement
-            )
-          );
+          buildParentSkuUrl(
+            rangeType,
+            monthVal,
+            quarterVal,
+            yearVal,
+            country,
+            promotionsPlacement,
+            amazonFeesPlacement
+          )
+        );
       if (rolling12Months) {
         url.searchParams.set("countryName", country.toLowerCase());
         if (ukCurrencyOverride) url.searchParams.set("homeCurrency", ukCurrencyOverride);
@@ -8699,12 +8699,12 @@ const Dropdowns: React.FC<DropdownsProps> = ({
 
       let finalRaw = rolling12Months
         ? {
-            current_data: raw?.current_period?.skus ?? [],
-            previous_data: raw?.previous_period?.skus ?? [],
-            current_total: raw?.current_period?.total,
-            previous_total: raw?.previous_period?.total,
-            card_metrics: raw?.card_metrics,
-          }
+          current_data: raw?.current_period?.skus ?? [],
+          previous_data: raw?.previous_period?.skus ?? [],
+          current_total: raw?.current_period?.total,
+          previous_total: raw?.previous_period?.total,
+          card_metrics: raw?.card_metrics,
+        }
         : raw;
 
       if (rolling12Months) {
@@ -8816,12 +8816,12 @@ const Dropdowns: React.FC<DropdownsProps> = ({
         rolling12Months
           ? mapRollingMonthlyTotalsToUploadRows(raw, country)
           : buildUploadRowFromSkuRows(rowsWithNetSalesDelta, {
-              rangeType,
-              monthVal,
-              quarterVal,
-              yearVal,
-              countryVal: country,
-            })
+            rangeType,
+            monthVal,
+            quarterVal,
+            yearVal,
+            countryVal: country,
+          })
       );
 
       if (rolling12Months) {
@@ -10153,7 +10153,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
     setSelectedQuarter("");
   }, [isDemoMode, initialRanged, initialMonth, initialYear]);
 
-  
+
   const fetchCurrencyKey = isGlobalPage ? homeCurrency : "country";
 
   useEffect(() => {
@@ -11641,7 +11641,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
       : [];
     const averageGlobalCountryCoverageRatio = globalCountryCoverageRatios.length
       ? globalCountryCoverageRatios.reduce((sum, value) => sum + value, 0) /
-        globalCountryCoverageRatios.length
+      globalCountryCoverageRatios.length
       : undefined;
     const inventoryCoverageRatio =
       averageGlobalCountryCoverageRatio ??
@@ -13169,13 +13169,13 @@ const Dropdowns: React.FC<DropdownsProps> = ({
                       isDemoMode ? undefined : applyHistoricPnlColumnPlacements
                     }
                     yearlyTotalRow={
-  (skuRowsWithStatus || []).find((row: any) => {
-    const name = String(row?.product_name ?? "").trim().toLowerCase();
-    const sku = String(row?.sku ?? "").trim().toLowerCase();
+                      (skuRowsWithStatus || []).find((row: any) => {
+                        const name = String(row?.product_name ?? "").trim().toLowerCase();
+                        const sku = String(row?.sku ?? "").trim().toLowerCase();
 
-    return name === "total" || sku === "total";
-  }) ?? null
-}
+                        return name === "total" || sku === "total";
+                      }) ?? null
+                    }
                     monthWiseKpiValues={{
                       adsSpend: Math.abs(toNum(
                         uploadsData?.card_metrics?.current?.cost_of_ads ??

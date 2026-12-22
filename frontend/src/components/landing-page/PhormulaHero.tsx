@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Image from "next/image";
 import styles from "./PhormulaHero.module.css";
 
 type Tone = "blue" | "green" | "orange";
@@ -8,7 +9,6 @@ type Tone = "blue" | "green" | "orange";
 type Slide = {
   name: string;
   tone: Tone;
-  href: string;
   image: string;
 };
 
@@ -27,49 +27,41 @@ const slides: Slide[] = [
   {
     name: "Daily Pulse",
     tone: "blue",
-    href: "#insights-showcase",
     image: "/hero/dashboard-overview.png",
   },
   {
     name: "Trends",
     tone: "blue",
-    href: "#insights-showcase",
     image: "/hero/mtd-sales.png",
   },
   {
     name: "Brand Intel",
     tone: "blue",
-    href: "#insights-showcase",
     image: "/hero/pl-breakdown.png",
   },
   {
     name: "Advertising",
     tone: "green",
-    href: "#growth-showcase",
     image: "/hero/mtd-sales.png",
   },
   {
     name: "Keywords",
     tone: "green",
-    href: "#growth-showcase",
     image: "/hero/dashboard-overview.png",
   },
   {
     name: "Inventory",
     tone: "orange",
-    href: "#features",
     image: "/hero/inventory-insights.png",
   },
   {
     name: "Reviews & Returns",
     tone: "orange",
-    href: "#features",
     image: "/hero/inventory-insights.png",
   },
   {
     name: "Catalog",
     tone: "orange",
-    href: "#features",
     image: "/hero/pl-breakdown.png",
   },
 ];
@@ -100,11 +92,11 @@ const sidebarGroups: SidebarGroup[] = [
 ];
 
 const pills = [
-  ["Phormula AI Assistant", "#lucy-ai", "violet"],
-  ["Keywords", "#growth-showcase", "green"],
-  ["Profit Intel", "#insights-showcase", "blue"],
-  ["Ad Efficiency", "#growth-showcase", "green"],
-  ["Inventory", "#features", "orange"],
+  { label: "AI Business Insights", tone: "violet", slide: "Daily Pulse" },
+  { label: "Keywords", tone: "green", slide: "Keywords" },
+  { label: "Product Profitability", tone: "blue", slide: "Brand Intel" },
+  { label: "Advertising Performance", tone: "green", slide: "Advertising" },
+  { label: "Inventory Insights", tone: "orange", slide: "Inventory" },
 ] as const;
 
 function SidebarGroupIcon({
@@ -241,7 +233,7 @@ export default function PhormulaHero() {
           </span>
         </div>
 
-        <h1  className="
+        <h2  className="
             mx-auto mt-4 text-center
             max-w-[820px]
             text-[34px]
@@ -259,7 +251,7 @@ export default function PhormulaHero() {
           ">
           Run your Amazon business with{" "}
           <span>AI built on your real data</span>
-        </h1>
+        </h2>
 
         <p className="
                 mx-auto mt-4 max-w-[690px]
@@ -278,10 +270,11 @@ export default function PhormulaHero() {
         </p>
 
         <div className={`${styles.pills} ${styles.enter} ${styles.d4}`}>
-          {pills.map(([label, href, tone]) => (
+          {pills.map(({ label, tone, slide }) => (
             <a
               key={label}
-              href={href}
+              href="#product-showcase"
+              onClick={() => pick(slide)}
               className={`${styles.pill} ${styles[tone]}`}
             >
               <i />
@@ -291,6 +284,7 @@ export default function PhormulaHero() {
         </div>
 
         <div
+          id="product-showcase"
           className={`${styles.showcase} ${styles.enter} ${styles.d6}`}
           onMouseEnter={() => setPaused(true)}
           onMouseLeave={() => setPaused(false)}
@@ -298,13 +292,12 @@ export default function PhormulaHero() {
           onBlurCapture={() => setPaused(false)}
         >
           <div className={styles.showcaseTop}>
-            <a
-              href={active.href}
+            <span
               className={`${styles.slideBadge} ${styles[active.tone]}`}
             >
               <i />
               {active.name}
-            </a>
+            </span>
 
             <div
               className={styles.tabs}
@@ -345,7 +338,7 @@ export default function PhormulaHero() {
                 <i />
               </div>
 
-              <div className={styles.address}>phormula.io</div>
+              <div className={styles.address}>phormula.ai</div>
             </div>
 
             <div className={styles.app}>
@@ -449,9 +442,11 @@ export default function PhormulaHero() {
               <main className={styles.preview}>
                 <div key={active.name} className={styles.slide}>
                   {!failed ? (
-                    <img
+                    <Image
                       src={active.image}
                       alt={`${active.name} dashboard`}
+                      fill
+                      sizes="(max-width: 768px) 100vw, 75vw"
                       onError={() => setFailed(true)}
                     />
                   ) : (

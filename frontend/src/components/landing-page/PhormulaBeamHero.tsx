@@ -50,7 +50,7 @@ export function PhormulaBeamHero({
 
   return (
     <section
-      id="features"
+      id="phormula-data-flow"
       className={cn(
         "relative w-full overflow-hidden bg-[#FAFAF7]",
         "py-16 sm:py-20 lg:py-28 lg:pt-60  xl:pt-40 2xl:py-28",

@@ -78,6 +78,24 @@ const COUNTRY_CODE_TO_PLATFORM: Record<string, string> = {
 
 const ALLOWED_COUNTRIES = ["US", "UK", "CA", "DE"];
 
+const PUBLIC_ROUTE_PREFIXES = [
+  "/login",
+  "/signin",
+  "/signup",
+  "/forgot",
+  "/forgot-password",
+  "/reset_password",
+  "/reset-password",
+  "/verify-email",
+  "/brand",
+  "/choose-country",
+  "/chooserevenue",
+  "/amazon-sku-profitability",
+  "/amazon-fba-fee-reconciliation",
+  "/amazon-what-if-simulator",
+  "/error-404",
+];
+
 const MONTH_NAMES = [
   "january",
   "february",
@@ -245,12 +263,9 @@ export default function MemberRouteGuard({
 
   const isPublicRoute =
     pathname === "/" ||
-    pathname === "/signin" ||
-    pathname.startsWith("/login") ||
-    pathname.startsWith("/signup") ||
-    pathname.startsWith("/forgot-password") ||
-    pathname.startsWith("/reset-password") ||
-    pathname.startsWith("/verify-email");
+    PUBLIC_ROUTE_PREFIXES.some(
+      (routePrefix) => pathname === routePrefix || pathname.startsWith(`${routePrefix}/`)
+    );
 
   const { data, isLoading } = useGetUserDataQuery(undefined, {
     skip: isPublicRoute || !token,

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { FiMenu, FiX } from "react-icons/fi";
+import LandingGetStartedLink from "./LandingGetStartedLink";
 import { containerClass } from "./shared";
 
 const navItems = [
@@ -140,8 +141,7 @@ export default function LandingNavbar() {
             Book demo
           </Link>
 
-          <Link
-            href="/signin"
+          <LandingGetStartedLink
             className="
               inline-flex items-center justify-center
               whitespace-nowrap rounded-xl
@@ -155,9 +155,7 @@ export default function LandingNavbar() {
 
               min-[1700px]:text-sm
             "
-          >
-            Get started
-          </Link>
+          />
         </div>
 
         {/* Mobile and tablet hamburger - right */}
@@ -259,8 +257,7 @@ export default function LandingNavbar() {
               Book demo
             </Link>
 
-            <Link
-              href="/signin"
+            <LandingGetStartedLink
               onClick={closeMenu}
               className="
                 inline-flex items-center justify-center
@@ -271,9 +268,7 @@ export default function LandingNavbar() {
 
                 hover:bg-[#4A8A74]
               "
-            >
-              Get started
-            </Link>
+            />
           </div>
         </nav>
       </div>

@@ -1,3 +1,51 @@
-# https://www.robotstxt.org/robotstxt.html
+# Public Phormula pages and assets are available to crawlers.
 User-agent: *
-Disallow:
+Allow: /
+
+User-agent: Googlebot
+Allow: /
+
+User-agent: Google-GeminiNotebook
+Allow: /
+
+User-agent: Google-CloudVertexBot
+Allow: /
+
+# Google-Extended controls Gemini and Vertex AI use of crawled content.
+User-agent: Google-Extended
+Allow: /
+
+User-agent: Bingbot
+Allow: /
+
+User-agent: GPTBot
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: OAI-AdsBot
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Claude-SearchBot
+Allow: /
+
+User-agent: Claude-User
+Allow: /
+
+User-agent: Claude-Agent
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Perplexity-User
+Allow: /
+
+Sitemap: https://phormula.ai/sitemap.xml

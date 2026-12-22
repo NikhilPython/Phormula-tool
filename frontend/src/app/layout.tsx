@@ -18,11 +18,13 @@ const geist = Geist({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://phormula.ai"),
   title: {
     default: "Phormula",
     template: "%s | Phormula",
   },
-  description: "Phormula dashboard",
+  description:
+    "Phormula helps D2C and Amazon sellers understand sales, costs, profitability, cash flow, advertising, and inventory in one workspace.",
   icons: {
     icon: "/favicon.ico",
   },
