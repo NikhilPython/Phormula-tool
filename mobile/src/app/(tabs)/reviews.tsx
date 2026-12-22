@@ -130,7 +130,7 @@ export default function CustomerReviewsScreen() {
       let salesOrder = new Map<string, number>();
       try {
         const now = new Date(); const prior = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-        const country = selectedCountry.toLowerCase(); const platform = ["uk", "gb", "united kingdom"].includes(country) ? "amazon-uk" : ["ca", "canada"].includes(country) ? "amazon-ca" : "amazon-us";
+        const selected = selectedCountry.toLowerCase(); const country = ["uk", "gb", "united kingdom"].includes(selected) ? "uk" : ["ca", "canada"].includes(selected) ? "ca" : ["us", "usa", "united states"].includes(selected) ? "us" : selected; const platform = country === "uk" ? "amazon-uk" : country === "ca" ? "amazon-ca" : "amazon-us";
         const orderUrl = new URL(`${API_BASE_URL}/amazon_api/live-dashboard/save`);
         orderUrl.searchParams.set("country", country); orderUrl.searchParams.set("platform", platform); orderUrl.searchParams.set("region", country.toUpperCase()); orderUrl.searchParams.set("month", String(prior.getMonth() + 1)); orderUrl.searchParams.set("year", String(prior.getFullYear()));
         const orderResponse = await fetch(orderUrl.toString(), { headers: { Accept: "application/json", Authorization: `Bearer ${token}` } });
@@ -144,6 +144,26 @@ export default function CustomerReviewsScreen() {
             if (sku && !salesOrder.has(`sku:${sku}`)) salesOrder.set(`sku:${sku}`, index);
             if (name && !salesOrder.has(`name:${name}`)) salesOrder.set(`name:${name}`, index);
           });
+        }
+        const hasCatalogMatch = loaded.some((product) => {
+          const skus = [product.sku, (product as any).sku_us, (product as any).sku_uk, (product as any).sku_canada].map((sku) => String(sku ?? "").trim().toUpperCase());
+          const name = String(product.product_name ?? product.title ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+          return skus.some((sku) => salesOrder.has(`sku:${sku}`)) || salesOrder.has(`name:${name}`);
+        });
+        if (!hasCatalogMatch) {
+          try {
+            const now = new Date(); const prior = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+            const fallbackUrl = new URL(`${API_BASE_URL}/skutableprofit`);
+            fallbackUrl.searchParams.set("country", country); fallbackUrl.searchParams.set("month", prior.toLocaleString("en-US", { month: "long" }).toLowerCase()); fallbackUrl.searchParams.set("year", String(prior.getFullYear())); fallbackUrl.searchParams.set("benchmarkOnly", "true");
+            const fallbackResponse = await fetch(fallbackUrl.toString(), { headers: { Accept: "application/json", Authorization: `Bearer ${token}` } });
+            const fallbackPayload = await fallbackResponse.json().catch(() => null);
+            const fallbackRows: any[] = Array.isArray(fallbackPayload?.current_data) ? fallbackPayload.current_data : [];
+            fallbackRows.filter((row) => ![row?.sku, row?.product_name, row?.product].some((value) => String(value ?? "").toLowerCase().includes("total"))).sort((a, b) => Number(b?.net_sales ?? b?.total_sales ?? b?.sales ?? 0) - Number(a?.net_sales ?? a?.total_sales ?? a?.sales ?? 0)).forEach((row, index) => {
+              const sku = String(row?.sku ?? "").trim().toUpperCase(); const name = String(row?.product_name ?? row?.product ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+              if (sku && !salesOrder.has(`sku:${sku}`)) salesOrder.set(`sku:${sku}`, index);
+              if (name && !salesOrder.has(`name:${name}`)) salesOrder.set(`name:${name}`, index);
+            });
+          } catch { /* product catalog still loads if the fallback ranking request is unavailable */ }
         }
       } catch { /* keep the API catalog order when sales ranking is unavailable */ }
       const ordered = loaded.map((product, index) => {
@@ -160,17 +180,20 @@ export default function CustomerReviewsScreen() {
     finally { if (requestId === productsRequestId.current) setProductsLoading(false); }
   }, [fetchFeedback, marketplaceId, preview, selectedCountry, token]);
 
-  useEffect(() => { setSelectedAsin(""); setFeedback(null); setProducts([]); void fetchProducts("", true); }, [fetchProducts]);
+  useEffect(() => { feedbackRequestId.current += 1; setSelectedAsin(""); setFeedback(null); setFeedbackLoading(false); setProducts([]); setExpandedTopics({}); void fetchProducts("", true); }, [fetchProducts]);
+
+  const searchActions = useRef({ fetchFeedback, fetchProducts });
+  searchActions.current = { fetchFeedback, fetchProducts };
 
   useEffect(() => {
     if (!searchInitialized.current) { searchInitialized.current = true; return; }
     const timer = setTimeout(() => {
       const query = searchText.trim();
-      if (/^[A-Z0-9]{10}$/i.test(query)) void fetchFeedback(query);
-      else void fetchProducts(query);
+      if (/^[A-Z0-9]{10}$/i.test(query)) void searchActions.current.fetchFeedback(query);
+      else void searchActions.current.fetchProducts(query);
     }, 450);
     return () => clearTimeout(timer);
-  }, [fetchFeedback, fetchProducts, searchText]);
+  }, [searchText]);
 
   const positiveTopics = useMemo(() => topicList(feedback, "positive"), [feedback]);
   const negativeTopics = useMemo(() => topicList(feedback, "negative"), [feedback]);
@@ -210,7 +233,7 @@ export default function CustomerReviewsScreen() {
       <OverviewPageHeader title="Customer Reviews" subtitle="Understand what customers praise and where products can improve" activeItem="Customer Reviews" activeSection="CUSTOMER EXPERIENCE" previewMode={preview} country={selectedCountry} onCountryChange={setSelectedCountry} />
       <View style={styles.catalog}>
         <View style={styles.catalogHeading}><Text style={styles.sectionTitle}>Product Catalog</Text><TouchableOpacity style={styles.refresh} onPress={() => void fetchProducts(searchText)} accessibilityLabel="Refresh products"><Ionicons name="refresh" size={16} color={COLORS.charcoal}/></TouchableOpacity></View>
-        <View style={styles.searchRow}><Ionicons name="search" size={16} color={COLORS.mutedText}/><TextInput value={searchText} onChangeText={setSearchText} placeholder="Search product, SKU or ASIN" placeholderTextColor={COLORS.mutedText} style={styles.searchInput} returnKeyType="search" autoCapitalize="characters"/></View>
+        <View style={styles.searchRow}><Ionicons name="search" size={16} color={COLORS.mutedText}/><TextInput value={searchText} onChangeText={setSearchText} placeholder="Search Product, SKU or ASIN" placeholderTextColor={COLORS.mutedText} style={styles.searchInput} returnKeyType="search" autoCapitalize="characters"/></View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.productList}>
           {products.map((product) => <TouchableOpacity key={`${product.asin}-${product.sku ?? ""}`} onPress={() => void fetchFeedback(product.asin)} style={[styles.productChip, selectedAsin === product.asin && styles.productChipSelected]}>
             {product.main_image_url ? <Image source={{ uri: product.main_image_url }} style={styles.productImage} resizeMode="cover"/> : <View style={styles.imageFallback}><Text style={styles.imageFallbackText}>P</Text></View>}
@@ -223,7 +246,7 @@ export default function CustomerReviewsScreen() {
       {feedbackLoading ? <View style={styles.loading}><Loader size={100} label="Loading customer review insights…"/></View> : feedback ? <>
         <View style={styles.productHero}>
           {selectedProduct?.main_image_url ? <Image source={{ uri: selectedProduct.main_image_url }} style={styles.heroImage} resizeMode="contain"/> : null}
-          <View style={styles.heroCopy}><Text style={styles.productHeroTitle}>{productTitle}</Text><View style={styles.badgeRow}><View style={styles.metaBadge}><Text style={styles.metaBadgeText}>ASIN: {feedback.asin || selectedAsin}</Text></View>{selectedProduct?.sku ? <View style={styles.metaBadgeSku}><Text style={styles.metaBadgeSkuText}>SKU: {selectedProduct.sku}</Text></View> : null}{feedback.browse_node?.displayName ? <View style={styles.metaBadgeBrowse}><Text style={styles.metaBadgeBrowseText}>{feedback.browse_node.displayName}</Text></View> : null}</View>{dates?.startDate && dates.endDate ? <Text style={styles.heroMeta} numberOfLines={1} ellipsizeMode="tail">Reviews available: {formatReviewDate(dates.startDate)} – {formatReviewDate(dates.endDate)}</Text> : null}</View>
+          <View style={styles.heroCopy}><Text style={styles.productHeroTitle}>{productTitle}</Text><View style={styles.badgeRow}><View style={styles.metaBadge}><Text style={styles.metaBadgeText}>ASIN: {feedback.asin || selectedAsin}</Text></View>{selectedProduct?.sku ? <View style={styles.metaBadgeSku}><Text style={styles.metaBadgeSkuText}>SKU: {selectedProduct.sku}</Text></View> : null}</View>{dates?.startDate && dates.endDate ? <Text style={styles.heroMeta} numberOfLines={1} ellipsizeMode="tail">Reviews Available: {formatReviewDate(dates.startDate)} – {formatReviewDate(dates.endDate)}</Text> : null}</View>
         </View>
         <View style={styles.reviewAnalysis}>
           <View style={styles.reviewAnalysisHeader}><Text style={styles.reviewAnalysisTitle}>Review Analysis</Text>{ratingImpact !== null ? <View style={styles.impactBadge}><View style={styles.stars}>{Array.from({ length: 5 }, (_, index) => <Ionicons key={index} name="star" size={11} color="#F5A900"/>)}</View><Text style={styles.impactBadgeText}>Product impact {ratingImpact > 0 ? "+" : ""}{(Math.round(ratingImpact * 100) / 100).toFixed(2)}</Text></View> : null}</View>
