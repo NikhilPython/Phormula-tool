@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import LandingGetStartedLink from "@/components/landing-page/LandingGetStartedLink";
+import PublicResourceLayout from "@/components/landing-page/PublicResourceLayout";
+import { resourceHeadingClass, resourcePanelClass } from "@/components/landing-page/shared";
 
 export const metadata: Metadata = {
   title: "Amazon SKU Profitability",
@@ -103,7 +105,39 @@ const faqStructuredData = {
 
 export default function AmazonSkuProfitabilityPage() {
   return (
-    <main className="min-h-screen bg-[#FAFAF7] text-[#273140]">
+    <PublicResourceLayout
+      title="Understand profitability at the SKU level"
+      description="Phormula brings SKU-level sales, costs, marketplace fees, advertising spend, and contribution margins into one financial view. Review product performance without piecing figures together from separate reports."
+      breadcrumb="Amazon SKU Profitability"
+      eyebrow="Financial reporting for Amazon sellers"
+      actions={
+        <>
+          <Link href="/#demo" className="rounded-xl bg-[#37455F] px-5 py-3 text-sm font-bold text-[#F8EDCE] hover:bg-[#263653]">
+            Book a demo
+          </Link>
+          <LandingGetStartedLink className="rounded-xl border border-[#37455F]/20 bg-white/80 px-5 py-3 text-sm font-bold text-[#37455F] hover:border-[#5EA68E]" />
+        </>
+      }
+      preview={
+        <figure className="min-w-0 overflow-hidden rounded-2xl border border-[#CBDAD6] bg-white shadow-[0_18px_50px_rgba(55,69,95,0.15)]">
+          <div className="bg-[#37455F] px-4 py-3 text-xs font-semibold text-white sm:px-5 sm:text-sm">
+            Product-wise P&amp;L
+          </div>
+          <Image
+            src="/hero/pl-breakdown.png"
+            alt="Demo Store product-wise breakdown showing Amazon product rows with sales, marketplace fees, CM1 profit, advertising spend, ACoS, and CM2 profit."
+            width={1117}
+            height={545}
+            sizes="(min-width: 1024px) 50vw, 100vw"
+            priority
+            className="h-auto w-full"
+          />
+          <figcaption className="border-t border-[#37455F]/10 px-4 py-3 text-xs leading-5 text-[#50627A] sm:px-5 sm:text-sm">
+            Example product-wise P&amp;L view from the Demo Store. Rows and values vary with the data available for each account.
+          </figcaption>
+        </figure>
+      }
+    >
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
@@ -117,78 +151,10 @@ export default function AmazonSkuProfitabilityPage() {
         }}
       />
 
-      <header className="border-b border-[#37455F]/10 bg-white/80">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-4 sm:px-8">
-          <Link href="/" aria-label="Phormula home">
-            <Image
-              src="/images/logo/Logo_Phormula.png"
-              alt="Phormula"
-              width={162}
-              height={44}
-              priority
-            />
-          </Link>
-          <nav aria-label="Main navigation" className="flex items-center gap-5 text-sm font-semibold">
-            <Link href="/#features" className="text-[#5A6272] hover:text-[#4A8A74]">
-              Features
-            </Link>
-            <LandingGetStartedLink
-              className="rounded-lg bg-[#5EA68E] px-4 py-2.5 text-white hover:bg-[#4A8A74]"
-            />
-          </nav>
-        </div>
-      </header>
-
-      <div className="mx-auto max-w-6xl px-5 py-14 sm:px-8 sm:py-20">
-        <nav aria-label="Breadcrumb" className="mb-8 text-sm text-[#68748A]">
-          <Link href="/" className="hover:text-[#4A8A74]">
-            Home
-          </Link>
-          <span aria-hidden="true" className="px-2">/</span>
-          <span aria-current="page">Amazon SKU Profitability</span>
-        </nav>
-
-        <section aria-labelledby="page-title" className="max-w-3xl">
-          <p className="text-xs font-extrabold uppercase tracking-[0.14em] text-[#4A8A74]">
-            Financial reporting for Amazon sellers
-          </p>
-          <h1 id="page-title" className="mt-4 text-4xl font-bold tracking-tight text-[#37455F] sm:text-5xl">
-            Understand profitability at the SKU level
-          </h1>
-          <p className="mt-6 text-lg leading-8 text-[#5A6272]">
-            Phormula brings SKU-level sales, costs, marketplace fees, advertising spend,
-            and contribution margins into one financial view. Review product performance
-            without piecing figures together from separate reports.
-          </p>
-          <div className="mt-8 flex flex-wrap gap-3">
-            <Link
-              href="/#demo"
-              className="rounded-lg bg-[#37455F] px-5 py-3 font-bold text-white hover:bg-[#263653]"
-            >
-              Book a demo
-            </Link>
-            <LandingGetStartedLink
-              className="rounded-lg border border-[#37455F]/20 bg-white px-5 py-3 font-bold text-[#37455F] hover:border-[#5EA68E]"
-            />
-          </div>
-        </section>
-
-        <figure className="mt-12 overflow-hidden rounded-2xl border border-[#37455F]/10 bg-white shadow-sm">
-          <Image
-            src="/hero/pl-breakdown.png"
-            alt="Demo Store product-wise breakdown showing Amazon product rows with sales, marketplace fees, CM1 profit, advertising spend, ACoS, and CM2 profit."
-            width={1117}
-            height={545}
-            className="h-auto w-full"
-          />
-          <figcaption className="border-t border-[#37455F]/10 px-4 py-3 text-sm text-[#68748A] sm:px-6">
-            Example product-wise P&amp;L view from the Demo Store. Rows and values vary with the data available for each account.
-          </figcaption>
-        </figure>
-
-        <section aria-labelledby="how-it-works-title" className="mt-16 sm:mt-24">
+      <div className="space-y-11 sm:space-y-14 lg:space-y-16">
+        <section aria-labelledby="how-it-works-title">
           <div className="max-w-2xl">
-            <h2 id="how-it-works-title" className="text-2xl font-bold text-[#37455F] sm:text-3xl">
+            <h2 id="how-it-works-title" className={resourceHeadingClass}>
               How to review SKU profitability
             </h2>
             <p className="mt-4 leading-7 text-[#5A6272]">
@@ -197,21 +163,21 @@ export default function AmazonSkuProfitabilityPage() {
             </p>
           </div>
 
-          <ol className="mt-8 grid gap-4 md:grid-cols-3">
-            <li className="rounded-2xl border border-[#37455F]/10 bg-white p-6 shadow-sm">
+          <ol className="mt-6 grid gap-4 md:grid-cols-3">
+            <li className={resourcePanelClass}>
               <h3 className="text-lg font-bold text-[#37455F]">1. Find the product row</h3>
               <p className="mt-3 leading-7 text-[#68748A]">
                 Start with the product name, units sold, average selling price, and net sales.
               </p>
             </li>
-            <li className="rounded-2xl border border-[#37455F]/10 bg-white p-6 shadow-sm">
+            <li className={resourcePanelClass}>
               <h3 className="text-lg font-bold text-[#37455F]">2. Compare its cost lines</h3>
               <p className="mt-3 leading-7 text-[#68748A]">
                 Review promotions, cost of goods, marketplace fees, other transactions,
                 and advertising spend alongside sales.
               </p>
             </li>
-            <li className="rounded-2xl border border-[#37455F]/10 bg-white p-6 shadow-sm">
+            <li className={resourcePanelClass}>
               <h3 className="text-lg font-bold text-[#37455F]">3. Review contribution</h3>
               <p className="mt-3 leading-7 text-[#68748A]">
                 Compare CM1 profit, ACoS, and CM2 profit to understand the contribution
@@ -221,9 +187,9 @@ export default function AmazonSkuProfitabilityPage() {
           </ol>
         </section>
 
-        <section aria-labelledby="drivers-title" className="mt-16 sm:mt-24">
+        <section aria-labelledby="drivers-title">
           <div className="max-w-2xl">
-            <h2 id="drivers-title" className="text-2xl font-bold text-[#37455F] sm:text-3xl">
+            <h2 id="drivers-title" className={resourceHeadingClass}>
               Review the drivers behind each product’s result
             </h2>
             <p className="mt-4 leading-7 text-[#5A6272]">
@@ -232,11 +198,11 @@ export default function AmazonSkuProfitabilityPage() {
             </p>
           </div>
 
-          <div className="mt-8 grid gap-4 md:grid-cols-3">
+          <div className="mt-6 grid gap-4 md:grid-cols-3">
             {profitabilityDrivers.map((driver) => (
               <article
                 key={driver.title}
-                className="rounded-2xl border border-[#37455F]/10 bg-white p-6 shadow-sm"
+                className={resourcePanelClass}
               >
                 <h3 className="text-lg font-bold text-[#37455F]">{driver.title}</h3>
                 <p className="mt-3 leading-7 text-[#68748A]">{driver.description}</p>
@@ -245,18 +211,18 @@ export default function AmazonSkuProfitabilityPage() {
           </div>
         </section>
 
-        <section id="faqs" aria-labelledby="faq-title" className="mt-16 sm:mt-24">
+        <section id="faqs" aria-labelledby="faq-title">
           <div className="max-w-2xl">
-            <h2 id="faq-title" className="text-2xl font-bold text-[#37455F] sm:text-3xl">
+            <h2 id="faq-title" className={resourceHeadingClass}>
               Questions about SKU profitability
             </h2>
           </div>
 
-          <div className="mt-8 grid gap-4 md:grid-cols-2">
+          <div className="mt-6 grid gap-4 md:grid-cols-2">
             {profitabilityFaqs.map((faq) => (
               <article
                 key={faq.question}
-                className="rounded-2xl border border-[#37455F]/10 bg-white p-6 shadow-sm"
+                className={resourcePanelClass}
               >
                 <h3 className="text-lg font-bold text-[#37455F]">{faq.question}</h3>
                 <p className="mt-3 leading-7 text-[#68748A]">{faq.answer}</p>
@@ -271,8 +237,8 @@ export default function AmazonSkuProfitabilityPage() {
           </div>
         </section>
 
-        <section className="mt-16 rounded-2xl bg-[#37455F] px-6 py-9 text-white sm:mt-24 sm:px-10 sm:py-12">
-          <h2 className="text-2xl font-bold sm:text-3xl">Bring product and financial performance together</h2>
+        <section className="rounded-2xl bg-[linear-gradient(135deg,#37455F,#273F3E)] px-6 py-9 text-white sm:px-10 sm:py-12">
+          <h2 className="font-[var(--font-dm-serif)] text-[clamp(1.7rem,2.4vw,2.35rem)] leading-tight">Bring product and financial performance together</h2>
           <p className="mt-4 max-w-2xl leading-7 text-white/75">
             Explore Phormula’s reporting views for product profitability, P&amp;L,
             cash flow, advertising, and inventory.
@@ -285,6 +251,6 @@ export default function AmazonSkuProfitabilityPage() {
           </Link>
         </section>
       </div>
-    </main>
+    </PublicResourceLayout>
   );
 }

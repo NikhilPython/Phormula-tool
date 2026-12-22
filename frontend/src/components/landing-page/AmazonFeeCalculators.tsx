@@ -1,11 +1,11 @@
 "use client";
 
 import { useId, useState } from "react";
+import { resourceHeadingClass, resourcePanelClass } from "./shared";
 
 const CURRENCIES = ["USD", "GBP", "CAD", "EUR", "INR"] as const;
 type Currency = (typeof CURRENCIES)[number];
-const fieldClass = "h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-[#087D68] focus:ring-2 focus:ring-[#087D68]/20";
-const cardClass = "rounded-2xl border border-[#DAE7E2] bg-white p-5 shadow-sm sm:p-6";
+const fieldClass = "h-11 w-full rounded-lg border border-[#DCE5E1] bg-[#FAFBFA] px-3 text-sm text-slate-900 outline-none focus:border-[#087D68] focus:ring-2 focus:ring-[#087D68]/20";
 const percent = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 2 });
 
 function amountInCents(input: string, allowNegative = false) {
@@ -56,7 +56,7 @@ function AmountField({ label, value, onChange, allowNegative = false }: {
 
 function Metric({ label, value }: { label: string; value: string }) {
   return (
-    <div className="min-w-0 rounded-lg bg-[#F2F8F5] px-3 py-3">
+    <div className="min-w-0 rounded-xl border border-[#D6E8DC] bg-[#F2F8F5] px-3 py-3 sm:px-4">
       <dt className="text-xs font-medium text-[#50627A]">{label}</dt>
       <dd className="mt-1 break-words text-xl font-semibold tabular-nums text-[#25334B]">{value}</dd>
     </div>
@@ -82,8 +82,8 @@ export function FbaVarianceCalculator() {
           : "Charged and applicable fees match.";
 
   return (
-    <section id="fba-variance-calculator" aria-labelledby="fba-calculator-title" className={`scroll-mt-6 ${cardClass}`}>
-      <h2 id="fba-calculator-title" className="text-xl font-semibold text-[#25334B]">FBA fee variance calculator</h2>
+    <section id="fba-variance-calculator" aria-labelledby="fba-calculator-title" className={`scroll-mt-24 lg:scroll-mt-28 ${resourcePanelClass}`}>
+      <h2 id="fba-calculator-title" className={resourceHeadingClass}>FBA fee variance calculator</h2>
       <p className="mb-5 mt-2 text-sm leading-6 text-[#50627A]">
         Enter totals for the same SKU, period and currency. Charged fees can be pasted with a negative statement sign.
       </p>

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import PublicResourceLayout from "@/components/landing-page/PublicResourceLayout";
 import PublicWhatIfSimulator from "@/components/landing-page/PublicWhatIfSimulator";
+import { resourceHeadingClass, resourcePanelClass } from "@/components/landing-page/shared";
 
 const path = "/amazon-what-if-simulator";
 const title = "Amazon What-If Simulator";
@@ -23,15 +24,15 @@ const definitions = [
 
 export default function AmazonWhatIfSimulatorPage() {
   return (
-    <PublicResourceLayout title={title} description={description} breadcrumb="What-If Simulator">
+    <PublicResourceLayout title={title} description={description} breadcrumb="What-If Simulator" eyebrow="Scenario planning">
       <PublicWhatIfSimulator />
-      <section aria-labelledby="scenario-metric-definitions" className="mt-9 max-w-3xl">
-        <h2 id="scenario-metric-definitions" className="text-xl font-semibold text-[#25334B]">What do ASP, TACoS, CM1 and CM2 mean?</h2>
-        <dl className="mt-4 space-y-4 text-sm leading-6 text-[#50627A] sm:text-base">
+      <section aria-labelledby="scenario-metric-definitions" className="mt-10 sm:mt-14">
+        <h2 id="scenario-metric-definitions" className={resourceHeadingClass}>What do ASP, TACoS, CM1 and CM2 mean?</h2>
+        <dl className="mt-5 grid gap-4 text-sm leading-6 text-[#50627A] sm:grid-cols-2">
           {definitions.map(({ term, definition }) => (
-            <div key={term}>
-              <dt className="font-semibold text-[#273140]">{term}</dt>
-              <dd className="mt-1">{definition}</dd>
+            <div key={term} className={resourcePanelClass}>
+              <dt className="text-base font-bold text-[#25334B]">{term}</dt>
+              <dd className="mt-2">{definition}</dd>
             </div>
           ))}
         </dl>

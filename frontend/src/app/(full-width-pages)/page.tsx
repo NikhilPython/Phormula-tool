@@ -1,20 +1,7 @@
-import { DM_Sans, DM_Serif_Display } from "next/font/google";
 import type { Metadata } from "next";
 import LandingPage from "./LandingPage";
 import { landingFaqs } from "@/components/landing-page/landingFaqs";
-
-const dmSans = DM_Sans({
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700", "800"],
-  variable: "--font-dm-sans",
-});
-
-const dmSerif = DM_Serif_Display({
-  subsets: ["latin"],
-  weight: ["400"],
-  style: ["normal", "italic"],
-  variable: "--font-dm-serif",
-});
+import { dmSans, dmSerif } from "@/components/landing-page/marketingFonts";
 
 export const metadata: Metadata = {
   title: "AI Financial Intelligence for D2C & Amazon Sellers",

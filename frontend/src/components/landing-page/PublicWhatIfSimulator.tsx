@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState, type CSSProperties, type FormEvent } from "react";
+import { resourceHeadingClass } from "./shared";
 
 const RUN_LIMIT = 3;
 const USAGE_KEY = "public-what-if-simulator:runs";
@@ -138,15 +139,15 @@ export default function PublicWhatIfSimulator() {
   ];
 
   return (
-    <section aria-labelledby="public-scenario-inputs" className="overflow-hidden rounded-2xl border border-slate-200 bg-[#F7F7F7]">
-      <form className="space-y-5 p-4 md:p-6" onSubmit={runSimulation} onInvalid={(event) => {
+    <section aria-labelledby="public-scenario-inputs" className="overflow-hidden rounded-2xl border border-[#DCE5E1] bg-white shadow-[0_8px_24px_rgba(55,69,95,0.06)]">
+      <form className="space-y-5 p-4 sm:p-6 lg:p-7" onSubmit={runSimulation} onInvalid={(event) => {
         const assumptions = (event.target as HTMLElement).closest("details");
         if (assumptions) assumptions.open = true;
       }}>
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h2 id="public-scenario-inputs" className="font-semibold text-charcoal-500">Scenario inputs</h2>
-            <p className="mt-1 text-xs text-charcoal-400">Use sliders or enter exact values for one scenario at a time.</p>
+            <h2 id="public-scenario-inputs" className={resourceHeadingClass}>Scenario inputs</h2>
+            <p className="mt-2 text-sm text-[#50627A]">Use sliders or enter exact values for one scenario at a time.</p>
           </div>
           <div>
             <label htmlFor={currencyId} className="mb-1 block text-xs font-medium text-slate-600">Currency</label>
@@ -159,7 +160,7 @@ export default function PublicWhatIfSimulator() {
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {fields.map((field) => <ScenarioSlider key={field.key} field={field} value={values[field.key]} currency={currency} onChange={(value) => update(field.key, value)} />)}
         </div>
-        <details className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+        <details className="rounded-xl border border-[#DCE5E1] bg-[#FAFBFA] px-4 py-3">
           <summary className="cursor-pointer text-sm font-medium text-slate-800">Cost assumptions</summary>
           <p className="mt-2 text-xs leading-5 text-slate-500">Enter totals for this scenario. Blank costs count as zero. Enter a negative adjustment for a credit that increases margin.</p>
           <div className="mt-3 grid gap-3 sm:grid-cols-3">
@@ -183,7 +184,7 @@ export default function PublicWhatIfSimulator() {
         </div>
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       </form>
-      <div className="px-4 pb-4 md:px-6 md:pb-6" aria-live="polite">
+      <div className="border-t border-[#DCE5E1] bg-[#F1F7F3] p-4 sm:p-6 lg:p-7" aria-live="polite">
         {result && <p className="mb-2 text-xs font-medium text-slate-600">Last simulation · {result.currency}</p>}
         <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {metrics.map(({ label, amount, margin, note, accent }) => (

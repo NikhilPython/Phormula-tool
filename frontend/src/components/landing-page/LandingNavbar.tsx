@@ -15,7 +15,7 @@ const navItems = [
   ["FAQ", "#faq"],
 ] as const;
 
-export default function LandingNavbar() {
+export default function LandingNavbar({ sectionBase = "" }: { sectionBase?: "" | "/" } = {}) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
   const closeMenu = () => {
@@ -105,7 +105,7 @@ export default function LandingNavbar() {
             {navItems.map(([label, href]) => (
               <li key={href}>
                 <a
-                  href={href}
+                  href={`${sectionBase}${href}`}
                   className="
                     text-xs font-bold text-[#5A6272]
                     transition-colors hover:text-[#4A8A74]
@@ -122,7 +122,7 @@ export default function LandingNavbar() {
         {/* Desktop right actions */}
         <div className="hidden shrink-0 items-center gap-3 lg:flex">
           <Link
-            href="#demo"
+            href={`${sectionBase}#demo`}
             className="
               inline-flex items-center justify-center
               whitespace-nowrap rounded-xl
@@ -213,7 +213,7 @@ export default function LandingNavbar() {
             {navItems.map(([label, href]) => (
               <li key={href}>
                 <a
-                  href={href}
+                  href={`${sectionBase}${href}`}
                   onClick={closeMenu}
                   className="
                     flex w-full items-center
@@ -240,7 +240,7 @@ export default function LandingNavbar() {
             "
           >
             <Link
-              href="/signin"
+              href={sectionBase ? "/#demo" : "/signin"}
               onClick={closeMenu}
               className="
                 inline-flex items-center justify-center

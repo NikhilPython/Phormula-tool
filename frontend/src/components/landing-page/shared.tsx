@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 
 export const containerClass = "mx-auto w-full max-w-[1560px] px-10 max-md:px-4";
+export const resourcePanelClass = "min-w-0 rounded-2xl border border-[#DCE5E1] bg-white p-5 shadow-[0_8px_24px_rgba(55,69,95,0.06)] sm:p-6";
+export const resourceHeadingClass = "font-[var(--font-dm-serif)] text-[clamp(1.7rem,2.4vw,2.35rem)] leading-[1.12] tracking-tight text-[#25334B]";
 
 export function Eyebrow({ children, dark = false }: { children: ReactNode; dark?: boolean }) {
   return (

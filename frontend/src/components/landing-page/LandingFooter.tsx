@@ -24,7 +24,7 @@ const footerGroups = [
   },
 ] as const;
 
-export default function LandingFooter() {
+export default function LandingFooter({ sectionBase = "" }: { sectionBase?: "" | "/" } = {}) {
   return (
     <footer className="relative w-full shrink-0 overflow-hidden border-t border-white/10 bg-[#080B10]!">
       <div
@@ -50,7 +50,7 @@ export default function LandingFooter() {
                   {links.map(({ label, href }) => (
                     <li key={href} className="min-w-0">
                       <a
-                        href={href}
+                        href={href.startsWith("#") ? `${sectionBase}${href}` : href}
                         className="block w-fit rounded-sm py-1 text-sm font-medium leading-5 text-white/75 transition-colors hover:text-[#85D1B8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#85D1B8]"
                       >
                         {label}
