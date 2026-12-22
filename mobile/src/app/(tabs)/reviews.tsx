@@ -75,7 +75,9 @@ function topicList(feedback: Feedback | null, sentiment: "positive" | "negative"
       current.subtopics = mergeSubtopics(current.subtopics ?? [], topic.subtopics ?? []);
     }
   });
-  return [...merged.values()].sort((a, b) => (b.asinMetrics?.numberOfMentions ?? 0) - (a.asinMetrics?.numberOfMentions ?? 0));
+  return [...merged.values()]
+    .filter((topic) => [...(topic.reviewSnippets ?? []), ...(topic.subtopics ?? []).flatMap((subtopic) => subtopic.reviewSnippets ?? [])].some((snippet) => snippet.trim().length > 0))
+    .sort((a, b) => (b.asinMetrics?.numberOfMentions ?? 0) - (a.asinMetrics?.numberOfMentions ?? 0));
 }
 
 export default function CustomerReviewsScreen() {

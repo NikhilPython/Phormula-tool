@@ -5,7 +5,7 @@ import { Animated, View, StyleSheet, TouchableOpacity } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons, MaterialIcons } from "@expo/vector-icons";
 import { COLORS } from "../../constants/colors";
-import { SidebarDrawerProvider } from "../../components/navigation/SidebarDrawerContext";
+import { SidebarDrawerProvider, useSidebarDrawer } from "../../components/navigation/SidebarDrawerContext";
 import ViewportLoader from "../../components/ui/ViewportLoader";
 import { BottomTabBarVisibilityProvider, useBottomTabBarVisibility } from "../../components/navigation/BottomTabBarVisibilityContext";
 
@@ -41,15 +41,21 @@ const ICON_COMPONENTS: Record<string, React.ComponentType<{ color?: string; size
 function CustomTabBar({ state }: any) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { selectedCountry } = useSidebarDrawer();
   const { visible, setVisible } = useBottomTabBarVisibility();
   const translateY = useRef(new Animated.Value(0)).current;
-  const visibleRoutes = state.routes;
-  const isAccountScreen = visibleRoutes[state.index]?.name === "account";
+  const visibleRoutes = state.routes.filter((route: any) => !(route.name === "reviews" && selectedCountry.toLowerCase() === "global"));
+  const isAccountScreen = state.routes[state.index]?.name === "account";
 
   useEffect(() => {
     Animated.spring(translateY, { toValue: visible ? 0 : 100, useNativeDriver: true, speed: 20, bounciness: 0 }).start();
   }, [translateY, visible]);
   useEffect(() => { setVisible(true); }, [setVisible, state.index]);
+  useEffect(() => {
+    if (selectedCountry.toLowerCase() === "global" && state.routes[state.index]?.name === "reviews") {
+      router.navigate("/(tabs)/dashboard" as any);
+    }
+  }, [router, selectedCountry, state.index, state.routes]);
 
   if (isAccountScreen) return null;
 
