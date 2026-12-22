@@ -13,13 +13,13 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { Text } from "../typography";
 import { COLORS } from "../../constants/colors";
 import { useAuth } from "../../services/auth/AuthContext";
 import { useUserProfile } from "../../services/auth/useUserProfile";
 import { memberDashboardViews, memberCountryAccess } from "../../services/auth/memberAccess";
-import { useSidebarDrawer } from "./SidebarDrawerContext";
+import { useSidebarDrawer, type DashboardTab } from "./SidebarDrawerContext";
 import {
   fetchAvailableMtdViews,
   type MtdView,
@@ -30,7 +30,7 @@ type AppSidebarProps = {
   onCountryChange: (country: MtdView) => void;
   activeItem?: string;
   activeSection?: string;
-  onDashboardTabChange?: (tab: "Business Analysis" | "MTD Sales" | "P&L Breakdown" | "Inventory Insights") => void;
+  onDashboardTabChange?: (tab: DashboardTab) => void;
 };
 
 const COUNTRY_LABEL: Record<MtdView, string> = {
@@ -42,25 +42,26 @@ const COUNTRY_LABEL: Record<MtdView, string> = {
 
 const SIDEBAR_SECTIONS = [
   { title: "LIVE DASHBOARD", items: ["Business Scenario", "MTD Sales", "P&L Breakdown", "Inventory Insights"] },
-  { title: "FINANCIAL METRICS", items: ["AI Insights", "Finance Dashboard", "P&L Breakdown", "Cash Flow", "SKU Journey", "Inventory Insights"] },
-  { title: "INVENTORY PLANNING", items: ["Inventory Forecast", "Dispatch Planning", "Purchase Order (PO) Planning", "P&L Forecast", "What-if Simulator"] },
-  { title: "CURRENT INVENTORY", items: ["Inventory Insights", "SKU Information", "Recon Table", "Lost vs Compensation", "Expense Reconciliation"] },
+  { title: "FINANCIAL METRICS", items: ["Finance Dashboard"] },
+  { title: "WHAT-IF SIMULATOR", items: ["What-If Simulator"] },
+  { title: "CUSTOMER REVIEWS", items: ["Customer Reviews"] },
+  // { title: "CURRENT INVENTORY", items: ["Inventory Insights", "SKU Information", "Recon Table", "Lost vs Compensation", "Expense Reconciliation"] },
 ];
 const MEMBER_INTELLIGENCE_SECTION = { title: "BUSINESS INTELLIGENCE", items: ["AI Insights", "Inventory Forecast", "P&L Forecast"] };
 
 const SECTION_MODULE: Record<string, string> = {
   "LIVE DASHBOARD": "LIVE_DASHBOARD",
   "FINANCIAL METRICS": "FINANCE_DASHBOARDS",
-  "INVENTORY PLANNING": "INVENTORY_PLANNING",
-  "CURRENT INVENTORY": "LIVE_DASHBOARD",
+  "WHAT-IF SIMULATOR": "INVENTORY_PLANNING",
+  "CUSTOMER REVIEWS": "CUSTOMER_REVIEWS",
   "BUSINESS INTELLIGENCE": "BUSINESS_INTELLIGENCE",
 };
 
 const SECTION_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
   "LIVE DASHBOARD": "speedometer-outline",
   "FINANCIAL METRICS": "stats-chart-outline",
-  "INVENTORY PLANNING": "cube-outline",
-  "CURRENT INVENTORY": "archive-outline",
+  "WHAT-IF SIMULATOR": "cube-outline",
+  "CUSTOMER REVIEWS": "chatbubbles-outline",
   "BUSINESS INTELLIGENCE": "bulb-outline",
 };
 
@@ -82,12 +83,16 @@ export default function AppSidebar({
 }: AppSidebarProps) {
   const { token } = useAuth();
   const profile = useUserProfile();
+  const router = useRouter();
   const isMember = profile?.is_member === true;
   const allowedModules = memberCountryAccess(profile)[selectedCountry.toUpperCase()] ?? [];
-  const visibleSections = isMember
+  const accessibleSections = isMember
     ? [...SIDEBAR_SECTIONS, MEMBER_INTELLIGENCE_SECTION].filter((section) => allowedModules.includes(SECTION_MODULE[section.title]))
     : SIDEBAR_SECTIONS;
-  const { isOpen, open, close } = useSidebarDrawer();
+  const visibleSections = selectedCountry === "global"
+    ? accessibleSections.filter((section) => section.title !== "CUSTOMER REVIEWS")
+    : accessibleSections;
+  const { isOpen, open, close, setDashboardTabTarget } = useSidebarDrawer();
   const [isFocused, setIsFocused] = useState(false);
   useFocusEffect(useCallback(() => {
     setIsFocused(true);
@@ -108,8 +113,8 @@ export default function AppSidebar({
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
     "LIVE DASHBOARD": true,
     "FINANCIAL METRICS": true,
-    "INVENTORY PLANNING": true,
-    "CURRENT INVENTORY": true,
+    "WHAT-IF SIMULATOR": true,
+    "CUSTOMER REVIEWS": true,
   });
 
   useEffect(() => {
@@ -305,10 +310,21 @@ export default function AppSidebar({
                         onPress={() => {
                           if (section.title === "LIVE DASHBOARD" && item === "Business Scenario") {
                             closeSidebar();
-                            onDashboardTabChange?.("Business Analysis");
+                            if (onDashboardTabChange) onDashboardTabChange("Business Analysis");
+                            else { setDashboardTabTarget("Business Analysis"); router.navigate("/(tabs)/dashboard" as any); }
                           } else if (section.title === "LIVE DASHBOARD" && (item === "MTD Sales" || item === "P&L Breakdown" || item === "Inventory Insights")) {
                             closeSidebar();
-                            onDashboardTabChange?.(item);
+                            if (onDashboardTabChange) onDashboardTabChange(item);
+                            else { setDashboardTabTarget(item); router.navigate("/(tabs)/dashboard" as any); }
+                          } else if (section.title === "FINANCIAL METRICS" && item === "Finance Dashboard") {
+                            closeSidebar();
+                            router.navigate("/(tabs)/pnl" as any);
+                          } else if (section.title === "WHAT-IF SIMULATOR" && item === "What-If Simulator") {
+                            closeSidebar();
+                            router.navigate("/(tabs)/what-if" as any);
+                          } else if (section.title === "CUSTOMER REVIEWS" && item === "Customer Reviews") {
+                            closeSidebar();
+                            router.navigate("/(tabs)/reviews" as any);
                           }
                         }}
                         onHoverIn={() => setHoveredItem(itemKey)}

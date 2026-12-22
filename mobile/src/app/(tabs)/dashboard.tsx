@@ -462,7 +462,7 @@ export default function DashboardScreen() {
     const { token } = useAuth();
     const profile = useUserProfile();
     const isMember = profile?.is_member === true;
-    const { selectedCountry: view, setSelectedCountry: setView, notificationTarget, setNotificationTarget } = useSidebarDrawer();
+    const { selectedCountry: view, setSelectedCountry: setView, notificationTarget, setNotificationTarget, dashboardTabTarget, setDashboardTabTarget } = useSidebarDrawer();
     const [refreshing, setRefreshing] = useState(false);
     const [remoteRefreshing, setRemoteRefreshing] = useState(false);
     const isRefreshing = refreshing || remoteRefreshing;
@@ -491,6 +491,11 @@ export default function DashboardScreen() {
     const [selectedEndDay, setSelectedEndDay] = useState<number | null>(null);
     const [globalMtdView, setGlobalMtdView] = useState<"global" | "uk" | "us">("global");
     const [activeDashboardTab, setActiveDashboardTab] = useState<"Business Analysis" | "MTD Sales" | "P&L Breakdown" | "Inventory Insights">("Business Analysis");
+    useEffect(() => {
+        if (!dashboardTabTarget) return;
+        setActiveDashboardTab(dashboardTabTarget);
+        setDashboardTabTarget(null);
+    }, [dashboardTabTarget, setDashboardTabTarget]);
     const [pendingActionItem, setPendingActionItem] = useState<ActionItemNavigationTarget | null>(null);
     const dashboardScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
     const dashboardScrollOffsetRef = useRef(0);

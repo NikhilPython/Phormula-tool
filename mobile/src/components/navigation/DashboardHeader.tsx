@@ -7,6 +7,7 @@ import AppSidebar from "./AppSidebar";
 import NotificationCenter from "./NotificationCenter";
 import type { MtdView } from "../../services/dashboard/dashboardApi";
 import type { ActionItemNavigationTarget } from "../dashboard/ActionItems";
+import type { DashboardTab } from "./SidebarDrawerContext";
 
 type DashboardHeaderProps = {
   selectedCountry: MtdView;
@@ -15,7 +16,7 @@ type DashboardHeaderProps = {
   onAvatarPress?: () => void;
   activeItem?: string;
   activeSection?: string;
-  onDashboardTabChange?: (tab: "Business Analysis" | "MTD Sales" | "P&L Breakdown" | "Inventory Insights") => void;
+  onDashboardTabChange?: (tab: DashboardTab) => void;
   onActionItemOpen?: (target: ActionItemNavigationTarget) => void;
   previewMode?: boolean;
 };

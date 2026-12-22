@@ -230,7 +230,7 @@ export default function CustomerReviewsScreen() {
 
   return <View style={[styles.container, { paddingTop: insets.top + 2 }]}>
     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
-      <OverviewPageHeader title="Customer Reviews" subtitle="Customer feedback, strengths, and areas to improve." activeItem="Customer Reviews" activeSection="CUSTOMER EXPERIENCE" previewMode={preview} country={selectedCountry} onCountryChange={setSelectedCountry} />
+      <OverviewPageHeader title="Customer Reviews" subtitle="Customer Feedback, Strengths, and Areas to Improve." activeItem="Customer Reviews" activeSection="CUSTOMER REVIEWS" previewMode={preview} country={selectedCountry} onCountryChange={setSelectedCountry} />
       <View style={styles.catalog}>
         <View style={styles.catalogHeading}><Text style={styles.sectionTitle}>Product Catalog</Text><TouchableOpacity style={styles.refresh} onPress={() => void fetchProducts(searchText)} accessibilityLabel="Refresh products"><Ionicons name="refresh" size={16} color={COLORS.charcoal}/></TouchableOpacity></View>
         <View style={styles.searchRow}><Ionicons name="search" size={16} color={COLORS.mutedText}/><TextInput value={searchText} onChangeText={setSearchText} placeholder="Search Product, SKU or ASIN" placeholderTextColor={COLORS.mutedText} style={styles.searchInput} returnKeyType="search" autoCapitalize="characters"/></View>
