@@ -209,29 +209,21 @@ def _ads(source: Mapping[str, Any]) -> float:
 
 def _tacos_ad_cost(source: Mapping[str, Any]) -> float:
     """Total advertising cost for TACoS: Ads Spend + Cost of Advertisement bucket."""
-    total_advertising_cost = abs(_first(source, "total_advertising_cost"))
-    if total_advertising_cost:
-        return total_advertising_cost
+    explicit_total = abs(_first(source, "total_advertising_cost"))
+    if explicit_total:
+        return explicit_total
 
-    deals = abs(_first(source, "dealsvouchar_ads", "dealsvoucher_ads", "dealvouchars_ads"))
-    brand_or_visible = abs(_first_non_zero(source, "brand_spend", "visible_ads"))
-
-    total_ads = _first_non_zero(source, "total_ads", "advertising_fees")
-    ads_spend = abs(_first(source, "ads_spend"))
-
-    # Prefer an explicit total-ads figure when it already represents the full ad cost.
-    if total_ads != 0 and total_ads >= ads_spend:
-        return abs(total_ads)
-
-    composed = ads_spend + brand_or_visible + deals
+    composed = calculate_pnl_total_advertising_cost(source)
     if composed != 0:
-        return composed
+        return abs(composed)
 
     return abs(_first_non_zero(
         source,
         "advertising_total_final",
         "advertising_total",
         "total_ads",
+        "total_current_advertising",
+        "total_previous_advertising",
         "ads_spend",
     ))
 
@@ -245,6 +237,10 @@ def calculate_pnl_cost_of_advertisement(source: Mapping[str, Any]) -> float:
 
 def calculate_pnl_total_advertising_cost(source: Mapping[str, Any]) -> float:
     """Return Ads Spend plus the separate Cost of Advertisement bucket."""
+    explicit_total = abs(_first(source, "total_advertising_cost"))
+    if explicit_total:
+        return explicit_total
+
     # Older reports explicitly have zero SKU ad spend: their advertising_total
     # already represents the separate visibility/deals bucket. Falling back to
     # it when ads_spend is zero charges that same expense a second time.
@@ -266,7 +262,19 @@ def calculate_pnl_total_advertising_cost(source: Mapping[str, Any]) -> float:
         and math.isclose(ads_spend, visibility_cost, rel_tol=0, abs_tol=0.01)
     ):
         return visibility_cost
-    return ads_spend + visibility_cost
+    combined = ads_spend + visibility_cost
+    if combined:
+        return combined
+
+    return abs(_first_non_zero(
+        source,
+        "advertising_total_final",
+        "advertising_total",
+        "total_ads",
+        "total_current_advertising",
+        "total_previous_advertising",
+        "ads_spend",
+    ))
 
 
 def calculate_pnl_tacos(source: Mapping[str, Any]) -> float:
@@ -561,13 +569,17 @@ def _finite(value):
 def amazon_fee_amount(row):
     """Prefer the actual report amazon_fee; live reports have fee aliases."""
     fees = _finite(row.get("amazon_fee"))
-    if fees is None:
-        for key in ("amazon_fees", "marketplace_fees"):
-            fees = _finite(row.get(key))
-            if fees:
-                return abs(fees)
-        fees = abs(_finite(row.get("selling_fees")) or 0) + abs(_finite(row.get("fba_fees")) or 0)
-    return abs(fees)
+    if fees not in (None, 0):
+        return abs(fees)
+
+    for key in ("amazon_fees", "marketplace_fees"):
+        fees = _finite(row.get(key))
+        if fees not in (None, 0):
+            return abs(fees)
+
+    return abs(_finite(row.get("selling_fees")) or 0) + abs(
+        _finite(row.get("fba_fees")) or 0
+    )
 
 
 def amazon_fee_percentage(row):

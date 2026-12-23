@@ -16,6 +16,7 @@ from app.utils.action_item_assignments import member_has_country
 from app.utils.token_utils import get_effective_user_id_from_token
 from app.utils.dashboard_card_metrics import (
     calculate_amazon_fees_total,
+    calculate_pnl_total_advertising_cost,
     set_amazon_fee_percentage,
     with_amazon_fee_percentage,
 )
@@ -137,8 +138,18 @@ def _build_dashboard_card_metrics(current_totals, previous_totals=None):
     previous_units = first(previous_totals, "total_quantity", "quantity", "net_quantity")
     current_net_sales = first(current_totals, "net_sales", "total_current_net_sales")
     previous_net_sales = first(previous_totals, "net_sales", "total_previous_net_sales")
-    current_ads = first(current_totals, "total_advertising_cost", "advertising_total_final", "total_ads", "advertising_fees", "total_current_advertising", "ads_spend")
-    previous_ads = first(previous_totals, "total_advertising_cost", "advertising_total_final", "total_ads", "advertising_fees", "total_previous_advertising", "ads_spend")
+    current_ads = calculate_pnl_total_advertising_cost(current_totals)
+    # Preserve the historical MTD previous-period source priority. The
+    # reporting total can differ from the full campaign ads_spend value.
+    previous_ads = first(
+        previous_totals,
+        "total_advertising_cost",
+        "advertising_total_final",
+        "total_ads",
+        "advertising_fees",
+        "total_previous_advertising",
+        "ads_spend",
+    )
     current_cm2 = first(current_totals, "total_cm2_profit", "cm2_profit", "total_current_profit_cm2")
     previous_cm2 = first(previous_totals, "total_cm2_profit", "cm2_profit", "total_previous_profit_cm2")
     current_promotions = first(current_totals, "promotional_rebates", "total_promotional_rebates")

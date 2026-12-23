@@ -96,6 +96,61 @@ export const calculateAmazonFeesPercentage = (row: {
   return Number.isFinite(percentage) ? percentage : 0;
 };
 
+const firstNonZeroDashboardNumber = (
+  source: Record<string, unknown>,
+  keys: string[],
+) => {
+  for (const key of keys) {
+    const value = toNumberSafe(source[key]);
+    if (value !== 0) return value;
+  }
+  return 0;
+};
+
+export const calculateTotalAdvertisingCost = (
+  source: Record<string, unknown> | null | undefined,
+) => {
+  const row = source ?? {};
+  const explicitTotal = Math.abs(toNumberSafe(row.total_advertising_cost));
+  if (explicitTotal !== 0) return explicitTotal;
+
+  const adsSpend = Math.abs(toNumberSafe(row.ads_spend));
+  const visibility = Math.abs(
+    firstNonZeroDashboardNumber(row, ["brand_spend", "visible_ads"]),
+  );
+  const deals = Math.abs(
+    firstNonZeroDashboardNumber(row, [
+      "dealsvouchar_ads",
+      "dealsvoucher_ads",
+      "dealvouchars_ads",
+      "deals_voucher_ads",
+    ]),
+  );
+  const combined = adsSpend + visibility + deals;
+  if (combined !== 0) return combined;
+
+  return Math.abs(
+    firstNonZeroDashboardNumber(row, [
+      "advertising_total_final",
+      "advertising_total",
+      "total_ads",
+      "advertising_fees",
+      "total_current_advertising",
+      "total_previous_advertising",
+      "ads_spend",
+    ]),
+  );
+};
+
+export const calculateTacos = (
+  source: Record<string, unknown> | null | undefined,
+) => {
+  const netSales = Math.abs(toNumberSafe(source?.net_sales));
+  return netSales
+    ? (calculateTotalAdvertisingCost(source) / netSales) * 100
+    : 0;
+};
+
 export const calcDeltaPct = (
   current: number,
   previous: number | null | undefined
