@@ -7589,6 +7589,14 @@ def live_mtd_vs_previous(period_mode=None):
                 promotions_placement,
                 amazon_fees_placement,
             )
+            # Recalculate after placement/account-total updates. A stored zero
+            # percentage can otherwise survive the final response unchanged.
+            for row in response_payload.get("skuwise_items", []):
+                set_amazon_fee_percentage(row)
+            for row in response_payload.get("previous_skuwise_items", []):
+                set_amazon_fee_percentage(row)
+            set_amazon_fee_percentage(last30_period_totals)
+            set_amazon_fee_percentage(previous_last30_totals)
             add_per_unit_fields(response_payload.get("skuwise_items"))
             add_per_unit_fields(response_payload.get("previous_skuwise_items"))
 
