@@ -28,6 +28,7 @@ from app.utils.pnl_column_placements import (
     apply_pnl_column_placements_to_payload,
 )
 from app.utils.dashboard_card_metrics import add_per_unit_fields
+from app.utils.amazon_fee_metrics import set_amazon_fee_percentage
 from app.utils.live_bi_currency import (
     convert_uk_financial_values_to_usd,
     convert_uk_last30_response_to_usd,
@@ -468,6 +469,7 @@ def _apply_last30_account_totals(rows, totals):
     quantity = float(total.get("total_quantity", total.get("quantity", 0)) or 0)
     total["asp"] = net_sales / quantity if quantity else 0.0
     total["net_sales_per_unit"] = total["asp"]
+    set_amazon_fee_percentage(total)
     total["total_cm2_margins"] = (
         float(total.get("total_cm2_profit", 0) or 0) / net_sales * 100
         if net_sales else 0.0
@@ -539,6 +541,7 @@ def _build_skuwise_period_payload(
     })
     for row in rows_with_total:
         row["currency"] = currency_code
+        set_amazon_fee_percentage(row)
     return rows_with_total
 
 
@@ -7541,6 +7544,7 @@ def live_mtd_vs_previous(period_mode=None):
                 current_total_row["reimbursement_vs_cm2_margins"] = (
                     reimbursement_vs_cm2
                 )
+                set_amazon_fee_percentage(current_total_row)
             response_payload["skuwise_items"] = [
                 row
                 for row in response_payload["skuwise_items"]

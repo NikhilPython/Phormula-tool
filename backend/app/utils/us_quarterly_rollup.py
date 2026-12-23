@@ -2,13 +2,14 @@
 
 import numpy as np
 import pandas as pd
+from app.utils.amazon_fee_metrics import with_amazon_fee_percentage
 
 
 TEXT_COLUMNS = {"sku", "product_name", "ad_type", "generated_at_utc"}
 METADATA_COLUMNS = {"id", "month", "year", "country", "user_id"}
 RATE_COLUMNS = {
     "asp", "price_in_gbp", "unit_wise_profitability", "sales_mix", "profit_mix",
-    "promotional_rebates_percentage", "profit_percentage",
+    "promotional_rebates_percentage", "profit_percentage", "amazon_fee_percentage",
     "cm2_profit_percentage", "cm2_margins", "acos", "ads_acos",
     "rembursment_vs_cm2_margins", "reimbursement_vs_sales",
     "total_cm2_margins", "reimbursement_vs_cm2_margins",
@@ -110,4 +111,4 @@ def aggregate_us_monthly_reports(reports):
         ("net_reimbursement_per_unit", reimbursement.abs()),
     ):
         result[field] = ratio(amount, net_units).round(2)
-    return result
+    return with_amazon_fee_percentage(result)

@@ -767,6 +767,10 @@ export function exportPnLProductwiseBreakdownMtdExcel(params: {
     subHeader: "Total Fees",
     sign: "(-)",
   },
+  "Amazon Fees %": {
+    group: isUsPnlLayout ? "Amazon Fees" : "Marketplace Fees",
+    subHeader: "%",
+  },
 
   "Tax": {
     group: "Other Transactions",
@@ -1253,6 +1257,7 @@ if (unitCols.has(c) || c === serialNoCol || c === usSerialNoCol) {
 
 // ✅ Add % symbol for percentage columns in main product table
 const PERCENT_TABLE_HEADERS = new Set([
+  "Amazon Fees %",
   "ACOS %",
   "Promotions %",
   "CM1 Profit %",
@@ -1270,7 +1275,12 @@ for (let r = firstDataRowIndex; r <= totalRowIndex; r++) {
 
     if (!cell || !isNumber(cell.v)) continue;
 
-    cell.z = '0.00"%"';
+    if (header === "Amazon Fees %") {
+      cell.v = Number(cell.v) / 100;
+      cell.z = "0.00%";
+    } else {
+      cell.z = '0.00"%"';
+    }
   }
 }
 

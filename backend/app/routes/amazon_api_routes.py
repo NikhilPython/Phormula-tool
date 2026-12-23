@@ -15,6 +15,7 @@ from app.models.user_models import amazon_user, Product, CountryProfile, Member,
 from app.utils.action_item_assignments import member_has_country
 from app.utils.token_utils import get_effective_user_id_from_token
 from app.utils.dashboard_card_metrics import calculate_amazon_fees_total
+from app.utils.amazon_fee_metrics import with_amazon_fee_percentage, set_amazon_fee_percentage
 from app.utils.live_bi_currency import convert_uk_financial_values_to_usd
 from app.utils.pnl_column_placements import (
     VALID_AMAZON_FEES_PLACEMENTS,
@@ -2239,13 +2240,13 @@ def get_current_global_data_for_live_bi(user_id: int, persist: bool = True):
         uk_response_df = pd.concat([uk_response_df, uk_gt_response], ignore_index=True)
 
     skuwise_items_us = (
-        us_response_df.replace({np.nan: None}).to_dict(orient="records")
+        with_amazon_fee_percentage(us_response_df).replace({np.nan: None}).to_dict(orient="records")
         if us_response_df is not None and not us_response_df.empty
         else []
     )
 
     skuwise_items_uk = (
-        uk_response_df.replace({np.nan: None}).to_dict(orient="records")
+        with_amazon_fee_percentage(uk_response_df).replace({np.nan: None}).to_dict(orient="records")
         if uk_response_df is not None and not uk_response_df.empty
         else []
     )
@@ -2294,7 +2295,7 @@ def get_current_global_data_for_live_bi(user_id: int, persist: bool = True):
 
     sum_cols = combined_df.select_dtypes(include=["number"]).columns.tolist()
 
-    for remove_col in ["user_id", "year"]:
+    for remove_col in ["user_id", "year", "amazon_fee_percentage"]:
         if remove_col in sum_cols:
             sum_cols.remove(remove_col)
 
@@ -2453,7 +2454,7 @@ def get_current_global_data_for_live_bi(user_id: int, persist: bool = True):
 
     # Recompute numeric columns after derived columns were added.
     total_sum_cols = global_df.select_dtypes(include=["number"]).columns.tolist()
-    for remove_col in ["user_id", "year"]:
+    for remove_col in ["user_id", "year", "amazon_fee_percentage"]:
         if remove_col in total_sum_cols:
             total_sum_cols.remove(remove_col)
 
@@ -2663,6 +2664,7 @@ def get_current_global_data_for_live_bi(user_id: int, persist: bool = True):
     )
 
     global_df = pd.concat([global_df, pd.DataFrame([total_row])], ignore_index=True)
+    with_amazon_fee_percentage(global_df)
     global_numeric_columns = global_df.select_dtypes(include=["number"]).columns
     global_df[global_numeric_columns] = global_df[global_numeric_columns].round(2)
 
@@ -4794,6 +4796,7 @@ def finances_mtd_transactions():
 
         df_sku = df_sku[existing_first_cols + remaining_cols]
 
+        with_amazon_fee_percentage(df_sku)
         sku_numeric_columns = df_sku.select_dtypes(include=["number"]).columns
         df_sku[sku_numeric_columns] = df_sku[sku_numeric_columns].round(2)
         skuwise_items = df_sku.to_dict(orient="records")
@@ -4940,7 +4943,7 @@ def finances_mtd_transactions():
             "generated_at_utc": now_utc.isoformat(),
         }
 
-        empty_df = pd.DataFrame([total_row], columns=empty_columns)
+        empty_df = with_amazon_fee_percentage(pd.DataFrame([total_row], columns=empty_columns))
 
         skuwise_items = empty_df.to_dict(orient="records")
         if placement_only:
@@ -5728,6 +5731,19 @@ def save_live_dashboard_data():
         data["payload"] = _restore_previous_month_skuwise_items(
             data["payload"], user_id, params["country"]
         )
+        # Backfill the derived SKU field in older cache responses without rewriting them.
+        if isinstance(data["payload"], dict):
+            for section in ("data", "liveBiPayload"):
+                source = data["payload"].get(section)
+                if isinstance(source, dict):
+                    for key, rows in source.items():
+                        if (key.startswith(("skuwise_items", "previous_skuwise_items"))
+                                and isinstance(rows, list)):
+                            for row in rows:
+                                if isinstance(row, dict):
+                                    row.pop("amazon_fees_percentage", None)
+                                    if row.get("amazon_fee_percentage") is None:
+                                        set_amazon_fee_percentage(row)
         if (isinstance(data["payload"], dict) and "dashboardActionItems" in data["payload"]
                 and (member_id is not None or claims.get("is_member"))):
             member = Member.query.filter_by(id=member_id, owner_user_id=user_id).first()

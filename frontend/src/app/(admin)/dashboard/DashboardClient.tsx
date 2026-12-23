@@ -26,6 +26,7 @@ import {
     fmtPct,
     fmtInt,
     toNumberSafe,
+    calculateAmazonFeesPercentage,
 } from "@/lib/dashboard/format";
 import type { RegionKey, RegionMetrics } from "@/lib/dashboard/types";
 import { useGetUserDataQuery } from "@/lib/api/profileApi";
@@ -7247,6 +7248,7 @@ export default function DashboardPage() {
                 cogs: Number(r.cogs ?? 0),
                 fba_fees: Number(r.fba_fees ?? 0),
                 selling_fees: Number(r.selling_fees ?? 0),
+                amazon_fee_percentage: toNumber(r.amazon_fee_percentage),
                 ads_spend: Number(r.ads_spend ?? actionRow?.ads_spend_curr ?? actionRow?.ads_spend ?? (isTotal ? alignedTotals?.total_current_advertising : 0) ?? 0),
                 acos: Number(r.acos ?? actionRow?.ads_acos_curr ?? actionRow?.acos_curr ?? 0),
                 cm2_profit: Number(r.cm2_profit ?? actionRow?.cm2_profit_curr ?? (isTotal ? alignedTotals?.total_current_profit_cm2 : 0) ?? 0),
@@ -7503,6 +7505,7 @@ export default function DashboardPage() {
                     if (!existing) {
                         map.set(key, {
                             ...row,
+                            amazon_fee_percentage: row.amazon_fee_percentage ?? calculateAmazonFeesPercentage(row),
                             sno: map.size + 1,
                         });
                         return;
@@ -7567,6 +7570,8 @@ export default function DashboardPage() {
                         toNumberSafe(merged.net_sales) > 0
                             ? (toNumberSafe(merged.cm2_profit) / toNumberSafe(merged.net_sales)) * 100
                             : 0;
+
+                    merged.amazon_fee_percentage = calculateAmazonFeesPercentage(merged);
 
                     merged.cm2_profit_per_unit =
                         quantity > 0 ? toNumberSafe(merged.cm2_profit) / quantity : 0;
@@ -7672,6 +7677,7 @@ export default function DashboardPage() {
             isTotal: true,
         };
 
+        totalRow.amazon_fee_percentage = calculateAmazonFeesPercentage(totalRow);
         return [...rows, totalRow];
     };
 
@@ -8392,6 +8398,7 @@ export default function DashboardPage() {
             isTotal: false,
         };
 
+        othersRow.amazon_fee_percentage = calculateAmazonFeesPercentage(othersRow);
         const out: MonthlySkuwiseTableRow[] = [...top9, othersRow];
 
         if (totalRow) out.push(totalRow);
@@ -11268,6 +11275,7 @@ export default function DashboardPage() {
                         "Selling Fees": Math.abs(n(r.selling_fees)),
                         "FBA Fees": Math.abs(n(r.fba_fees)),
                         "Total Fees": marketplaceTotal,
+                        "Amazon Fees %": n(r.amazon_fee_percentage),
 
                         "Net Taxes": Math.abs(n(r.tax ?? r.net_taxes)),
                         "Net Credits": n(r.credits ?? r.net_credits),
@@ -11313,6 +11321,8 @@ export default function DashboardPage() {
                     "Selling Fees": Math.abs(n(r.selling_fees)),
                     "FBA Fees": Math.abs(n(r.fba_fees)),
 
+                    "Marketplace Fees": marketplaceTotal,
+                    "Amazon Fees %": n(r.amazon_fee_percentage),
                     "Tax": n(r.tax),
                     "Credits": n(r.credits),
                     "Tax & Credits": n(r.tax_and_credits),
@@ -11371,7 +11381,7 @@ export default function DashboardPage() {
                     sales: ["Gross Sales", "Sales - Refund", "Net Sales"],
                     net_sales: ["Net Sales"],
                     cogs: ["COGS"],
-                    marketplace_fees: ["Selling Fees", "FBA Fees", "Total Fees", "Marketplace Fees"],
+                    marketplace_fees: ["Selling Fees", "FBA Fees", "Total Fees", "Marketplace Fees", "Amazon Fees %"],
                     other_transactions: ["Net Taxes", "Net Credits", "Misc. Transactions", "Other Transactions", "Tax", "Credits", "Tax & Credits"],
                     profit: ["CM1 Profit Per Unit", "CM1 Profit %", "CM1 Profit"],
                     ads_spend: ["Sponsored Product", "Sponsored Display", "Ads Spend"],
@@ -11411,7 +11421,7 @@ export default function DashboardPage() {
             }
 
             if (dashboardAmazonFeesPlacement.stage === "in_net_sales") {
-                moveExportColumns(["Selling Fees", "FBA Fees", "Total Fees", "Marketplace Fees"], ["Net Sales"], "before");
+                moveExportColumns(["Selling Fees", "FBA Fees", "Total Fees", "Marketplace Fees", "Amazon Fees %"], ["Net Sales"], "before");
                 exportColumnOrder = exportColumnOrder.filter((column) => column !== "Total Fees" && column !== "Marketplace Fees");
             }
 
@@ -11419,6 +11429,7 @@ export default function DashboardPage() {
             if (dashboardAmazonFeesPlacement.stage === "in_net_sales") {
                 exportHeaderGroups["Selling Fees"] = "Sales";
                 exportHeaderGroups["FBA Fees"] = "Sales";
+                exportHeaderGroups["Amazon Fees %"] = "Sales";
             }
             if (dashboardPromotionsPlacement.stage === "in_ads_spend") {
                 exportHeaderGroups["Promotions"] = "Ads Spend";

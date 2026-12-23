@@ -208,6 +208,10 @@ const HEADER_META: Record<string, HeaderMeta> = {
     group: isUsSkuLayout ? "Amazon Fees" : "Marketplace Fees",
     subHeader: isUsSkuLayout ? "Total Fees" : "Total",
   },
+  amazon_fee_percentage: {
+    group: isUsSkuLayout ? "Amazon Fees" : "Marketplace Fees",
+    subHeader: "%",
+  },
 
   net_taxes: {
     group: "Other Transactions",
@@ -395,6 +399,7 @@ columns.forEach((key, index) => {
     selling_fees: 16,
     fba_fees: 14,
     amazon_fee: 14,
+    amazon_fee_percentage: 12,
 
     net_taxes: 14,
     net_credits: 14,

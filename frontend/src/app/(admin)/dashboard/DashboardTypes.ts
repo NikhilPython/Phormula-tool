@@ -58,6 +58,7 @@ export type MonthlySkuwiseRow = {
     cogs: number;
     fba_fees: number;
     selling_fees: number;
+    amazon_fee_percentage?: number;
     ads_spend: number;
     acos: number;
     cm2_profit: number;

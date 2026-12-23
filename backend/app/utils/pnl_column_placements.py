@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any, Iterable
+from app.utils.amazon_fee_metrics import set_amazon_fee_percentage
 
 from app.utils.dashboard_card_metrics import (
     calculate_pnl_cost_of_advertisement,
@@ -99,6 +100,7 @@ def apply_pnl_column_placements(
             cm2_profit = row["cm2_profit"]
 
         row["net_sales"] = net_sales
+        set_amazon_fee_percentage(row)
         row["profit"] = cm1_profit
         row["cm1_profit"] = cm1_profit
         row["cm1_profit_per_unit"] = cm1_profit / quantity if quantity else 0.0
@@ -166,7 +168,7 @@ def apply_pnl_column_placements_to_payload(
                 "cm1_profit_per",
                 "cm1_profit_per_unit",
                 "cm2_profit_per",
-                "promotional_rebates_percentage", "ads_spend", "ads_spend_raw",
+                "promotional_rebates_percentage", "amazon_fee_percentage", "ads_spend", "ads_spend_raw",
                 "acos", "cm2_profit", "cm2_profit_per", "total_cm2_profit",
                 "tacos_total_advertising_cost_of_sale", "tacos", "total_ads",
                 "advertising_total_final", "advertising_total", "advertising_fees",

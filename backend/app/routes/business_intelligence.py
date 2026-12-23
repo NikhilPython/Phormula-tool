@@ -1179,6 +1179,8 @@ def _rolling_month_periods(end_year, end_month, count):
 
 
 def _aggregate_sku_month_tables(table_names, key_column, conversions=None):
+    from app.utils.amazon_fee_metrics import amazon_fee_amount
+
     aggregates = {}
     all_columns = set()
     card_total_fields = {
@@ -1245,8 +1247,11 @@ def _aggregate_sku_month_tables(table_names, key_column, conversions=None):
             result = conn.execute(query)
             all_columns.update(result.keys())
             for row in result.mappings():
+                row = dict(row)
+                if row.get("amazon_fee") is None:
+                    row["amazon_fee"] = amazon_fee_amount(row)
                 if conversion is not None:
-                    row = convert_uk_financial_values_to_usd(dict(row), conversion)
+                    row = convert_uk_financial_values_to_usd(row, conversion)
                 product_name = row.get("product_name")
                 raw_key = row.get(key_column)
                 is_total = (
@@ -1577,7 +1582,11 @@ def _apply_rolling_promotions_placement(rows, placement):
 
 
 def _apply_rolling_amazon_fees_placement(rows, placement):
+    from app.utils.amazon_fee_metrics import set_amazon_fee_percentage
+
     if placement != "in_net_sales":
+        for row in rows:
+            set_amazon_fee_percentage(row)
         return rows
 
     for row in rows:
@@ -1587,6 +1596,7 @@ def _apply_rolling_amazon_fees_placement(rows, placement):
         profit = _rolling_number(row.get("profit"))
 
         row["net_sales"] = round(net_sales, 2)
+        set_amazon_fee_percentage(row)
         row["net_sales_per_unit"] = round(net_sales / quantity, 2) if quantity else 0
         row["asp"] = row["net_sales_per_unit"]
         row["acos"] = round(
@@ -1790,7 +1800,8 @@ def _build_rolling_card_total(rows):
     )
     total["rembursment_vs_cm2_margins"] = reimbursement_vs_cm2
     total["reimbursement_vs_cm2_margins"] = reimbursement_vs_cm2
-    return total
+    from app.utils.amazon_fee_metrics import set_amazon_fee_percentage
+    return set_amazon_fee_percentage(total)
 
 
 def _rolling_finance_table_country(country, currency):

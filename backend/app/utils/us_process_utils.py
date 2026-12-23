@@ -1,6 +1,7 @@
 from sqlalchemy import create_engine, text
 import os, re
 import pandas as pd
+from app.utils.amazon_fee_metrics import with_amazon_fee_percentage
 import numpy as np
 from dotenv import load_dotenv
 from app.utils.formulas_utils import (
@@ -50,6 +51,7 @@ _TABLE_COL_CACHE = {}
 # quarterly and yearly SKU-wise outputs while preserving the legacy columns
 # used by the existing dashboard/routes.
 REPORT_COMPAT_COLUMNS = [
+    "amazon_fee_percentage",
     "product_sales", "product_sales_tax", "postage_credits",
     "gift_wrap_credits", "shipping_credits_tax", "giftwrap_credits_tax",
     "promotional_rebates_tax", "marketplace_facilitator_tax", "cogs",
@@ -201,7 +203,7 @@ def add_report_compat_columns(df_: pd.DataFrame) -> pd.DataFrame:
         if col not in REPORT_TEXT_COLUMNS:
             df_[col] = pd.to_numeric(df_[col], errors="coerce").replace([np.inf, -np.inf], 0).fillna(0.0)
 
-    return df_
+    return with_amazon_fee_percentage(df_)
 
 
 def ensure_report_compat_db_columns(conn, table_name: str):
@@ -2487,7 +2489,7 @@ def process_skuwise_us_data(user_id, country, month, year):
 
         sku_grouped = _make_us_display_expenses_positive(sku_grouped)
         # Full detailed NSE dataframe for nse_{user_id}_{country}_{month}{year}
-        df_nse_full = sku_grouped.copy()
+        df_nse_full = with_amazon_fee_percentage(sku_grouped.copy())
         
         US_NSE_FULL_COLUMNS = [
             "product_name", "sku", "quantity", "return_quantity", "total_quantity",
@@ -2505,7 +2507,7 @@ def process_skuwise_us_data(user_id, country, month, year):
 
             "marketplace_facilitator_tax", "other_transaction_fees",
             "selling_fees", "refund_selling_fees", "fba_fees",
-            "other", "total", "amazon_fee",
+            "other", "total", "amazon_fee", "amazon_fee_percentage",
 
             "net_taxes", "net_credits", "misc_transaction",
 

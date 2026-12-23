@@ -186,6 +186,7 @@ rembursement_fee?: number | string;
   shipment_fees?: number;
 
   amazon_fee?: number;
+  amazon_fee_percentage?: number;
   selling_fees?: number;
   fba_fees?: number;
 
@@ -504,6 +505,7 @@ function sumRows(rows: TableRow[], base: Partial<TableRow>): TableRow {
     "ASP",
     "unit_wise_profitability",
     "profit_percentage",
+    "amazon_fee_percentage",
   ]);
 
   for (const r of rows) {
@@ -536,6 +538,7 @@ function sumRows(rows: TableRow[], base: Partial<TableRow>): TableRow {
 
   out.unit_wise_profitability = netUnits > 0 ? profit / netUnits : 0;
   out.profit_percentage = netSales !== 0 ? (profit / netSales) * 100 : 0;
+  out.amazon_fee_percentage = netSales !== 0 ? Math.abs(toNumber(out.amazon_fee)) / netSales * 100 : 0;
 
   return out as TableRow;
 }
@@ -638,6 +641,7 @@ function normalizeRows(data: any[]): TableRow[] {
       selling_fees: toNumber(row.selling_fees),
       fba_fees: toNumber(row.fba_fees),
       amazon_fee: toNumber(row.amazon_fee),
+      amazon_fee_percentage: toNumber(row.amazon_fee_percentage),
 
       // Taxes / Credits
       tex_and_credits: toNumber(row.tex_and_credits),
@@ -1716,6 +1720,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
           ? [
               { key: "selling_fees", label: "Selling Fees", align: "center" as const, width: "8%" },
               { key: "fba_fees", label: "FBA Fees", align: "center" as const, width: "8%" },
+              { key: "amazon_fee_percentage", label: "Amazon Fees %", align: "center" as const, width: "8%" },
             ]
           : []),
         {
@@ -1806,6 +1811,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
           align: "center",
           width: "6%",
         },
+        { key: "amazon_fee_percentage", label: "%", align: "center", width: "6%" },
       ],
     },
 
@@ -2388,6 +2394,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
   const INT_KEYS = useMemo(() => new Set(["quantity", "units_sold", "return_units", "net_units_sold"]), []);
 
   const PRESERVE_SIGN_KEYS = useMemo(() => new Set([
+    "amazon_fee_percentage",
     // CM1
     "profit",
     "profit_percentage",
@@ -2499,6 +2506,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
       const signedFormatted = n < 0 ? `-${formatted}` : formatted;
 
       if (
+        key === "amazon_fee_percentage" ||
         key === "profit_percentage" ||
         key === "cm2_margins" ||
         key === "acos" ||
@@ -2793,6 +2801,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
             [
               "profit_percentage",
               "promotional_rebates_percentage",
+              "amazon_fee_percentage",
               "acos",
               "cm2_margins",
             ].includes(key) &&
@@ -3046,6 +3055,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
           [
             "profit_percentage",
             "promotional_rebates_percentage",
+            "amazon_fee_percentage",
             "acos",
             "cm2_margins",
           ].includes(k)
@@ -3459,7 +3469,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
             value = Number(value.toFixed(2));
           }
         }
-        if (["profit_percentage", "promotional_rebates_percentage", "acos", "cm2_margins"].includes(key) && typeof value === "number") {
+        if (["profit_percentage", "promotional_rebates_percentage", "amazon_fee_percentage", "acos", "cm2_margins"].includes(key) && typeof value === "number") {
           value = value / 100;
         }
         out[key] = typeof value === "number" && Number.isNaN(value) ? "-" : value ?? "-";
@@ -3470,7 +3480,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
     const monthFormats: Record<string, "int" | "money" | "percent" | "text"> = {};
     monthColumnKeysOrdered.forEach((key) => {
       if (key === "product_name") monthFormats[key] = "text";
-      else if (["profit_percentage", "promotional_rebates_percentage", "acos", "cm2_margins"].includes(key)) monthFormats[key] = "percent";
+      else if (["profit_percentage", "promotional_rebates_percentage", "amazon_fee_percentage", "acos", "cm2_margins"].includes(key)) monthFormats[key] = "percent";
       else if (["sno", "units_sold", "return_units", "net_units_sold", "quantity"].includes(key)) monthFormats[key] = "int";
       else monthFormats[key] = "money";
     });
@@ -4286,6 +4296,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
                     "selling_fees",
                     "fba_fees",
                     "amazon_fee",
+                    "amazon_fee_percentage",
                   ];
                   const transactionColumns = [
                     "net_taxes",

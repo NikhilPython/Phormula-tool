@@ -11,6 +11,7 @@ import re
 from typing import Any, Iterable, Mapping, MutableMapping
 
 from sqlalchemy import inspect, text
+from app.utils.amazon_fee_metrics import set_amazon_fee_percentage
 
 
 PER_UNIT_COLUMNS = (
@@ -292,6 +293,8 @@ def add_per_unit_fields(rows: Iterable[MutableMapping[str, Any]] | None):
     materialized = list(rows or [])
     for row in materialized:
         row["Amazon_fees_total"] = calculate_amazon_fees_total(row)
+        if row.get("amazon_fee_percentage") is None:
+            set_amazon_fee_percentage(row)
         units = _units(row)
         marketplace_fees = abs(_first_non_zero(row, "amazon_fee", "amazon_fees"))
         cost_of_ads = _ads(row)

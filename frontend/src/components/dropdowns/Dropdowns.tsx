@@ -10941,7 +10941,8 @@ const Dropdowns: React.FC<DropdownsProps> = ({
         cost_of_unit_sold: toNum(row.cost_of_unit_sold),
         selling_fees: toNum(row.selling_fees),
         fba_fees: toNum(row.fba_fees),
-        amazon_fee: toNum(row.amazon_fee),
+        amazon_fee: toNum(row.amazon_fee ?? row.amazon_fees ?? row.marketplace_fees),
+        amazon_fee_percentage: toNum(row.amazon_fee_percentage),
 
         advertising_total: advertisingTotal,
         advertising_total_final: advertisingTotalFinal,

@@ -8,6 +8,7 @@ SECRET_KEY = Config.SECRET_KEY
 from config import basedir
 import os
 import pandas as pd
+from app.utils.amazon_fee_metrics import with_amazon_fee_percentage
 import numpy as np
 from app.models.user_models import User, CountryProfile
 from sqlalchemy import MetaData, Table
@@ -59,6 +60,7 @@ int_cols = ["quantity","previous_quantity","user_id","return_quantity","total_qu
 _TABLE_COL_CACHE = {}
 
 REPORT_COMPAT_COLUMNS = [
+    "amazon_fee_percentage",
     "product_sales", "product_sales_tax", "postage_credits", "gift_wrap_credits",
     "shipping_credits_tax", "giftwrap_credits_tax", "promotional_rebates_tax",
     "marketplace_facilitator_tax", "cogs", "marketplace_fees", "credits", "tax",
@@ -147,7 +149,7 @@ def add_report_compat_columns(df: pd.DataFrame) -> pd.DataFrame:
     for col in REPORT_COMPAT_COLUMNS:
         if col not in df.columns:
             df[col] = "" if col in ("ad_type", "generated_at_utc") else 0.0
-    return df
+    return with_amazon_fee_percentage(df)
 
 def ensure_report_compat_db_columns(conn, table_name: str):
     if not table_exists_conn(conn, table_name):

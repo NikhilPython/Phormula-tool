@@ -84,6 +84,18 @@ export const toNumberSafe = (v: any) => {
   return isNaN(n) ? 0 : n;
 };
 
+// Match the backend and the productwise table's Total Fees.
+export const calculateAmazonFeesPercentage = (row: {
+  selling_fees?: unknown;
+  fba_fees?: unknown;
+  net_sales?: unknown;
+}) => {
+  const netSales = toNumberSafe(row.net_sales);
+  const totalFees = Math.abs(toNumberSafe(row.selling_fees)) + Math.abs(toNumberSafe(row.fba_fees));
+  const percentage = netSales ? (totalFees / netSales) * 100 : 0;
+  return Number.isFinite(percentage) ? percentage : 0;
+};
+
 export const calcDeltaPct = (
   current: number,
   previous: number | null | undefined

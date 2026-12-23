@@ -17,7 +17,7 @@ import { useTeamAssignments } from "@/components/context/TeamAssignmentsContext"
 import { getPnlActionDiagnosis } from "@/lib/dashboard/pnlActionDiagnosis";
 import { isAssignmentInScope, type AssignmentScope } from "@/lib/dashboard/teamAssignments";
 
-import { fmtInt } from "@/lib/dashboard/format";
+import { fmtInt, fmtPct, calculateAmazonFeesPercentage } from "@/lib/dashboard/format";
 import { CM2_MARGIN_ACTION_ID, getCm2MarginThreshold } from "@/lib/dashboard/actionThresholds";
 
 import {
@@ -328,6 +328,7 @@ export default function DashboardProductwisePnlSection({
                         0,
                         { key: "selling_fees", label: "Selling Fees", align: "center", width: "8%" },
                         { key: "fba_fees", label: "FBA Fees", align: "center", width: "8%" },
+                        { key: "amazon_fee_percentage", label: "%", align: "center", width: "8%" },
                     );
                 }
                 return [{ ...group, expandedCols }];
@@ -855,6 +856,7 @@ export default function DashboardProductwisePnlSection({
             selling_fees: sellingFees,
             amazon_fees: amazonFees,
             marketplace_fees: amazonFees,
+            amazon_fee_percentage: calculateAmazonFeesPercentage({ selling_fees: sellingFees, fba_fees: fbaFees, net_sales: netSales }),
 
             tax,
             credits,
@@ -3028,6 +3030,9 @@ export default function DashboardProductwisePnlSection({
                                     return Math.round(Math.abs(Number(row.selling_fees || 0))).toLocaleString();
 
 
+
+                                if (colKey === "amazon_fee_percentage")
+                                    return fmtPct(row.amazon_fee_percentage ?? calculateAmazonFeesPercentage(row));
 
                                 if (colKey === "marketplace_total")
 

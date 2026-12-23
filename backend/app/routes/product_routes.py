@@ -2236,6 +2236,8 @@ def get_month_tokens_present_for_year(conn, user_id, country, year):
 
 
 def aggregate_monthly_sku_rows(rows):
+    from app.utils.amazon_fee_metrics import set_amazon_fee_percentage
+
     grouped = {}
     metadata_fields = {"id", "month", "year", "country", "user_id"}
 
@@ -2268,6 +2270,7 @@ def aggregate_monthly_sku_rows(rows):
         "reimbursement_vs_sales",
         "rembursment_vs_cm2_margins",
         "promotional_rebates_percentage",
+        "amazon_fee_percentage",
         "total_cm2_margins",
         "marketplace_fees_per_unit",
         "cost_of_ads_per_unit",
@@ -2406,6 +2409,9 @@ def aggregate_monthly_sku_rows(rows):
             inventory_charges_and_reimbursement
         )
         row["promotional_rebates_percentage"] = promotional_rebates_percentage
+        # The monthly percentages were discarded above; use the summed fees
+        # and net sales for every quarter/year SKU and its backend Total row.
+        set_amazon_fee_percentage(row)
 
         row["_is_total_row"] = is_total_row
 
@@ -2723,6 +2729,8 @@ def _has_cm2_data(rows):
 
 
 def _apply_promotions_placement(rows, placement):
+    from app.utils.amazon_fee_metrics import set_amazon_fee_percentage
+
     for row in rows:
         promotion = safe_float(row.get("promotional_rebates"))
         adjustment = abs(promotion)
@@ -2747,6 +2755,8 @@ def _apply_promotions_placement(rows, placement):
         )
 
         row["net_sales"] = round(net_sales, 2)
+        if placement != "in_net_sales" or row.get("amazon_fee_percentage") is None:
+            set_amazon_fee_percentage(row)
         row["profit"] = round(profit, 2)
         row["asp"] = round(net_sales / quantity, 2) if quantity else 0
         row["profit_percentage"] = round(profit / net_sales * 100, 2) if net_sales else 0
@@ -2819,7 +2829,12 @@ def _apply_promotions_placement(rows, placement):
 
 
 def _apply_amazon_fees_placement(rows, placement):
+    from app.utils.amazon_fee_metrics import set_amazon_fee_percentage
+
     if placement != "in_net_sales":
+        for row in rows:
+            if row.get("amazon_fee_percentage") is None:
+                set_amazon_fee_percentage(row)
         return rows
 
     for row in rows:
@@ -2834,6 +2849,7 @@ def _apply_amazon_fees_placement(rows, placement):
         profit = safe_float(row.get("profit"))
 
         row["net_sales"] = round(net_sales, 2)
+        set_amazon_fee_percentage(row)
         row["net_sales_per_unit"] = round(net_sales / quantity, 2) if quantity else 0
         row["asp"] = row["net_sales_per_unit"]
         row["acos"] = round(safe_float(row.get("ads_spend")) / net_sales * 100, 2) if net_sales else 0

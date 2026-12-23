@@ -2554,6 +2554,7 @@ def formula_update():
             "gb": "uk",
             "united states": "us",
             "usa": "us",
+            "canada": "ca",
         }
 
         return aliases.get(value, value)
@@ -2646,21 +2647,6 @@ def formula_update():
             list(month_names.values()).index(row["month"]),
         )
     )
-
-    if not months_to_process:
-        return jsonify({
-            "success": False,
-            "error": "No existing source tables found",
-            "expected_table_format": (
-                "user_{user_id}_{country}_{month}{year}_data"
-            ),
-            "filters": {
-                "user_id": requested_user_id,
-                "country": requested_country or None,
-                "year": requested_year,
-                "month": requested_month,
-            },
-        }), 404
 
     # =========================================================
     # 5. Process monthly tables first
@@ -3047,6 +3033,37 @@ def formula_update():
                 "error": str(exc),
             })
 
+    # Backfill existing SKU reports after all formula rebuilds. This also covers
+    # Live and historic country reports without a supported raw-source rebuild.
+    from app.utils.amazon_fee_metrics import backfill_amazon_fee_percentages
+
+    try:
+        fee_percentage_results = backfill_amazon_fee_percentages(
+            engine, active_user_ids, country=requested_country,
+            year=requested_year, month=requested_month,
+        )
+    except Exception as exc:
+        fee_percentage_results = {
+            "attempted": 0, "success_count": 0, "failed_count": 1,
+            "results": [{"success": False, "error": str(exc)}],
+        }
+
+    if (not months_to_process and not fee_percentage_results["attempted"]
+            and not fee_percentage_results["failed_count"]):
+        return jsonify({
+            "success": False,
+            "error": "No existing source tables found",
+            "expected_table_format": (
+                "user_{user_id}_{country}_{month}{year}_data"
+            ),
+            "filters": {
+                "user_id": requested_user_id,
+                "country": requested_country or None,
+                "year": requested_year,
+                "month": requested_month,
+            },
+        }), 404
+
     # =========================================================
     # 10. Response
     # =========================================================
@@ -3058,13 +3075,15 @@ def formula_update():
         + global_monthly_failed
         + global_quarterly_failed
         + global_yearly_failed
+        + fee_percentage_results["failed_count"]
     )
 
     return jsonify({
         "success": total_failed == 0,
         "message": (
             "Formula update and monthly ads aggregation completed using "
-            "existing database tables. Amazon APIs were not called."
+            "existing database tables, including Amazon fee percentage backfill. "
+            "Amazon APIs were not called."
         ),
         "amazon_fetch_performed": False,
         "ads_aggregation_performed": bool(successful_periods),
@@ -3078,6 +3097,7 @@ def formula_update():
             "month": requested_month,
         },
         "source_tables_found": len(months_to_process),
+        "amazon_fee_percentage": fee_percentage_results,
         "monthly": {
             "attempted": len(months_to_process),
             "success_count": monthly_success_count,

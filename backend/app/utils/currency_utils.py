@@ -4,6 +4,7 @@ from config import Config
 SECRET_KEY = Config.SECRET_KEY
 import os
 import pandas as pd
+from app.utils.amazon_fee_metrics import with_amazon_fee_percentage
 import numpy as np
 import re
 from datetime import date
@@ -191,7 +192,7 @@ def _build_global_skuwise_table(user_id, output_table, source_tables, conn):
         "sku", "product_name", "quantity", "return_quantity", "total_quantity",
         "asp", "gross_sales", "refund_sales", "tex_and_credits", "net_sales",
         "promotional_rebates", "promotional_rebates_percentage",
-        "cost_of_unit_sold", "selling_fees", "fba_fees", "amazon_fee",
+        "cost_of_unit_sold", "selling_fees", "fba_fees", "amazon_fee", "amazon_fee_percentage",
         "net_taxes", "net_credits", "misc_transaction",
         "other_transaction_fees", "other_adjustment", "profit", "unit_wise_profitability",
         "profit_percentage", "visible_ads", "dealsvouchar_ads",
@@ -238,7 +239,7 @@ def _build_global_skuwise_table(user_id, output_table, source_tables, conn):
     ]
 
     percentage_cols = [
-        "promotional_rebates_percentage", "unit_wise_profitability",
+        "promotional_rebates_percentage", "amazon_fee_percentage", "unit_wise_profitability",
         "profit_percentage", "total_cm2_margins", "cm2_profit_percentage", "acos",
         "tacos_total_advertising_cost_of_sale",
         "rembursment_vs_cm2_margins", "reimbursement_vs_sales",
@@ -702,7 +703,7 @@ def _build_global_skuwise_table(user_id, output_table, source_tables, conn):
         if col not in global_df.columns:
             global_df[col] = 0
 
-    global_df = global_df[final_columns]
+    global_df = with_amazon_fee_percentage(global_df)[final_columns]
 
     conn.execute(text(f'DROP TABLE IF EXISTS "{output_table}"'))
 
@@ -725,6 +726,7 @@ def _build_global_skuwise_table(user_id, output_table, source_tables, conn):
             selling_fees DOUBLE PRECISION,
             fba_fees DOUBLE PRECISION,
             amazon_fee DOUBLE PRECISION,
+            amazon_fee_percentage DOUBLE PRECISION,
             net_taxes DOUBLE PRECISION,
             net_credits DOUBLE PRECISION,
             misc_transaction DOUBLE PRECISION,

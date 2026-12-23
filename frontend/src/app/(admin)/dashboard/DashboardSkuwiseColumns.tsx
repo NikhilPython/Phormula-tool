@@ -83,6 +83,7 @@ export function buildSkuwiseTableColumns(
                     label: isUsSkuLayout ? "Total Fees" : "Total",
                     align: "center" as const,
                 },
+                { key: "amazon_fee_percentage", label: "%", align: "center" as const },
             ],
         },
 
