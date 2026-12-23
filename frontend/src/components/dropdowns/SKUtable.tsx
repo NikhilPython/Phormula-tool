@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { calculateTacos } from "@/lib/dashboard/format";
 import * as XLSX from "xlsx";
 // import { jwtDecode } from "jwt-decode";
 import SkuMultiCountryUpload from "../ui/modal/SkuMultiCountryUpload";
@@ -1251,10 +1252,14 @@ const SKUtable: React.FC<SKUtableProps> = ({
   };
 
   const getAcosPercentage = (row: Partial<TableRow>) => {
-    // Month-wise monthly rows use the backend TACoS field.
-    // Keep the Month-wise Total row and all Product-wise rows unchanged.
+    // Month-wise product rows use the backend TACoS field.
+    // Total rows derive TACoS from the same ad cost and net sales values.
     if (isMonthWiseView && !isTotalLikeRow(row as TableRow)) {
       return toNumber((row as any).tacos_total_advertising_cost_of_sale);
+    }
+
+    if (isTotalLikeRow(row as TableRow)) {
+      return calculateTacos(row as Record<string, unknown>);
     }
 
     const backendValue = toNumber((row as any).acos);
@@ -1294,12 +1299,14 @@ const SKUtable: React.FC<SKUtableProps> = ({
         : null) ??
       ((tableData.find(isTotalLikeRow) as Record<string, unknown> | undefined) ?? null);
 
-    const backendTacos = getOptionalNumber(backendTotalRow, [
+    if (backendTotalRow && toNumber(backendTotalRow.net_sales)) {
+      return calculateTacos(backendTotalRow);
+    }
+    return getOptionalNumber(backendTotalRow, [
       "tacos_total_advertising_cost_of_sale",
       "tacos",
       "tacos_pct",
-    ]);
-    return backendTacos ?? 0;
+    ]) ?? 0;
   }, [
     rawTotalRow,
     tableData,

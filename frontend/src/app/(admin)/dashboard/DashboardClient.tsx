@@ -27,6 +27,8 @@ import {
     fmtInt,
     toNumberSafe,
     calculateAmazonFeesPercentage,
+    calculateTacos,
+    calculateTotalAdvertisingCost,
 } from "@/lib/dashboard/format";
 import type { RegionKey, RegionMetrics } from "@/lib/dashboard/types";
 import { useGetUserDataQuery } from "@/lib/api/profileApi";
@@ -7078,10 +7080,10 @@ export default function DashboardPage() {
             const total = findSkuwiseTotalRow(rows) ?? {};
             const units = toNumber(total.total_quantity ?? total.net_quantity ?? total.quantity);
             const netSales = toNumber(total.net_sales);
-            const ads = toNumber(total.total_advertising_cost ?? total.advertising_total_final ?? total.total_ads ?? total.advertising_fees ?? total.ads_spend);
+            const ads = calculateTotalAdvertisingCost(total);
             const cm2 = toNumber(total.total_cm2_profit ?? total.cm2_profit);
             const promotions = toNumber(total.promotional_rebates);
-            const tacos = toNumber(total.tacos_total_advertising_cost_of_sale ?? total.tacos ?? total.acos);
+            const tacos = calculateTacos(total);
             return {
                 units: { value: units },
                 asp: { value: toNumber(total.asp) },
@@ -9723,8 +9725,10 @@ export default function DashboardPage() {
         if (pnlMarketplace) return toNumber(marketplaceCardMetrics.tacos?.current);
 
         if (comparisonPeriod === "last30") {
-            const rowTacos = last30CurrentSkuTotal?.tacos_total_advertising_cost_of_sale;
-            if (rowTacos != null) return toNumber(rowTacos);
+            if (last30CurrentSkuTotal) {
+                const netSales = toNumber(last30CurrentSkuTotal.net_sales);
+                if (netSales) return calculateTacos(last30CurrentSkuTotal);
+            }
             const totalsTacos = liveBiPayload?.last30_totals?.tacos_total_advertising_cost_of_sale;
             if (totalsTacos != null) return toNumber(totalsTacos);
             if (biAlignedTotals?.total_current_tacos != null) return toNumber(biAlignedTotals.total_current_tacos);
@@ -10246,7 +10250,9 @@ export default function DashboardPage() {
         : biSelectedRangeTotals
             ? biSelectedRangeTotals.current.tacos
         : comparisonPeriod === "last30"
-            ? toNumber(last30CurrentSkuTotal?.tacos_total_advertising_cost_of_sale ?? biAlignedTotals?.total_current_tacos)
+            ? last30CurrentSkuTotal
+                ? calculateTacos(last30CurrentSkuTotal)
+                : toNumber(biAlignedTotals?.total_current_tacos)
             : dashboardPromotionsPlacement.stage === "in_ads_spend" &&
                 grandTotalRowRaw?.tacos_total_advertising_cost_of_sale != null
             ? toNumber(grandTotalRowRaw.tacos_total_advertising_cost_of_sale)
@@ -10265,7 +10271,7 @@ export default function DashboardPage() {
         : biSelectedRangeTotals
             ? biSelectedRangeTotals.previous.tacos
         : comparisonPeriod === "last30" && last30PreviousSkuTotal
-            ? toNumber(last30PreviousSkuTotal.tacos_total_advertising_cost_of_sale)
+            ? calculateTacos(last30PreviousSkuTotal)
         : hasSelectedPeriodBiData
             ? toNumber(biAlignedTotals?.total_previous_tacos)
             : toNumber(backendDashboardMetric("tacos").previous);
