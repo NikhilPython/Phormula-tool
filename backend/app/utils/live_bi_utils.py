@@ -2348,7 +2348,7 @@ def fetch_last_30_days_current_data(
             "cogs", "amazon_fees", "tax_and_credits", "previous_net_reimbursement",
             "net_taxes", "net_credits", "other_transactions",
             "brand_spend", "dealsvouchar_ads", "placement_fee", "customs_fee",
-            "short_term_storage_fee", "long_term_storage_fee", "shipment_fees",
+            "short_term_storage_fee", "long_term_storage_fee", "awd_storage_fee", "shipment_fees",
             "debt_payment", "disbursement",
         )
         totals = {

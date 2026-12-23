@@ -27,6 +27,9 @@ def aggregate_us_monthly_reports(reports):
         if report.empty:
             raise ValueError("A monthly report is empty; rebuild it before aggregation")
         frame = report.copy()
+        # Historical months before AWD support have no column. Preserve a stable schema.
+        if "awd_storage_fee" not in frame.columns:
+            frame["awd_storage_fee"] = 0.0
         frame["sku"] = frame["sku"].fillna("").astype(str).str.strip()
         total_mask = frame["sku"].str.upper().isin({"TOTAL", "TOTALS", "GRAND_TOTAL", "GRAND TOTAL"})
         if total_mask.sum() != 1:

@@ -82,6 +82,7 @@ export type MonthlySkuwiseRow = {
     platformfeenew?: number;
     short_term_storage_fee?: number;
     long_term_storage_fee?: number;
+    awd_storage_fee?: number;
     fba_disposal?: number;
 
     previous_net_sales?: number;
@@ -509,6 +510,7 @@ export type PlSummaryTotals = {
     // Inventory Storage Fees breakup
     short_term_storage_fee: number;
     long_term_storage_fee: number;
+    awd_storage_fee: number;
     fba_disposal: number;
 
     misc_transaction: number;

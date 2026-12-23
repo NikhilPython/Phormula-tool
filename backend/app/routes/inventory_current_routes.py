@@ -586,7 +586,7 @@ def attach_historical_storage_cost(rows, user_id, country_key, month_name, year)
         return rows
 
     available = {col["name"] for col in inspector.get_columns(table_name, schema="public")}
-    storage_columns = ("storage_fee", "short_term_storage_fee", "long_term_storage_fee")
+    storage_columns = ("storage_fee", "short_term_storage_fee", "long_term_storage_fee", "awd_storage_fee")
     if not available.intersection(storage_columns):
         return rows
     selected = [name for name in ("sku", "product_name", *storage_columns) if name in available]
@@ -610,6 +610,7 @@ def attach_historical_storage_cost(rows, user_id, country_key, month_name, year)
             if combined_cost not in (None, "")
             else abs(to_number(record.get("short_term_storage_fee")))
             + abs(to_number(record.get("long_term_storage_fee")))
+            + abs(to_number(record.get("awd_storage_fee")))
         )
         if sku.lower() in {"total", "grand_total", "grand total"} or product in {"total", "grand total"}:
             recorded_total = cost
@@ -642,7 +643,7 @@ def fetch_month_storage_cost_for_period(user_id, country_key, month_name, year, 
     ) if is_safe_identifier(name) and name in existing_tables), None)
     if table:
         columns = {c["name"] for c in inspector.get_columns(table, schema="public")}
-        fee_cols = ("storage_fee", "short_term_storage_fee", "long_term_storage_fee")
+        fee_cols = ("storage_fee", "short_term_storage_fee", "long_term_storage_fee", "awd_storage_fee")
         if "sku" in columns and any(c in columns for c in fee_cols):
             selected = [c for c in ("sku", "product_name", *fee_cols) if c in columns]
             statement = text('SELECT ' + ', '.join('"' + c + '"' for c in selected)
@@ -658,7 +659,8 @@ def fetch_month_storage_cost_for_period(user_id, country_key, month_name, year, 
                     combined = record.get("storage_fee")
                     cost = (to_number(combined) if combined not in (None, "") else
                             abs(to_number(record.get("short_term_storage_fee"))) +
-                            abs(to_number(record.get("long_term_storage_fee"))))
+                            abs(to_number(record.get("long_term_storage_fee"))) +
+                            abs(to_number(record.get("awd_storage_fee"))))
                     if sku in ("TOTAL", "GRAND TOTAL", "GRAND_TOTAL") or product.lower() in ("total", "grand total"):
                         total_row_cost = cost
                     elif sku:

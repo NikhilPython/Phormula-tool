@@ -1904,7 +1904,7 @@ def monthly_sp_sd_to_db(
                     if country in ("UK", "GB") and "storage_fee" not in skuwise_columns:
                         storage_components = [
                             f"ABS(COALESCE(s.{column}, 0.0))"
-                            for column in ("short_term_storage_fee", "long_term_storage_fee")
+                            for column in ("short_term_storage_fee", "long_term_storage_fee", "awd_storage_fee")
                             if column in skuwise_columns
                         ]
                         total_storage_expr = (

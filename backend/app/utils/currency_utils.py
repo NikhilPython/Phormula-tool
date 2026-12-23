@@ -199,7 +199,7 @@ def _build_global_skuwise_table(user_id, output_table, source_tables, conn):
         "brand_spend", "advertising_fees", "total_ads",
         "advertising_total", "advertising_total_final", "lost_total", "platformfeenew", "platform_management_fees",
         "platform_fee", "platform_fee_inventory_storage",
-        "short_term_storage_fee", "long_term_storage_fee", "storage_fee",
+        "short_term_storage_fee", "long_term_storage_fee", "awd_storage_fee", "storage_fee",
         "fba_disposal", "placement_fee", "customs_fee",
         "shipping_charges", "shipment_fees", "cm2_profit", "total_cm2_profit",
         "total_cm2_margins", "cm2_profit_percentage", "acos",
@@ -221,7 +221,7 @@ def _build_global_skuwise_table(user_id, output_table, source_tables, conn):
         "brand_spend", "advertising_fees", "total_ads",
         "advertising_total", "advertising_total_final", "lost_total", "platformfeenew", "platform_management_fees",
         "platform_fee", "platform_fee_inventory_storage",
-        "short_term_storage_fee", "long_term_storage_fee", "storage_fee",
+        "short_term_storage_fee", "long_term_storage_fee", "awd_storage_fee", "storage_fee",
         "fba_disposal", "placement_fee", "customs_fee",
         "shipping_charges", "cm2_profit", "total_cm2_profit", "debt_payment", "disbursement",
         "current_net_reimbursement",
@@ -378,13 +378,14 @@ def _build_global_skuwise_table(user_id, output_table, source_tables, conn):
                 for col in money_cols:
                     df[col] = df[col] * rate
 
-            # Global storage fee must always be the sum of its two storage components.
+            # Global storage fee must always be the sum of its three storage components.
             # Do this after UK currency conversion so both UK and US values are in the
             # same currency before aggregation. This also fixes legacy source TOTAL rows
             # where storage_fee may contain a stale/incorrect independently-calculated value.
             df["storage_fee"] = (
                 pd.to_numeric(df["short_term_storage_fee"], errors="coerce").fillna(0)
                 + pd.to_numeric(df["long_term_storage_fee"], errors="coerce").fillna(0)
+                + pd.to_numeric(df["awd_storage_fee"], errors="coerce").fillna(0)
             )
 
             # Capture each country's platform management fee AFTER UK GBP->USD conversion.
@@ -566,10 +567,11 @@ def _build_global_skuwise_table(user_id, output_table, source_tables, conn):
         total_row["platform_management_fees"] = float(sum(platform_management_fee_totals))
 
     # Never trust an independently stored source storage_fee for GLOBAL totals.
-    # Rebuild it from short-term + long-term storage fee components.
+    # Rebuild it from short-term + long-term + AWD storage fee components.
     total_row["storage_fee"] = (
         float(total_row.get("short_term_storage_fee", 0) or 0)
         + float(total_row.get("long_term_storage_fee", 0) or 0)
+        + float(total_row.get("awd_storage_fee", 0) or 0)
     )
 
     # FIX: global TOTAL net reimbursement should be net,
@@ -749,6 +751,7 @@ def _build_global_skuwise_table(user_id, output_table, source_tables, conn):
             platform_fee_inventory_storage DOUBLE PRECISION,
             short_term_storage_fee DOUBLE PRECISION,
             long_term_storage_fee DOUBLE PRECISION,
+            awd_storage_fee DOUBLE PRECISION,
             storage_fee DOUBLE PRECISION,
             fba_disposal DOUBLE PRECISION,
             placement_fee DOUBLE PRECISION,

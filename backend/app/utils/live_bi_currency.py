@@ -59,6 +59,7 @@ UK_SKU_MONEY_COLUMNS = (
     "shipping_credits_tax",
     "short_term_storage_fee",
     "long_term_storage_fee",
+    "awd_storage_fee",
     "storage_fee",
     "selling_fees",
     "fba_fees",

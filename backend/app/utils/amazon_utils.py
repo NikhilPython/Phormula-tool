@@ -426,6 +426,7 @@ _DUPLICATE_PRONE_ACCOUNT_FEE_KEYWORDS = (
     "awdtransportationfee",
     "fbastoragebilling",
     "fbalongtermstoragebilling",
+    "starstoragebilling",
     "fbastoragefeeadjustment",
     "storagereservationbilling",
     "eprfeechargeback",
@@ -3178,6 +3179,7 @@ def _extract_other_component_totals_from_transactions(df: pd.DataFrame) -> dict[
             "storage_fee": 0.0,
             "short_term_storage_fee": 0.0,
             "long_term_storage_fee": 0.0,
+            "awd_storage_fee": 0.0,
             "shipping_charges": 0.0,
             "shipment_fees": 0.0,
             "placement_fee": 0.0,
@@ -3249,6 +3251,7 @@ def _extract_other_component_totals_from_transactions(df: pd.DataFrame) -> dict[
         "FBADisposal",
         "FBAStorageBilling",
         "FBALongTermStorageBilling",
+        "STARStorageBilling",
         "INCORRECT_FEES_NON_ITEMIZED",
         "StorageReservationBilling",
     ])
@@ -3309,6 +3312,7 @@ def _extract_other_component_totals_from_transactions(df: pd.DataFrame) -> dict[
         "FBADisposal",
         "FBAStorageBilling",
         "FBALongTermStorageBilling",
+        "STARStorageBilling",
         "INCORRECT_FEES_NON_ITEMIZED",
         "StorageReservationBilling",
         "FBAStorageFeeAdjustment",
@@ -3336,6 +3340,7 @@ def _extract_other_component_totals_from_transactions(df: pd.DataFrame) -> dict[
 
     misc_mask = (
         ~desc_key.isin(exclude_desc_keys)
+        & ~desc_key.str.contains("starstoragebilling", case=False, regex=False, na=False)
         & ~type_key.isin(exclude_type_keys)
         & (work["sku"] != "")
         & (work["sku"] != "0")
@@ -3345,6 +3350,7 @@ def _extract_other_component_totals_from_transactions(df: pd.DataFrame) -> dict[
 
     unassigned_misc_mask = (
         ~desc_key.isin(exclude_desc_keys)
+        & ~desc_key.str.contains("starstoragebilling", case=False, regex=False, na=False)
         & ~type_key.isin(exclude_type_keys)
         & ~misc_mask
     )
@@ -3353,12 +3359,17 @@ def _extract_other_component_totals_from_transactions(df: pd.DataFrame) -> dict[
         "storage_fee": (
             abs(sum_total_where_desc_contains(["FBAStorageBilling"]))
             + abs(sum_total_where_desc_contains(["FBALongTermStorageBilling"]))
+            + abs(sum_total_where_desc_contains(["STARStorageBilling"]))
         ),
         "short_term_storage_fee": abs(
             sum_total_where_desc_contains(["FBAStorageBilling"])
         ),
         "long_term_storage_fee": abs(
             sum_total_where_desc_contains(["FBALongTermStorageBilling"])
+        ),
+
+        "awd_storage_fee": abs(
+            sum_total_where_desc_contains(["STARStorageBilling"])
         ),
         "shipping_charges": (
             abs(sum_total_where_desc_contains(["FBAInboundConvenience", "AWDProcessingFee"]))
@@ -3456,6 +3467,10 @@ def fetch_previous_period_data(user_id, country, prev_start: date, prev_end: dat
                 "misc_transaction": 0.0,
                 "lost_total": 0.0,
                 "platform_fee_inventory_storage": 0.0,
+                "storage_fee": 0.0,
+                "short_term_storage_fee": 0.0,
+                "long_term_storage_fee": 0.0,
+                "awd_storage_fee": 0.0,
                 "platformfeenew": 0.0,
                 "advertising_fees": 0.0,
                 "cm2_profit": 0.0,
@@ -3637,7 +3652,7 @@ def previous_period_metrics_from_df(df: pd.DataFrame, country: str, *, sku_metri
             for key in (
                 "storage_fee", "shipping_charges", "platform_management_fees",
                 "fba_disposal", "other_adjustment",
-                "short_term_storage_fee", "long_term_storage_fee", "shipment_fees",
+                "short_term_storage_fee", "long_term_storage_fee", "awd_storage_fee", "shipment_fees",
                 "placement_fee", "customs_fee", "dealsvouchar_ads",
             )
         },
