@@ -1213,8 +1213,14 @@ export default function DashboardProductwisePnlSection({
         getSummaryNumber(["long_term_storage_fee", "long_term_storage"]) ??
 
         nonZeroOrNull(plSummaryTotals?.long_term_storage_fee);
+    const awdStorage =
 
-    const storageFees = getSummaryNumber(["storage_fee"]);
+        getSummaryNumber(["awd_storage_fee"]) ??
+
+        nonZeroOrNull(plSummaryTotals?.awd_storage_fee);
+
+    const storageFees = getSummaryNumber(["storage_fee"]) ??
+        ((shortTermStorage ?? 0) + (longTermStorage ?? 0) + (awdStorage ?? 0));
 
 
 
@@ -1425,6 +1431,15 @@ export default function DashboardProductwisePnlSection({
                         label: <>Long Term Storage <strong className="text-[#ff5c5c]">(-)</strong></>,
 
                         midValue: formatSummaryValueOrDash(longTermStorage, "long_term_storage_fee"),
+
+                    },
+                    {
+
+                        id: "awd_storage_fee",
+
+                        label: <>AWD Storage <strong className="text-[#ff5c5c]">(-)</strong></>,
+
+                        midValue: formatSummaryValueOrDash(awdStorage, "awd_storage_fee"),
 
                     },
 
@@ -1867,6 +1882,21 @@ export default function DashboardProductwisePnlSection({
                             plSummaryTotals.long_term_storage_fee,
 
                             "long_term_storage_fee"
+
+                        ),
+
+                    },
+                    {
+
+                        id: "awd_storage_fee",
+
+                        label: <>AWD Storage <strong className="text-[#ff5c5c]">(-)</strong></>,
+
+                        midValue: formatSummaryValue(
+
+                            plSummaryTotals.awd_storage_fee,
+
+                            "awd_storage_fee"
 
                         ),
 

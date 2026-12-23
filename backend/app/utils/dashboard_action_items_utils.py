@@ -1588,8 +1588,9 @@ def _read_monthly_charge_totals(source: dict[str, Any]) -> dict[str, float]:
         if value is None and key == "storage-fees":
             short_term = _reported_number(source, "short_term_storage_fee")
             long_term = _reported_number(source, "long_term_storage_fee")
-            if short_term is not None or long_term is not None:
-                value = (short_term or 0) + (long_term or 0)
+            awd = _reported_number(source, "awd_storage_fee")
+            if any(component is not None for component in (short_term, long_term, awd)):
+                value = (short_term or 0) + (long_term or 0) + (awd or 0)
         if value is None and key == "inventory-charges":
             disposal = _reported_number(source, "fba_disposal")
             if disposal is not None:

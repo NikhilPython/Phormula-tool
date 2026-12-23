@@ -1963,6 +1963,11 @@ def get_current_global_data_for_live_bi(user_id: int, persist: bool = True):
         + gt_money_total(us_gt, "long_term_storage_fee", 1)
     )
 
+    global_awd_storage_fee = (
+        gt_money_total(uk_gt, "awd_storage_fee", uk_to_usd_rate)
+        + gt_money_total(us_gt, "awd_storage_fee", 1)
+    )
+
     global_storage_fee = (
         gt_money_total(uk_gt, "storage_fee", uk_to_usd_rate)
         + gt_money_total(us_gt, "storage_fee", 1)
@@ -2543,6 +2548,7 @@ def get_current_global_data_for_live_bi(user_id: int, persist: bool = True):
     total_row["platform_fee_inventory_storage"] = round(global_platform_fee_inventory_storage, 2)
     total_row["short_term_storage_fee"] = round(global_short_term_storage_fee, 2)
     total_row["long_term_storage_fee"] = round(global_long_term_storage_fee, 2)
+    total_row["awd_storage_fee"] = round(global_awd_storage_fee, 2)
     total_row["storage_fee"] = round(global_storage_fee, 2)
     total_row["platform_management_fees"] = round(global_platform_management_fees, 2)
     total_row["placement_fee"] = round(global_placement_fee, 2)
@@ -2681,6 +2687,7 @@ def get_current_global_data_for_live_bi(user_id: int, persist: bool = True):
         "platform_fee_inventory_storage": round(float(total_row.get("platform_fee_inventory_storage", 0.0) or 0.0), 2),
         "short_term_storage_fee": round(float(total_row.get("short_term_storage_fee", 0.0) or 0.0), 2),
         "long_term_storage_fee": round(float(total_row.get("long_term_storage_fee", 0.0) or 0.0), 2),
+        "awd_storage_fee": round(float(total_row.get("awd_storage_fee", 0.0) or 0.0), 2),
         "storage_fee": round(float(total_row.get("storage_fee", 0.0) or 0.0), 2),
         "platform_management_fees": round(float(total_row.get("platform_management_fees", 0.0) or 0.0), 2),
         "placement_fee": round(float(total_row.get("placement_fee", 0.0) or 0.0), 2),
@@ -3321,6 +3328,7 @@ def finances_mtd_transactions():
     platform_fee_inventory_storage_total = 0.0
     short_term_storage_fee_total = 0.0
     long_term_storage_fee_total = 0.0
+    awd_storage_fee_total = 0.0
     storage_fee_total = 0.0
     platform_management_fees_total = 0.0
     placement_fee_total = 0.0
@@ -3330,6 +3338,7 @@ def finances_mtd_transactions():
     dealsvouchar_ads_total = 0.0
     short_term_storage_fee_df = pd.DataFrame(columns=["sku", "short_term_storage_fee"])
     long_term_storage_fee_df = pd.DataFrame(columns=["sku", "long_term_storage_fee"])
+    awd_storage_fee_df = pd.DataFrame(columns=["sku", "awd_storage_fee"])
     platform_management_fees_df = pd.DataFrame(columns=["sku", "platform_management_fees"])
     placement_fee_df = pd.DataFrame(columns=["sku", "placement_fee"])
     customs_fee_df = pd.DataFrame(columns=["sku", "customs_fee"])
@@ -3365,6 +3374,7 @@ def finances_mtd_transactions():
             "awdtransportationfee",
             "fbastoragebilling",
             "fbalongtermstoragebilling",
+            "starstoragebilling",
             "fbastoragefeeadjustment",
             "storagereservationbilling",
         )
@@ -3458,6 +3468,7 @@ def finances_mtd_transactions():
                 "FBADisposal",
                 "FBAStorageBilling",
                 "FBALongTermStorageBilling",
+                "STARStorageBilling",
                 "INCORRECT_FEES_NON_ITEMIZED",
                 "StorageReservationBilling",
             ]
@@ -3469,7 +3480,11 @@ def finances_mtd_transactions():
         long_term_storage_fee_total = abs(sum_total_where_desc_contains([
             "FBALongTermStorageBilling"
         ]))
-        storage_fee_total = short_term_storage_fee_total + long_term_storage_fee_total
+
+        awd_storage_fee_total = abs(sum_total_where_desc_contains([
+            "STARStorageBilling"
+        ]))
+        storage_fee_total = short_term_storage_fee_total + long_term_storage_fee_total + awd_storage_fee_total
 
         platform_management_fees_total = abs(sum_total_where_desc_contains([
             "PaidServicesCharge",
@@ -3511,6 +3526,11 @@ def finances_mtd_transactions():
         long_term_storage_fee_df = sku_sum_total_where_desc_contains(
             ["FBALongTermStorageBilling"],
             "long_term_storage_fee"
+        )
+
+        awd_storage_fee_df = sku_sum_total_where_desc_contains(
+            ["STARStorageBilling"],
+            "awd_storage_fee"
         )
 
         platform_management_fees_df = sku_sum_total_where_desc_contains(
@@ -3630,6 +3650,7 @@ def finances_mtd_transactions():
             "FBADisposal",
             "FBAStorageBilling",
             "FBALongTermStorageBilling",
+            "STARStorageBilling",
             "INCORRECT_FEES_NON_ITEMIZED",
             "StorageReservationBilling",
             "FBAStorageFeeAdjustment",
@@ -3666,6 +3687,7 @@ def finances_mtd_transactions():
 
         leftout_mask = (
             ~df_all["desc_key"].isin(exclude_desc_keys)
+            & ~df_all["desc_key"].str.contains("starstoragebilling", case=False, regex=False, na=False)
             & ~df_all["type_key"].isin(exclude_type_keys)
         )
 
@@ -3759,6 +3781,7 @@ def finances_mtd_transactions():
         "platform_fee_inventory_storage": round(float(platform_fee_inventory_storage_total or 0.0), 2),
         "short_term_storage_fee": round(float(short_term_storage_fee_total or 0.0), 2),
         "long_term_storage_fee": round(float(long_term_storage_fee_total or 0.0), 2),
+        "awd_storage_fee": round(float(awd_storage_fee_total or 0.0), 2),
         "storage_fee": round(float(storage_fee_total or 0.0), 2),
         "platform_management_fees": round(float(platform_management_fees_total or 0.0), 2),
         "placement_fee": round(float(placement_fee_total or 0.0), 2),
@@ -3953,6 +3976,7 @@ def finances_mtd_transactions():
         for fee_df in [
             short_term_storage_fee_df,
             long_term_storage_fee_df,
+            awd_storage_fee_df,
             platform_management_fees_df,
             placement_fee_df,
             customs_fee_df,
@@ -3964,7 +3988,7 @@ def finances_mtd_transactions():
                 df_sku = df_sku.merge(fee_df, on="sku", how="left")
 
         for col in [
-            "short_term_storage_fee", "long_term_storage_fee",
+            "short_term_storage_fee", "long_term_storage_fee", "awd_storage_fee",
             "platform_management_fees", "fba_disposal", "other_adjustment",
         ]:
             if col not in df_sku.columns:
@@ -3989,6 +4013,7 @@ def finances_mtd_transactions():
         df_sku["storage_fee"] = (
             df_sku["short_term_storage_fee"]
             + df_sku["long_term_storage_fee"]
+            + df_sku["awd_storage_fee"]
         )
         df_sku["shipping_charges"] = (
             df_sku["placement_fee"].abs()
@@ -4244,7 +4269,7 @@ def finances_mtd_transactions():
         df_sku["dealsvouchar_ads"] = 0.0
 
         for col in [
-            "short_term_storage_fee", "long_term_storage_fee",
+            "short_term_storage_fee", "long_term_storage_fee", "awd_storage_fee",
             "platform_management_fees", "fba_disposal", "other_adjustment",
         ]:
             if col not in df_sku.columns:
@@ -4260,7 +4285,7 @@ def finances_mtd_transactions():
             df_sku["shipment_fees"] = 0.0
         df_sku["shipment_fees"] = pd.to_numeric(df_sku["shipment_fees"], errors="coerce").fillna(0.0).abs()
 
-        df_sku["storage_fee"] = df_sku["short_term_storage_fee"] + df_sku["long_term_storage_fee"]
+        df_sku["storage_fee"] = df_sku["short_term_storage_fee"] + df_sku["long_term_storage_fee"] + df_sku["awd_storage_fee"]
         df_sku["shipping_charges"] = (
             df_sku["placement_fee"].abs()
             + df_sku["customs_fee"].abs()
@@ -4506,6 +4531,7 @@ def finances_mtd_transactions():
         total_row["platform_fee_inventory_storage"] = round(float(platform_fee_inventory_storage_total or 0.0), 2)
         total_row["short_term_storage_fee"] = round(float(short_term_storage_fee_total or 0.0), 2)
         total_row["long_term_storage_fee"] = round(float(long_term_storage_fee_total or 0.0), 2)
+        total_row["awd_storage_fee"] = round(float(awd_storage_fee_total or 0.0), 2)
         total_row["storage_fee"] = round(float(storage_fee_total or 0.0), 2)
         total_row["platform_management_fees"] = round(float(platform_management_fees_total or 0.0), 2)
         total_row["placement_fee"] = round(float(placement_fee_total or 0.0), 2)
@@ -4832,6 +4858,7 @@ def finances_mtd_transactions():
             "platform_fee",
             "short_term_storage_fee",
             "long_term_storage_fee",
+            "awd_storage_fee",
             "storage_fee",
             "platform_management_fees",
             "placement_fee",

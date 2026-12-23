@@ -542,6 +542,7 @@ def uk_platform_fee(
         "FBADisposal",
         "FBAStorageBilling",
         "FBALongTermStorageBilling",
+        "STARStorageBilling",
         "INCORRECT_FEES_NON_ITEMIZED",
         "StorageReservationBilling",
         "MISSING_FROM_INBOUND_CLAWBACK",
@@ -565,16 +566,29 @@ def uk_platform_fee(
 
     # Description-based component
     from_desc = pd.Series(0.0, index=w.index)
+    awd_mask = pd.Series(False, index=w.index)
     if desc_col in w.columns and amount_col in w.columns and desc_prefixes:
         desc = w[desc_col].astype(str)
         amt  = safe_num(w[amount_col])
 
-        # startswith accepts a tuple; keeping your case-sensitive behavior
+        # Preserve existing matching for other fees. AWD uses the same
+        # case-insensitive description matching as the storage breakdown.
         mask = desc.str.startswith(desc_prefixes, na=False)
+        if "STARStorageBilling" in desc_prefixes:
+            awd_mask = desc.str.contains("STARStorageBilling", case=False, regex=False, na=False)
+            mask = mask | awd_mask
         from_desc = amt.where(mask, 0.0).abs()
+        # Some account-level fees are repeated in the transaction feed.
+        if awd_mask.any():
+            dedupe_cols = [col for col in (
+                "date_time", "settlement_id", "type", "transaction_type", "order_id",
+                "sku", desc_col, "quantity", amount_col,
+            ) if col in w.columns]
+            duplicated = w.loc[awd_mask].duplicated(subset=dedupe_cols)
+            from_desc.loc[duplicated[duplicated].index] = 0.0
 
-    # Explicit column; keep index aligned even when the column is missing
-    from_col = num_series(w, explicit_col).abs()
+    # Do not count a separately populated platform_fees amount on AWD rows again.
+    from_col = num_series(w, explicit_col).abs().where(~awd_mask, 0.0)
 
     # Totals use ALL rows
     total = float((from_desc + from_col).sum())

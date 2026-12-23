@@ -412,7 +412,7 @@ def _enrich_skuwise_period_rows(
             "advertising_fees", "amazon_fees", "cogs", "customs_fee",
             "dealsvouchar_ads", "debt_payment", "disbursement", "fba_disposal",
             "fba_fees", "gross_sales", "net_sales", "profit", "gift_wrap_credits",
-            "giftwrap_credits_tax", "long_term_storage_fee",
+            "giftwrap_credits_tax", "long_term_storage_fee", "awd_storage_fee",
             "lost_total", "marketplace_facilitator_tax", "misc_transaction", "other",
             "other_transaction_fees", "other_transactions", "net_taxes", "net_credits",
             "other_adjustment", "placement_fee", "platform_fee", "platformfeenew",
@@ -7488,7 +7488,7 @@ def live_mtd_vs_previous(period_mode=None):
                     "other_adjustment", "other_transactions", "placement_fee",
                     "platform_fee", "platform_fee_inventory_storage",
                     "platform_management_fees", "platformfeenew",
-                    "short_term_storage_fee", "long_term_storage_fee",
+                    "short_term_storage_fee", "long_term_storage_fee", "awd_storage_fee",
                     "shipment_fees", "shipping_charges", "storage_fee",
                     "tax_and_credits",
                 )
@@ -8102,8 +8102,8 @@ def combine_previous_dashboard_totals(uk_totals, us_totals, uk_to_usd_rate):
         "cm2_profit", "promotional_rebates", "previous_net_reimbursement", "cogs",
         "amazon_fees", "tax_and_credits", "misc_transaction", "lost_total",
         "platform_fee_inventory_storage", "platformfeenew", "platform_fee_new",
-        "storage_fee", "shipping_charges", "platform_management_fees",
-        "fba_disposal", "other_adjustment",
+        "storage_fee", "short_term_storage_fee", "long_term_storage_fee", "awd_storage_fee",
+        "shipping_charges", "platform_management_fees", "fba_disposal", "other_adjustment",
     )
     quantity_fields = ("quantity", "return_quantity", "total_quantity")
 

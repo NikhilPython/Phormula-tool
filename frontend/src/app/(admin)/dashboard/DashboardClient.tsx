@@ -496,6 +496,7 @@ const ROUNDED_SUMMARY_KEYS = new Set<string>([
 
     "short_term_storage_fee",
     "long_term_storage_fee",
+    "awd_storage_fee",
     "fba_disposal",
     "placement_fees",
     "placement_fee",
@@ -587,6 +588,7 @@ function computePlSummaryTotalsFromSource(source: any): PlSummaryTotals {
 
         short_term_storage_fee: toNumber(source?.short_term_storage_fee),
         long_term_storage_fee: toNumber(source?.long_term_storage_fee),
+        awd_storage_fee: toNumber(source?.awd_storage_fee),
         fba_disposal: toNumber(source?.fba_disposal),
         inventory_charges_and_reimbursement: inventoryChargesAndReimbursement,
 
@@ -700,6 +702,7 @@ function computePlSummaryTotalsFromSkuwise(rows: any[]): PlSummaryTotals {
 
         short_term_storage_fee: toNumber(grand?.short_term_storage_fee),
         long_term_storage_fee: toNumber(grand?.long_term_storage_fee),
+        awd_storage_fee: toNumber(grand?.awd_storage_fee),
         fba_disposal: toNumber(grand?.fba_disposal),
 
         misc_transaction: toNumber(grand?.misc_transaction) || sumMiscTransaction,
@@ -781,6 +784,7 @@ function computePlSummaryTotals(
             storage_fees: has("storage_fee") ? value("storage_fee") : skuTotals.storage_fees,
             short_term_storage_fee: has("short_term_storage_fee") ? value("short_term_storage_fee") : skuTotals.short_term_storage_fee,
             long_term_storage_fee: has("long_term_storage_fee") ? value("long_term_storage_fee") : skuTotals.long_term_storage_fee,
+            awd_storage_fee: has("awd_storage_fee") ? value("awd_storage_fee") : skuTotals.awd_storage_fee,
             platform_management_fees: has("platform_management_fees") ? value("platform_management_fees") : skuTotals.platform_management_fees,
             other_adjustment: has("other_adjustment") ? value("other_adjustment") : skuTotals.other_adjustment,
             fba_disposal: has("fba_disposal") ? value("fba_disposal") : skuTotals.fba_disposal,
@@ -859,6 +863,9 @@ function computePlSummaryTotals(
         long_term_storage_fee: has("long_term_storage_fee")
             ? value("long_term_storage_fee")
             : skuTotals.long_term_storage_fee,
+        awd_storage_fee: has("awd_storage_fee")
+            ? value("awd_storage_fee")
+            : skuTotals.awd_storage_fee,
         platform_management_fees: has("platform_management_fees")
             ? value("platform_management_fees")
             : skuTotals.platform_management_fees,
@@ -7025,7 +7032,7 @@ export default function DashboardPage() {
             "platform_fee_inventory_storage", "lost_total", "other", "dealsvouchar_ads",
             "current_net_reimbursement", "debt_payment", "disbursement", "placement_fee",
             "placement_fees", "shipment_fees", "shipping_charges", "customs_fee", "customs_fees",
-            "storage_fee", "storage_fees", "short_term_storage_fee", "long_term_storage_fee",
+            "storage_fee", "storage_fees", "short_term_storage_fee", "long_term_storage_fee", "awd_storage_fee",
             "platform_management_fees", "other_adjustment", "fba_disposal",
         ];
         const convertRows = (rows: unknown) => Array.isArray(rows)
@@ -11475,6 +11482,12 @@ export default function DashboardPage() {
                 n(grandTotalRowDisplay?.long_term_storage_fee) ||
                 n((plSummaryTotals as any)?.long_term_storage_fee);
 
+            const awdStorageFee =
+                n(totalRow?.awd_storage_fee) ||
+                n(grandTotalRowRaw?.awd_storage_fee) ||
+                n(grandTotalRowDisplay?.awd_storage_fee) ||
+                n((plSummaryTotals as any)?.awd_storage_fee);
+
             const fbaDisposal =
                 n(totalRow?.fba_disposal) ||
                 n(grandTotalRowRaw?.fba_disposal) ||
@@ -11546,7 +11559,11 @@ export default function DashboardPage() {
             const exportLongTermStorage =
                 getOptionalExportNumber(["long_term_storage_fee", "long_term_storage"]) ??
                 exportNonZeroOrNull(longTermStorageFee);
-            const exportStorageFees = getOptionalExportNumber(["storage_fee"]);
+            const exportAwdStorage =
+                getOptionalExportNumber(["awd_storage_fee"]) ??
+                exportNonZeroOrNull(awdStorageFee);
+            const exportStorageFees = getOptionalExportNumber(["storage_fee"]) ??
+                ((exportShortTermStorage ?? 0) + (exportLongTermStorage ?? 0) + (exportAwdStorage ?? 0));
 
             const exportInventoryCharges =
                 getOptionalExportNumber([
@@ -11591,6 +11608,7 @@ export default function DashboardPage() {
                 { label: "Other Transactions", value: "" },
                 { label: "Short Term Storage Fee (-)", value: shortTermStorageFee, indent: 1 },
                 { label: "Long Term Storage Fee (-)", value: longTermStorageFee, indent: 1 },
+                { label: "AWD Storage (-)", value: awdStorageFee, indent: 1 },
                 { label: "FBA Disposal (-)", value: fbaDisposal, indent: 1 },
                 { label: "Reimbursement for lost Inventory (+)", value: lostInventory, indent: 1 },
                 {
@@ -11636,6 +11654,7 @@ export default function DashboardPage() {
                 { label: "Storage Fees (-)", value: summaryExportValue(exportStorageFees) },
                 { label: "Short Term Storage (-)", value: summaryExportValue(exportShortTermStorage), indent: 1 },
                 { label: "Long Term Storage (-)", value: summaryExportValue(exportLongTermStorage), indent: 1 },
+                { label: "AWD Storage (-)", value: summaryExportValue(exportAwdStorage), indent: 1 },
                 spacerSummaryRow(),
 
                 {

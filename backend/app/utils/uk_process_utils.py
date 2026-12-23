@@ -71,7 +71,7 @@ REPORT_COMPAT_COLUMNS = [
     "total_cm2_profit", "total_cm2_margins",
     "tacos_total_advertising_cost_of_sale", "reimbursement_vs_cm2_margins",
     "ads_conversion_rate", "ads_roas", "ads_acos",
-    "inventory_charges_and_reimbursement",
+    "inventory_charges_and_reimbursement", "storage_fee",
 ]
 
 def add_report_compat_columns(df: pd.DataFrame) -> pd.DataFrame:
@@ -141,6 +141,9 @@ def add_report_compat_columns(df: pd.DataFrame) -> pd.DataFrame:
         df["generated_at_utc"] = datetime.utcnow().isoformat()
     if "ad_type" not in df.columns:
         df["ad_type"] = ""
+    df["storage_fee"] = sum(numeric_series(col).abs() for col in (
+        "short_term_storage_fee", "long_term_storage_fee", "awd_storage_fee"
+    ))
     for col in REPORT_COMPAT_COLUMNS:
         if col not in df.columns:
             df[col] = "" if col in ("ad_type", "generated_at_utc") else 0.0
@@ -446,6 +449,11 @@ def ensure_storage_fee_columns(conn, table_name: str):
 
     conn.execute(text(f'''
         ALTER TABLE "{table_name}"
+        ADD COLUMN IF NOT EXISTS awd_storage_fee DOUBLE PRECISION DEFAULT 0
+    '''))
+
+    conn.execute(text(f'''
+        ALTER TABLE "{table_name}"
         ADD COLUMN IF NOT EXISTS fba_disposal DOUBLE PRECISION DEFAULT 0
     '''))
 
@@ -727,6 +735,7 @@ def process_skuwise_data(user_id, country, month, year):
             "FBA storage fee",
             "FBAStorageBilling",
             "FBALongTermStorageBilling",
+            "STARStorageBilling",
             "INCORRECT_FEES_NON_ITEMIZED",
             "StorageReservationBilling",
         ])
@@ -737,6 +746,10 @@ def process_skuwise_data(user_id, country, month, year):
 
         long_term_storage_fee_total = abs(sum_total_where_desc_contains([
             "FBALongTermStorageBilling"
+        ]))
+
+        awd_storage_fee_total = abs(sum_total_where_desc_contains([
+            "STARStorageBilling"
         ]))
 
         fba_disposal_total = abs(sum_total_where_desc_contains([
@@ -750,6 +763,11 @@ def process_skuwise_data(user_id, country, month, year):
         long_term_storage_fee_df = sku_total_where_desc_contains(
             ["FBALongTermStorageBilling"],
             "long_term_storage_fee"
+        )
+
+        awd_storage_fee_df = sku_total_where_desc_contains(
+            ["STARStorageBilling"],
+            "awd_storage_fee"
         )
 
         fba_disposal_df = sku_total_where_desc_contains(
@@ -922,6 +940,7 @@ def process_skuwise_data(user_id, country, month, year):
             "FBADisposal",
             "FBAStorageBilling",
             "FBALongTermStorageBilling",
+            "STARStorageBilling",
             "Order Payment",
             "REVERSAL_REIMBURSEMENT",
             "WAREHOUSE_LOST",
@@ -981,6 +1000,7 @@ def process_skuwise_data(user_id, country, month, year):
 
         leftout_mask = (
             ~misc_df["desc_key"].isin(exclude_desc_keys)
+            & ~misc_df["desc_key"].str.contains("starstoragebilling", case=False, regex=False, na=False)
             & ~misc_df["type_key"].isin(exclude_type_keys)
         )
 
@@ -1251,9 +1271,10 @@ def process_skuwise_data(user_id, country, month, year):
 
         sku_grouped = sku_grouped.merge(short_term_storage_fee_df, on="sku", how="left")
         sku_grouped = sku_grouped.merge(long_term_storage_fee_df, on="sku", how="left")
+        sku_grouped = sku_grouped.merge(awd_storage_fee_df, on="sku", how="left")
         sku_grouped = sku_grouped.merge(fba_disposal_df, on="sku", how="left")
 
-        for col in ["short_term_storage_fee", "long_term_storage_fee", "fba_disposal"]:
+        for col in ["short_term_storage_fee", "long_term_storage_fee", "awd_storage_fee", "fba_disposal"]:
             sku_grouped[col] = pd.to_numeric(
                 sku_grouped.get(col, 0),
                 errors="coerce"
@@ -1499,12 +1520,12 @@ def process_skuwise_data(user_id, country, month, year):
         sku_grouped["visible_ads"] = 0.0
         sku_grouped["dealsvouchar_ads"] = 0.0
         sku_grouped["platformfeenew"] = 0.0
-        for col in ["short_term_storage_fee", "long_term_storage_fee", "fba_disposal"]:
+        for col in ["short_term_storage_fee", "long_term_storage_fee", "awd_storage_fee", "fba_disposal"]:
             if col not in sku_grouped.columns:
                 sku_grouped[col] = 0.0
             sku_grouped[col] = pd.to_numeric(sku_grouped[col], errors="coerce").fillna(0.0).abs()
         sku_grouped["platform_fee_inventory_storage"] = (
-            sku_grouped["short_term_storage_fee"] + sku_grouped["long_term_storage_fee"]
+            sku_grouped["short_term_storage_fee"] + sku_grouped["long_term_storage_fee"] + sku_grouped["awd_storage_fee"]
         )
 
         # Ensure the two columns exist even if missing in source
@@ -1657,6 +1678,7 @@ def process_skuwise_data(user_id, country, month, year):
         platform_fee_fixed_total = round(
             -abs(float(short_term_storage_fee_total))
             - abs(float(long_term_storage_fee_total))
+            - abs(float(awd_storage_fee_total))
             - abs(float(fba_disposal_total))
             + abs(float(lost_total_amount))
             + abs(float(misc_transaction_total))
@@ -1704,6 +1726,7 @@ def process_skuwise_data(user_id, country, month, year):
             "platform_fee_inventory_storage",
             "short_term_storage_fee",
             "long_term_storage_fee",
+            "awd_storage_fee",
             "fba_disposal",
             "tex_and_credits",
             "cm2_profit_percentage",
@@ -1756,6 +1779,7 @@ def process_skuwise_data(user_id, country, month, year):
         sum_row["platform_fee"] = round(
             -abs(float(short_term_storage_fee_total))
             - abs(float(long_term_storage_fee_total))
+            - abs(float(awd_storage_fee_total))
             - abs(float(fba_disposal_total))
             + abs(float(lost_total_total))
             + abs(float(misc_transaction_total))
@@ -1912,6 +1936,7 @@ def process_skuwise_data(user_id, country, month, year):
         sum_row["platform_fee_inventory_storage"] = abs(float(platform_fee_inventory_storage_total))
         sum_row["short_term_storage_fee"] = abs(float(short_term_storage_fee_total))
         sum_row["long_term_storage_fee"] = abs(float(long_term_storage_fee_total))
+        sum_row["awd_storage_fee"] = abs(float(awd_storage_fee_total))
         sum_row["fba_disposal"] = abs(float(fba_disposal_total))
         sum_row["platform_fee"] = round(
             float(sum_row.get("platform_fee", 0)),
@@ -2038,6 +2063,7 @@ def process_skuwise_data(user_id, country, month, year):
                     platform_fee_inventory_storage REAL,
                     short_term_storage_fee REAL,
                     long_term_storage_fee REAL,
+                    awd_storage_fee REAL,
                     fba_disposal REAL,
                     platform_fee REAL,
                     cm2_profit REAL,
@@ -2108,6 +2134,7 @@ def process_skuwise_data(user_id, country, month, year):
                     platform_fee_inventory_storage REAL,
                     short_term_storage_fee REAL,
                     long_term_storage_fee REAL,
+                    awd_storage_fee REAL,
                     fba_disposal REAL,
                     cm2_profit REAL,
                     cm2_profit_percentage REAL,
@@ -2167,6 +2194,7 @@ def process_skuwise_data(user_id, country, month, year):
                     platform_fee_inventory_storage REAL,
                     short_term_storage_fee REAL,
                     long_term_storage_fee REAL,
+                    awd_storage_fee REAL,
                     fba_disposal REAL,
                     platform_fee REAL,
                     cm2_profit REAL,
@@ -2245,7 +2273,7 @@ def process_skuwise_data(user_id, country, month, year):
             'total_analysis', 'cross_check_analysis', 'cross_check_analysis_backup', 'text_credit_increase', 
             'final_total_analysis', 'postage_credits', 'refund_sales', 'gross_sales', 'sales_tax_refund', 
             'sales_credit_refund', 'refund_rebate', 'lost_total', 'misc_transaction', 'promotional_rebates_percentage',
-            'visible_ads' ,'dealsvouchar_ads', 'platform_fee_inventory_storage','short_term_storage_fee', 'long_term_storage_fee','fba_disposal','tex_and_credits', 'cm2_profit_percentage',  
+            'visible_ads' ,'dealsvouchar_ads', 'platform_fee_inventory_storage','short_term_storage_fee', 'long_term_storage_fee','awd_storage_fee','storage_fee','fba_disposal','tex_and_credits', 'cm2_profit_percentage',
 
         ]
 
@@ -2328,6 +2356,7 @@ def process_skuwise_data(user_id, country, month, year):
                     platform_fee_inventory_storage REAL,
                     short_term_storage_fee REAL,
                     long_term_storage_fee REAL,
+                    awd_storage_fee REAL,
                     fba_disposal REAL,
                     platform_fee REAL,
                     cm2_profit REAL,
@@ -2451,7 +2480,7 @@ def process_skuwise_data(user_id, country, month, year):
             "promotional_rebates_percentage","cost_of_unit_sold","selling_fees","fba_fees","amazon_fee",
             "net_taxes","net_credits","misc_transaction","other_transaction_fees","profit","unit_wise_profitability",
             "profit_percentage","visible_ads","dealsvouchar_ads","advertising_total","platformfeenew",
-            "platform_fee", "platform_fee_inventory_storage", "short_term_storage_fee", "long_term_storage_fee", "fba_disposal", "cm2_profit","cm2_profit_percentage",
+            "platform_fee", "platform_fee_inventory_storage", "short_term_storage_fee", "long_term_storage_fee", "awd_storage_fee", "fba_disposal", "cm2_profit","cm2_profit_percentage",
             "acos","debt_payment","disbursement","rembursement_fee","rembursment_vs_cm2_margins","reimbursement_vs_sales","lost_total",
             "sales_mix","profit_mix","user_id", *REPORT_COMPAT_COLUMNS
         ]
@@ -2773,6 +2802,7 @@ def process_quarterly_skuwise_data(user_id, country, month, year, q, db_url):
                        "platform_fee_inventory_storage",
                        "short_term_storage_fee",
                        "long_term_storage_fee",
+                       "awd_storage_fee",
                        "fba_disposal",
                        "cm2_profit",
                        "cm2_profit_percentage",
@@ -2826,6 +2856,7 @@ def process_quarterly_skuwise_data(user_id, country, month, year, q, db_url):
                 "platform_fee_inventory_storage": "sum",
                 "short_term_storage_fee": "sum",
                 "long_term_storage_fee": "sum", 
+                "awd_storage_fee": "sum",
                 "fba_disposal": "sum",
                 "cm2_profit": "sum",
                 "cm2_profit_percentage": "mean",
@@ -2877,9 +2908,15 @@ def process_quarterly_skuwise_data(user_id, country, month, year, q, db_url):
                 sku_grouped["long_term_storage_fee"],
                 errors="coerce",
             ).fillna(0).abs()
+
+            sku_grouped["awd_storage_fee"] = pd.to_numeric(
+                sku_grouped["awd_storage_fee"],
+                errors="coerce",
+            ).fillna(0).abs()
             sku_grouped["platform_fee_inventory_storage"] = (
                 sku_grouped["short_term_storage_fee"]
                 + sku_grouped["long_term_storage_fee"]
+                + sku_grouped["awd_storage_fee"]
             )
 
             sku_grouped["product_name"] = sku_grouped["product_name"].astype(str).str.strip()
@@ -2969,6 +3006,7 @@ def process_quarterly_skuwise_data(user_id, country, month, year, q, db_url):
                         platform_fee_inventory_storage DOUBLE PRECISION,
                         short_term_storage_fee DOUBLE PRECISION,
                         long_term_storage_fee DOUBLE PRECISION,
+                        awd_storage_fee DOUBLE PRECISION,
                         fba_disposal DOUBLE PRECISION,
                         cm2_profit DOUBLE PRECISION,
                         cm2_profit_percentage DOUBLE PRECISION,
@@ -2995,6 +3033,7 @@ def process_quarterly_skuwise_data(user_id, country, month, year, q, db_url):
                     "platform_fee_inventory_storage",
                     "short_term_storage_fee",
                     "long_term_storage_fee",
+                    "awd_storage_fee",
                     "fba_disposal",
                 ]
 
@@ -3081,6 +3120,7 @@ def process_yearly_skuwise_data(user_id, country, year):
                        "platform_fee_inventory_storage",
                        "short_term_storage_fee",
                        "long_term_storage_fee",
+                       "awd_storage_fee",
                        "fba_disposal",
                        "cm2_profit",
                        "cm2_profit_percentage",
@@ -3138,6 +3178,7 @@ def process_yearly_skuwise_data(user_id, country, year):
                 "platform_fee_inventory_storage": "sum",
                 "short_term_storage_fee": "sum",
                 "long_term_storage_fee": "sum",
+                "awd_storage_fee": "sum",
                 "fba_disposal": "sum",
                 "cm2_profit": "sum",
                 "cm2_profit_percentage": "mean",
@@ -3175,9 +3216,15 @@ def process_yearly_skuwise_data(user_id, country, year):
                 sku_grouped["long_term_storage_fee"],
                 errors="coerce",
             ).fillna(0).abs()
+
+            sku_grouped["awd_storage_fee"] = pd.to_numeric(
+                sku_grouped["awd_storage_fee"],
+                errors="coerce",
+            ).fillna(0).abs()
             sku_grouped["platform_fee_inventory_storage"] = (
                 sku_grouped["short_term_storage_fee"]
                 + sku_grouped["long_term_storage_fee"]
+                + sku_grouped["awd_storage_fee"]
             )
 
             sku_grouped["product_name"] = sku_grouped["product_name"].astype(str).str.strip()
@@ -3266,6 +3313,7 @@ def process_yearly_skuwise_data(user_id, country, year):
                     platform_fee_inventory_storage DOUBLE PRECISION,
                     short_term_storage_fee DOUBLE PRECISION,
                     long_term_storage_fee DOUBLE PRECISION,
+                    awd_storage_fee DOUBLE PRECISION,
                     fba_disposal DOUBLE PRECISION,
                     cm2_profit DOUBLE PRECISION,
                     cm2_profit_percentage DOUBLE PRECISION,
@@ -3293,6 +3341,7 @@ def process_yearly_skuwise_data(user_id, country, year):
                 "platform_fee_inventory_storage",
                 "short_term_storage_fee",
                 "long_term_storage_fee",
+                "awd_storage_fee",
                 "fba_disposal",
             ]
 

@@ -245,6 +245,7 @@ rembursement_fee?: number | string;
 
   short_term_storage_fee?: number;
   long_term_storage_fee?: number;
+  awd_storage_fee?: number;
   fba_disposal?: number;
 
   // backend might send this as well
@@ -289,6 +290,7 @@ type Totals = {
   brand_spend: number;
   short_term_storage_fee: number;
   long_term_storage_fee: number;
+  awd_storage_fee: number;
   fba_disposal: number;
 };
 
@@ -427,7 +429,7 @@ const resolveStorageFees = (row: any): number => {
   if (direct !== 0) return Math.abs(direct);
   const splitSum =
     toNumber(row.short_term_storage_fee ?? row.short_term_storage) +
-    toNumber(row.long_term_storage_fee ?? row.long_term_storage);
+    toNumber(row.long_term_storage_fee ?? row.long_term_storage) + toNumber(row.awd_storage_fee);
   return Math.abs(splitSum);
 };
 
@@ -736,6 +738,7 @@ function normalizeRows(data: any[]): TableRow[] {
       // ✅ Inventory Storage Fees breakdown
       short_term_storage_fee: toNumber(row.short_term_storage_fee),
       long_term_storage_fee: toNumber(row.long_term_storage_fee),
+      awd_storage_fee: toNumber(row.awd_storage_fee),
       fba_disposal: toNumber(row.fba_disposal),
     } as TableRow;
 
@@ -825,6 +828,7 @@ function computeTotalsFromTotalRow(rows: TableRow[]): Totals {
     inventory_storage_fees: inventoryStorageFees,
     short_term_storage_fee: toNumber(totalRow.short_term_storage_fee),
     long_term_storage_fee: toNumber(totalRow.long_term_storage_fee),
+    awd_storage_fee: toNumber(totalRow.awd_storage_fee),
     fba_disposal: toNumber(totalRow.fba_disposal),
 
     misc_transaction: toNumber(totalRow.misc_transaction),
@@ -1117,6 +1121,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
         storage_fees_total: resolveStorageFees(sourceRow),
         short_term_storage_fee: toNumber(sourceRow.short_term_storage_fee),
         long_term_storage_fee: toNumber(sourceRow.long_term_storage_fee),
+        awd_storage_fee: toNumber(sourceRow.awd_storage_fee),
         inventory_charges_and_reimbursement: resolveInventoryCharges(sourceRow),
         inventory_charges: toNumber(sourceRow.inventory_charges),
         reimbursement_lost_inventory_amount: toNumber(sourceRow.reimbursement_lost_inventory_amount ?? sourceRow.lost_total),
@@ -2447,6 +2452,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
         "inventory_storage_fees",
         "short_term_storage_fee",
         "long_term_storage_fee",
+        "awd_storage_fee",
         "fba_disposal",
         "misc_transaction",
         "shipment_charges",
@@ -2525,13 +2531,16 @@ const SKUtable: React.FC<SKUtableProps> = ({
       "long_term_storage_fee",
       "long_term_storage",
     ]) ?? nonZeroOrNull(totals.long_term_storage_fee);
+    const awdStorage = getOptionalNumber(rawTotalRow, [
+      "awd_storage_fee",
+    ]) ?? nonZeroOrNull(totals.awd_storage_fee);
 
     const storageFees =
       getOptionalNumber(rawTotalRow, [
         "storage_fee",
         "storage_fees",
         "storage_fees_total",
-      ]) ?? sumKnownNumbers(shortTermStorage, longTermStorage);
+      ]) ?? sumKnownNumbers(shortTermStorage, longTermStorage, awdStorage);
 
     const inventoryCharges = getOptionalNumber(rawTotalRow, [
       "inventory_charges",
@@ -2573,6 +2582,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
       shippingChargesTotal,
       shortTermStorage,
       longTermStorage,
+      awdStorage,
       storageFees,
       inventoryCharges,
       reimbursementForLostInventory,
@@ -2628,6 +2638,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
         "platformfeenew",
         "short_term_storage_fee",
         "long_term_storage_fee",
+        "awd_storage_fee",
         "fba_disposal",
         "net_taxes",
         "lost_total",
@@ -2641,6 +2652,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
         "customs_fee",
         "short_term_storage_fee",
         "long_term_storage_fee",
+        "awd_storage_fee",
         "inventory_charges",
         "platform_management_fees",
         "debt_payment",
@@ -2867,6 +2879,10 @@ const SKUtable: React.FC<SKUtableProps> = ({
             product_name: "Long Term Storage (-)",
             [summaryValueColumnKey]: summaryExportValue(usSummaryValues.longTermStorage),
           },
+          {
+            product_name: "AWD Storage (-)",
+            [summaryValueColumnKey]: summaryExportValue(usSummaryValues.awdStorage),
+          },
           spacerSummaryRow(),
 
           {
@@ -2962,6 +2978,10 @@ const SKUtable: React.FC<SKUtableProps> = ({
           {
             product_name: "Long Term Storage Fee (-)",
             [summaryValueColumnKey]: Math.abs(Number(totals.long_term_storage_fee || 0)),
+          },
+          {
+            product_name: "AWD Storage (-)",
+            [summaryValueColumnKey]: Math.abs(Number(totals.awd_storage_fee || 0)),
           },
           {
             product_name: "FBA Disposal (-)",
@@ -3664,6 +3684,11 @@ const SKUtable: React.FC<SKUtableProps> = ({
             label: <>Long Term Storage <strong className="text-[#ff5c5c]">(-)</strong></>,
             midValue: formatSummaryValueOrDash(usSummaryValues.longTermStorage, "long_term_storage_fee"),
           },
+          {
+            id: "awd_storage_fee",
+            label: <>AWD Storage <strong className="text-[#ff5c5c]">(-)</strong></>,
+            midValue: formatSummaryValueOrDash(usSummaryValues.awdStorage, "awd_storage_fee"),
+          },
         ],
       },
       {
@@ -3857,6 +3882,11 @@ const SKUtable: React.FC<SKUtableProps> = ({
             id: "long_term_storage_fee",
             label: <>Long Term Storage Fee <strong className="text-[#ff5c5c]">(-)</strong></>,
             midValue: formatValue(totals.long_term_storage_fee, "long_term_storage_fee"),
+          },
+          {
+            id: "awd_storage_fee",
+            label: <>AWD Storage <strong className="text-[#ff5c5c]">(-)</strong></>,
+            midValue: formatValue(totals.awd_storage_fee, "awd_storage_fee"),
           },
           {
             id: "fba_disposal",
