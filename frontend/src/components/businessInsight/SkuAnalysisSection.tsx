@@ -1,4 +1,5 @@
 "use client";
+import ProductBestPerformance, { type ProductBestPerformanceResponse } from "@/components/productwise/ProductBestPerformance";
 import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { BsStars } from "react-icons/bs";
@@ -99,25 +100,6 @@ type TableRow = Row & {
     ai?: SkuItem;
     __isTotal?: boolean;
     __isOthers?: boolean;
-};
-
-type BestPerformanceMetric = {
-    month?: string;
-    year?: string | number;
-
-    units?: number;
-    net_sales?: number;
-    asp?: number;
-    cm1_profit?: number;
-    unit_wise_profitability?: number;
-};
-
-type ProductBestPerformanceData = {
-    units?: BestPerformanceMetric;
-    net_sales?: BestPerformanceMetric;
-    asp?: BestPerformanceMetric;
-    cm1_profit?: BestPerformanceMetric;
-    unit_wise_profitability?: BestPerformanceMetric;
 };
 
 type MetricItem = {
@@ -260,35 +242,6 @@ const formatUnitsNoDecimal = (value: any) => {
     });
 };
 
-const formatBestPerformancePeriod = (
-    month?: string,
-    year?: string | number
-) => {
-    if (!month) return "-";
-
-    const monthMap: Record<string, string> = {
-        january: "Jan",
-        february: "Feb",
-        march: "Mar",
-        april: "Apr",
-        may: "May",
-        june: "Jun",
-        july: "Jul",
-        august: "Aug",
-        september: "Sep",
-        october: "Oct",
-        november: "Nov",
-        december: "Dec",
-    };
-
-    const shortMonth =
-        monthMap[String(month).toLowerCase()] || String(month).slice(0, 3);
-
-    const shortYear = year ? String(year).slice(-2) : "";
-
-    return shortYear ? `${shortMonth}'${shortYear}` : shortMonth;
-};
-
 const splitMetricValue = (value: string) => {
     const v = String(value || "").trim();
     const match = v.match(/^([^\(]+)\s*(\(.+\))?$/);
@@ -336,7 +289,7 @@ const SkuAnalysisSection: React.FC<Props> = ({
     const [bestPerformanceLoading, setBestPerformanceLoading] = useState(false);
     const [bestPerformanceError, setBestPerformanceError] = useState<string | null>(null);
     const [bestPerformanceData, setBestPerformanceData] =
-        useState<ProductBestPerformanceData | null>(null);
+        useState<ProductBestPerformanceResponse | null>(null);
 
     const [loadingInsight, setLoadingInsight] = useState(false);
     const [skuInsights, setSkuInsights] = useState<Record<string, SkuInsight>>({});
@@ -923,12 +876,12 @@ const SkuAnalysisSection: React.FC<Props> = ({
                     throw new Error(json?.error || "Failed to fetch best performance");
                 }
 
-                setBestPerformanceData(json?.best_performance ?? null);
+                if (!ac.signal.aborted) setBestPerformanceData(json);
             } catch (e: any) {
-                if (e?.name === "AbortError") return;
+                if (ac.signal.aborted || e?.name === "AbortError") return;
                 setBestPerformanceError(e?.message || "Failed to load best performance");
             } finally {
-                setBestPerformanceLoading(false);
+                if (!ac.signal.aborted) setBestPerformanceLoading(false);
             }
         };
 
@@ -1319,105 +1272,15 @@ const SkuAnalysisSection: React.FC<Props> = ({
                                                             </div>
                                                         );
                                                     })()}
-                                                    <div>
-                                                        <div className="mb-2 text-xs font-semibold text-charcoal-700 sm:text-sm 2xl:text-lg">
-                                                            Overall Best Performance
-                                                        </div>
-                                                        <div className="mb-2 text-[11px] text-charcoal-400 2xl:text-xs">
-                                                            Best performance is calculated from overall historical data, not just the selected period.
-                                                        </div>
-
-                                                        {bestPerformanceLoading ? (
-                                                            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-xs text-charcoal-500 2xl:text-sm">
-                                                                Loading best performance...
-                                                            </div>
-                                                        ) : bestPerformanceError ? (
-                                                            <div className="rounded-lg border border-red-100 bg-red-50 px-3 py-3 text-xs text-red-600 2xl:text-sm">
-                                                                {bestPerformanceError}
-                                                            </div>
-                                                        ) : bestPerformanceData ? (
-                                                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-                                                                {[
-                                                                    {
-                                                                        label: "Units",
-                                                                        value: formatUnitsNoDecimal(bestPerformanceData?.units?.units),
-                                                                        period: formatBestPerformancePeriod(
-                                                                            bestPerformanceData?.units?.month,
-                                                                            bestPerformanceData?.units?.year
-                                                                        ),
-                                                                    },
-                                                                    {
-                                                                        label: "Net Sales",
-                                                                        value: formatMoneyNoDecimal(
-                                                                            bestPerformanceData?.net_sales?.net_sales,
-                                                                            homeCurrencyCode
-                                                                        ),
-                                                                        period: formatBestPerformancePeriod(
-                                                                            bestPerformanceData?.net_sales?.month,
-                                                                            bestPerformanceData?.net_sales?.year
-                                                                        ),
-                                                                    },
-                                                                    {
-                                                                        label: "ASP",
-                                                                        value: formatMoneyTwoDecimal(
-                                                                            bestPerformanceData?.asp?.asp,
-                                                                            homeCurrencyCode
-                                                                        ),
-                                                                        period: formatBestPerformancePeriod(
-                                                                            bestPerformanceData?.asp?.month,
-                                                                            bestPerformanceData?.asp?.year
-                                                                        ),
-                                                                    },
-                                                                    {
-                                                                        label: "CM1 Profit",
-                                                                        value: formatMoneyNoDecimal(
-                                                                            bestPerformanceData?.cm1_profit?.cm1_profit,
-                                                                            homeCurrencyCode
-                                                                        ),
-                                                                        period: formatBestPerformancePeriod(
-                                                                            bestPerformanceData?.cm1_profit?.month,
-                                                                            bestPerformanceData?.cm1_profit?.year
-                                                                        ),
-                                                                    },
-                                                                    {
-                                                                        label: "CM1 Profit Per Unit",
-                                                                        value: formatMoneyTwoDecimal(
-                                                                            bestPerformanceData?.unit_wise_profitability?.unit_wise_profitability,
-                                                                            homeCurrencyCode
-                                                                        ),
-                                                                        period: formatBestPerformancePeriod(
-                                                                            bestPerformanceData?.unit_wise_profitability?.month,
-                                                                            bestPerformanceData?.unit_wise_profitability?.year
-                                                                        ),
-                                                                    },
-                                                                ].map((card, index) => (
-                                                                    <div
-                                                                        key={card.label}
-                                                                        className={`rounded-lg border border-t-4 ${getMetricBorderColorByLabel(card.label, index)
-                                                                            } px-3 py-2`}
-                                                                    >
-                                                                        <div className="text-[10px] 2xl:text-xs text-charcoal-400">
-                                                                            {card.label}
-                                                                        </div>
-
-                                                                        <div className="flex flex-col leading-tight">
-                                                                            <span className="mt-1 text-[10px] 2xl:text-xs text-[#414042]">
-                                                                                {card.period}
-                                                                            </span>
-
-                                                                            <span className="mt-2 text-sm 2xl:text-lg font-bold text-[#414042]">
-                                                                                {card.value}
-                                                                            </span>
-                                                                        </div>
-                                                                    </div>
-                                                                ))}
-                                                            </div>
-                                                        ) : (
-                                                            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-xs text-charcoal-500 2xl:text-sm">
-                                                                —
-                                                            </div>
-                                                        )}
-                                                    </div>
+                                                    <ProductBestPerformance
+                                                      key={selectedInsightItem?.product_name || selectedSku}
+                                                      data={bestPerformanceData}
+                                                      loading={bestPerformanceLoading}
+                                                      error={bestPerformanceError}
+                                                      formatAmount={(value, decimals) =>
+                                                        decimals === 0 ? formatMoneyNoDecimal(value, homeCurrencyCode) : formatMoneyTwoDecimal(value, homeCurrencyCode)
+                                                      }
+                                                    />
                                                     {objectiveObj && (
                                                         <div className="space-y-2">
                                                             <div className="mb-2 text-xs font-semibold text-charcoal-700 sm:text-sm 2xl:text-lg text-charcoal-700">Objectives</div>

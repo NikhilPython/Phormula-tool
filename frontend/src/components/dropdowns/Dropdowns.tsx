@@ -1,5 +1,6 @@
 "use client";
 
+import ProductBestPerformance, { type ProductBestPerformanceResponse } from "@/components/productwise/ProductBestPerformance";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Bargraph from "./BarGraph";
 import GraphPage from "./GraphPage";
@@ -206,6 +207,13 @@ type AiSummaryResponse = {
   portfolio_recommendation?: string | null;
 };
 
+type Cm2PerUnitComparison = {
+  product_name?: string;
+  sku?: string;
+  total_quantity?: { previous?: number };
+  cm2_profit_per_unit?: { current?: number; previous?: number; delta_pct?: number | null };
+};
+
 type AiPanelData = {
   summaryBullets: string[];
   skuInsightsBullets: string[];
@@ -219,6 +227,7 @@ type AiPanelData = {
   portfolioRecommendation?: string | null;
 
   otherSkuIncludedProducts?: OtherSkuItem[];
+  skuComparisons?: Record<string, Cm2PerUnitComparison>;
 };
 
 type JwtPayload = {
@@ -1692,32 +1701,6 @@ const formatMoneyStringNoDecimal = (value: string, symbol = "$") => {
     }`;
 };
 
-const formatBestPerformancePeriod = (month?: string, year?: string | number) => {
-  if (!month) return "-";
-
-  const monthMap: Record<string, string> = {
-    january: "Jan",
-    february: "Feb",
-    march: "Mar",
-    april: "Apr",
-    may: "May",
-    june: "Jun",
-    july: "Jul",
-    august: "Aug",
-    september: "Sep",
-    october: "Oct",
-    november: "Nov",
-    december: "Dec",
-  };
-
-  const shortMonth =
-    monthMap[String(month).toLowerCase()] || String(month).slice(0, 3);
-
-  const shortYear = year ? String(year).slice(-2) : "";
-
-  return shortYear ? `${shortMonth}'${shortYear}` : shortMonth;
-};
-
 const buildOtherSkusInsightLines = (
   apiData: any,
   currencySymbol = "$",
@@ -2223,25 +2206,6 @@ const getPeriodBadge = (range: RangeType, year: string, month?: string, quarter?
   return "";
 };
 
-type BestPerformanceMetric = {
-  month?: string;
-  year?: string | number;
-
-  units?: number;
-  net_sales?: number;
-  asp?: number;
-  cm1_profit?: number;
-  unit_wise_profitability?: number;
-};
-
-type ProductBestPerformanceData = {
-  units?: BestPerformanceMetric;
-  net_sales?: BestPerformanceMetric;
-  asp?: BestPerformanceMetric;
-  cm1_profit?: BestPerformanceMetric;
-  unit_wise_profitability?: BestPerformanceMetric;
-};
-
 type RightProductDrawerProps = {
   open: boolean;
   onClose: () => void;
@@ -2274,7 +2238,7 @@ type RightProductDrawerProps = {
   onPerfMetricChange?: (metric: "net_sales" | "units") => void;
   bestPerformanceLoading?: boolean;
   bestPerformanceError?: string | null;
-  bestPerformanceData?: ProductBestPerformanceData | null;
+  bestPerformanceData?: ProductBestPerformanceResponse | null;
 };
 
 const metricColors = [
@@ -2600,116 +2564,15 @@ const RightProductDrawer: React.FC<RightProductDrawerProps> = ({
                 </div>
 
                 {!isOtherSkusBlock && (
-                  <div>
-                    <PageBreadcrumb
-                      pageTitle="Overall Best Performance"
-                      variant="page"
-                      align="left"
-                      textSize="xl"
-                    />
-
-                    <p className="mb-2 text-xs 2xl:text-sm text-charcoal-500 mt-1">
-                      Best performance is calculated from overall historical data, not just the selected period.
-                    </p>
-
-                    {bestPerformanceLoading ? (
-                      <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-xs text-charcoal-500 2xl:text-sm">
-                        Loading best performance...
-                      </div>
-                    ) : bestPerformanceError ? (
-                      <div className="rounded-lg border border-red-100 bg-red-50 px-3 py-3 text-xs text-red-600 2xl:text-sm">
-                        {bestPerformanceError}
-                      </div>
-                    ) : bestPerformanceData ? (
-                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-                        {[
-                          {
-                            label: "Units",
-                            value: Math.round(toNum(bestPerformanceData?.units?.units)).toLocaleString(),
-                            period: formatBestPerformancePeriod(
-                              bestPerformanceData?.units?.month,
-                              bestPerformanceData?.units?.year
-                            ),
-                          },
-                          {
-                            label: "Net Sales",
-                            value: formatMoneyNoDecimal(
-                              bestPerformanceData?.net_sales?.net_sales,
-                              drawerCurrencySymbol
-                            ),
-                            period: formatBestPerformancePeriod(
-                              bestPerformanceData?.net_sales?.month,
-                              bestPerformanceData?.net_sales?.year
-                            ),
-                          },
-                          {
-                            label: "ASP",
-                            value: formatMoney(
-                              bestPerformanceData?.asp?.asp,
-                              drawerCurrencySymbol
-                            ),
-                            period: formatBestPerformancePeriod(
-                              bestPerformanceData?.asp?.month,
-                              bestPerformanceData?.asp?.year
-                            ),
-                          },
-                          {
-                            label: "CM1 Profit",
-                            value: formatMoneyNoDecimal(
-                              bestPerformanceData?.cm1_profit?.cm1_profit,
-                              drawerCurrencySymbol
-                            ),
-                            period: formatBestPerformancePeriod(
-                              bestPerformanceData?.cm1_profit?.month,
-                              bestPerformanceData?.cm1_profit?.year
-                            ),
-                          },
-                          {
-                            label: "CM1 Profit Per Unit",
-                            value: formatMoney(
-                              bestPerformanceData?.unit_wise_profitability?.unit_wise_profitability,
-                              drawerCurrencySymbol
-                            ),
-                            period: formatBestPerformancePeriod(
-                              bestPerformanceData?.unit_wise_profitability?.month,
-                              bestPerformanceData?.unit_wise_profitability?.year
-                            ),
-                          },
-                        ].map((card, index) => (
-                          <div
-                            key={card.label}
-                            className={[
-                              "w-full rounded-xl bg-white shadow-sm p-1.5 2xl:p-2",
-                              "flex flex-col justify-between min-h-[78px]",
-                              getMetricBorderColorByLabel(card.label, index),
-                            ].join(" ")}
-                          >
-                            <div className="flex justify-between items-center">
-                              <span className="text-[10px] 2xl:text-xs font-medium text-charcoal-500">
-                                {formatMetricTitle(card.label)}
-                              </span>
-                            </div>
-
-                            <div className="mt-1 flex items-end justify-between gap-3 leading-tight tabular-nums">
-                              <div className="min-w-0">
-                                <div className="text-[10px] 2xl:text-xs font-medium text-charcoal-500 whitespace-nowrap">
-                                  {card.period}
-                                </div>
-
-                                <div className="mt-1 text-sm 2xl:text-lg font-semibold text-charcoal-500 whitespace-nowrap">
-                                  {card.value}
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-xs text-charcoal-500 2xl:text-sm">
-                        —
-                      </div>
-                    )}
-                  </div>
+                  <ProductBestPerformance
+                    key={block?.name}
+                    data={bestPerformanceData}
+                    loading={bestPerformanceLoading}
+                    error={bestPerformanceError}
+                    formatAmount={(value, decimals) =>
+                      decimals === 0 ? formatMoneyNoDecimal(value, drawerCurrencySymbol) : formatMoney(value, drawerCurrencySymbol)
+                    }
+                  />
                 )}
 
                 {/* {block.isOtherSkus && block.includedSkus?.length ? (
@@ -2989,7 +2852,7 @@ const ProductInsightsSection = ({
   const [bestPerformanceLoading, setBestPerformanceLoading] = useState(false);
   const [bestPerformanceError, setBestPerformanceError] = useState<string | null>(null);
   const [bestPerformanceData, setBestPerformanceData] =
-    useState<ProductBestPerformanceData | null>(null);
+    useState<ProductBestPerformanceResponse | null>(null);
 
   const [perfLoading, setPerfLoading] = useState(false);
   const [perfError, setPerfError] = useState<string | null>(null);
@@ -3452,12 +3315,12 @@ const ProductInsightsSection = ({
           throw new Error(json?.error || "Failed to fetch best performance");
         }
 
-        setBestPerformanceData(json?.best_performance ?? null);
+        if (!ac.signal.aborted) setBestPerformanceData(json);
       } catch (e: any) {
-        if (e?.name === "AbortError") return;
+        if (ac.signal.aborted || e?.name === "AbortError") return;
         setBestPerformanceError(e?.message || "Failed to load best performance");
       } finally {
-        setBestPerformanceLoading(false);
+        if (!ac.signal.aborted) setBestPerformanceLoading(false);
       }
     };
 
@@ -7610,7 +7473,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
   const [aiBestPerformanceLoading, setAiBestPerformanceLoading] = useState(false);
   const [aiBestPerformanceError, setAiBestPerformanceError] = useState<string | null>(null);
   const [aiBestPerformanceData, setAiBestPerformanceData] =
-    useState<ProductBestPerformanceData | null>(null);
+    useState<ProductBestPerformanceResponse | null>(null);
 
   const aiProductBlocks = useMemo(() => {
     return parseProductInsightsBlocks(aiPanel?.skuInsightsBullets ?? [], range);
@@ -7670,9 +7533,35 @@ const Dropdowns: React.FC<DropdownsProps> = ({
         (aiSkuActions as any)[block.name.trim()] ||
         null;
 
+      const comparisons = aiPanel?.skuComparisons;
+      const comparisonEntries = Object.entries(comparisons ?? {});
+      const normalizedSku = normalizeKey(skuKey || "");
+      const comparison = comparisonEntries.find(
+        ([key, item]) => normalizedSku && normalizeKey(item.sku || key) === normalizedSku
+      )?.[1] ?? comparisonEntries.find(
+        ([key, item]) => normalizeKey(item.product_name || key) === normalizedClickedName
+      )?.[1];
+      const cm2PerUnit = comparison?.cm2_profit_per_unit;
+      const cm2CurrencySymbol = countryName.toLowerCase() === "global" ? "$" : getCurrencySymbol(countryName);
+      const withCm2PerUnit = (metrics: ProductInsightMetric[]) => metrics.map((metric) => {
+        if (metric.label.trim().toLowerCase() !== "cm2 profit per unit" || cm2PerUnit?.current == null) {
+          return metric;
+        }
+        const previous = comparison?.total_quantity?.previous === 0 ? null : cm2PerUnit.previous;
+        return {
+          ...metric,
+          value: formatMetricValueWithDelta(
+            cm2PerUnit.current,
+            previous == null || previous === 0 ? null : cm2PerUnit.delta_pct,
+            "money",
+            cm2CurrencySymbol
+          ),
+        };
+      });
+
       setSelectedAiProductRecObj(recObj);
       if (!ukCurrencyOverride) {
-        setSelectedAiProductBlock(block);
+        setSelectedAiProductBlock({ ...block, metrics: withCm2PerUnit(block.metrics) });
         return;
       }
 
@@ -7685,7 +7574,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
         "cm1 profit": journey?.cm1_profit ?? { current: row?.profit },
         "cm1 profit per unit": journey?.cm1_profit_per_unit ?? { current: row?.unit_wise_profitability },
         "cm2 profit": { current: row?.cm2_profit },
-        "cm2 profit per unit": { current: row?.cm2_profit_per_unit },
+        ...(cm2PerUnit?.current == null && { "cm2 profit per unit": { current: row?.cm2_profit_per_unit } }),
         "ads": { current: row?.advertising_total_final },
       };
       const formatUsdMetrics = (metrics: ProductInsightMetric[] = []) => metrics.flatMap((metric) => {
@@ -7699,11 +7588,11 @@ const Dropdowns: React.FC<DropdownsProps> = ({
       });
       setSelectedAiProductBlock({
         ...block,
-        metrics: formatUsdMetrics(block.metrics),
+        metrics: withCm2PerUnit(formatUsdMetrics(block.metrics)),
         drawerOnlyMetrics: formatUsdMetrics(block.drawerOnlyMetrics),
       });
     },
-    [aiProductBlocks, aiSkuActions, nameToSkuMap, ukCurrencyOverride, displaySkuRows]
+    [aiProductBlocks, aiSkuActions, aiPanel?.skuComparisons, countryName, nameToSkuMap, ukCurrencyOverride, displaySkuRows]
   );
 
 
@@ -7782,12 +7671,12 @@ const Dropdowns: React.FC<DropdownsProps> = ({
           throw new Error(json?.error || "Failed to fetch best performance");
         }
 
-        setAiBestPerformanceData(json?.best_performance ?? null);
+        if (!ac.signal.aborted) setAiBestPerformanceData(json);
       } catch (e: any) {
-        if (e?.name === "AbortError") return;
+        if (ac.signal.aborted || e?.name === "AbortError") return;
         setAiBestPerformanceError(e?.message || "Failed to load best performance");
       } finally {
-        setAiBestPerformanceLoading(false);
+        if (!ac.signal.aborted) setAiBestPerformanceLoading(false);
       }
     };
 
@@ -9270,6 +9159,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
       recommendationBullets: [],
       inventoryBullets: buildGlobalInventoryLines(data),
       recommendationsMap: buildGlobalRecommendationsMap(data),
+      skuComparisons: data?.metrics?.all_sku_mom ?? data?.metrics?.sku_mom,
       objective: {
         country: "global",
         growth_intent:
@@ -9409,6 +9299,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
         recommendationBullets,
         inventoryBullets: inventoryLines,
         recommendationsMap,
+        skuComparisons: data.all_sku_mom ?? data.sku_mom,
         objective: data.objective,
         rawSummary: data.summary ?? null,
         rawRecommendations:

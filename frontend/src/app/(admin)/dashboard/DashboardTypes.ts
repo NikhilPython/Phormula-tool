@@ -69,6 +69,7 @@ export type MonthlySkuwiseRow = {
     cm1_profit_per_unit: number;
     cm2_profit_per: number;
     cm2_profit_per_unit: number;
+    cm2_profit_per_unit_prev?: number | null;
     profit: number;
     net_sales_tax_and_credits?: number;
     platform_fee?: number;

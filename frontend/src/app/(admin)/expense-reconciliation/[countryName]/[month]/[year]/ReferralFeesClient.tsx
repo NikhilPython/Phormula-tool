@@ -1,5 +1,6 @@
 "use client";
 
+import ProductBestPerformance, { type ProductBestPerformanceResponse } from "@/components/productwise/ProductBestPerformance";
 import React, {
   useEffect,
   useMemo,
@@ -464,24 +465,6 @@ type DrawerAiState = {
   blocks: DrawerProductBlock[];
   recommendationsMap: DrawerRecommendationsMap;
   periodText: string;
-};
-
-type DrawerBestPerformanceMetric = {
-  month?: string;
-  year?: string | number;
-  units?: number;
-  net_sales?: number;
-  asp?: number;
-  cm1_profit?: number;
-  unit_wise_profitability?: number;
-};
-
-type DrawerBestPerformanceData = {
-  units?: DrawerBestPerformanceMetric;
-  net_sales?: DrawerBestPerformanceMetric;
-  asp?: DrawerBestPerformanceMetric;
-  cm1_profit?: DrawerBestPerformanceMetric;
-  unit_wise_profitability?: DrawerBestPerformanceMetric;
 };
 
 const normalizeDrawerKey = (value: string) =>
@@ -1185,13 +1168,6 @@ const formatDrawerMainValue = (label: string, main: string) => {
   return `${currency}${Math.round(numberValue).toLocaleString()}`;
 };
 
-const formatDrawerBestPeriod = (month?: string, year?: string | number) => {
-  if (!month) return "-";
-  const shortMonth = String(month).slice(0, 3);
-  const shortYear = year ? String(year).slice(-2) : "";
-  return shortYear ? `${shortMonth.charAt(0).toUpperCase()}${shortMonth.slice(1).toLowerCase()}'${shortYear}` : shortMonth;
-};
-
 const drawerMetricColors = [
   "border border-[#FDD36F] border-t-4",
   "border border-[#75BBDA] border-t-4",
@@ -1255,7 +1231,7 @@ function ReferralProductDrawer({
 }: ReferralProductDrawerProps) {
   const [bestLoading, setBestLoading] = useState(false);
   const [bestError, setBestError] = useState<string | null>(null);
-  const [bestData, setBestData] = useState<DrawerBestPerformanceData | null>(null);
+  const [bestData, setBestData] = useState<ProductBestPerformanceResponse | null>(null);
 
   useEffect(() => {
     // Wait for /summary to resolve and match the clicked product first.
@@ -1298,12 +1274,12 @@ function ReferralProductDrawer({
           throw new Error(json?.error || "Failed to fetch best performance");
         }
 
-        setBestData(json?.best_performance ?? null);
+        if (!controller.signal.aborted) setBestData(json);
       } catch (error: any) {
-        if (error?.name === "AbortError") return;
+        if (controller.signal.aborted || error?.name === "AbortError") return;
         setBestError(error?.message || "Failed to load best performance");
       } finally {
-        setBestLoading(false);
+        if (!controller.signal.aborted) setBestLoading(false);
       }
     };
 
@@ -1538,111 +1514,15 @@ function ReferralProductDrawer({
                     </div>
                   </div>
 
-                  <div>
-                    <PageBreadcrumb
-                      pageTitle="Overall Best Performance"
-                      variant="page"
-                      align="left"
-                      textSize="xl"
-                    />
-                    <p className="mb-2 mt-1 text-xs text-charcoal-500 2xl:text-sm">
-                      Best performance is calculated from overall historical data, not just the selected period.
-                    </p>
-
-                    {bestLoading ? (
-                      <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-xs text-charcoal-500 2xl:text-sm">
-                        Loading best performance...
-                      </div>
-                    ) : bestError ? (
-                      <div className="rounded-lg border border-red-100 bg-red-50 px-3 py-3 text-xs text-red-600 2xl:text-sm">
-                        {bestError}
-                      </div>
-                    ) : bestData ? (
-                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-                        {[
-                          {
-                            label: "Units",
-                            value: Math.round(
-                              toNumberSafe(bestData?.units?.units)
-                            ).toLocaleString(),
-                            period: formatDrawerBestPeriod(
-                              bestData?.units?.month,
-                              bestData?.units?.year
-                            ),
-                          },
-                          {
-                            label: "Net Sales",
-                            value: drawerMoneyRounded(
-                              bestData?.net_sales?.net_sales,
-                              currencySymbol
-                            ),
-                            period: formatDrawerBestPeriod(
-                              bestData?.net_sales?.month,
-                              bestData?.net_sales?.year
-                            ),
-                          },
-                          {
-                            label: "ASP",
-                            value: drawerMoney(
-                              bestData?.asp?.asp,
-                              currencySymbol
-                            ),
-                            period: formatDrawerBestPeriod(
-                              bestData?.asp?.month,
-                              bestData?.asp?.year
-                            ),
-                          },
-                          {
-                            label: "CM1 Profit",
-                            value: drawerMoneyRounded(
-                              bestData?.cm1_profit?.cm1_profit,
-                              currencySymbol
-                            ),
-                            period: formatDrawerBestPeriod(
-                              bestData?.cm1_profit?.month,
-                              bestData?.cm1_profit?.year
-                            ),
-                          },
-                          {
-                            label: "CM1 Profit Per Unit",
-                            value: drawerMoney(
-                              bestData?.unit_wise_profitability
-                                ?.unit_wise_profitability,
-                              currencySymbol
-                            ),
-                            period: formatDrawerBestPeriod(
-                              bestData?.unit_wise_profitability?.month,
-                              bestData?.unit_wise_profitability?.year
-                            ),
-                          },
-                        ].map((card, index) => (
-                          <div
-                            key={card.label}
-                            className={[
-                              "flex min-h-[78px] w-full flex-col justify-between rounded-xl bg-white p-1.5 shadow-sm 2xl:p-2",
-                              getMetricBorder(card.label, index),
-                            ].join(" ")}
-                          >
-                            <span className="text-[10px] font-medium text-charcoal-500 2xl:text-xs">
-                              {formatDrawerMetricTitle(card.label)}
-                            </span>
-                            <div className="mt-1 leading-tight tabular-nums">
-                              <div className="text-[10px] font-medium text-charcoal-500 2xl:text-xs">
-                                {card.period}
-                              </div>
-                              <div className="mt-1 whitespace-nowrap text-sm font-semibold text-charcoal-500 2xl:text-lg">
-                                {card.value}
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-xs text-charcoal-500 2xl:text-sm">
-                        -
-                      </div>
-                    )}
-                  </div>
+                  <ProductBestPerformance
+                    key={productName}
+                    data={bestData}
+                    loading={bestLoading}
+                    error={bestError}
+                    formatAmount={(value, decimals) =>
+                      decimals === 0 ? drawerMoneyRounded(value, currencySymbol) : drawerMoney(value, currencySymbol)
+                    }
+                  />
 
                   {showRecommendations && (
                     <div>
