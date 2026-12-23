@@ -2913,7 +2913,7 @@ export default function DashboardProductwisePnlSection({
 
                                     const v = Number(row.cm2_profit_per_unit ?? 0);
 
-                                    return Math.round(v).toLocaleString();
+                                    return v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
                                 }
 

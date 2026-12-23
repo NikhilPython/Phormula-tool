@@ -8277,6 +8277,16 @@ export default function DashboardPage() {
 
         const othersQty = sum("quantity");
         const othersNetSales = sum("net_sales");
+        const othersTotalQty = rest.reduce(
+            (acc, r) =>
+                acc +
+                toNumber(
+                    (r as any).total_quantity ??
+                    (toNumber((r as any).quantity) - toNumber((r as any).return_quantity))
+                ),
+            0
+        );
+        const othersCm2Profit = sum("cm2_profit");
 
         const othersAsp =
             othersQty && Number.isFinite(othersQty) && othersQty !== 0
@@ -8309,15 +8319,7 @@ export default function DashboardPage() {
 
             return_quantity: sum("return_quantity" as keyof MonthlySkuwiseRow),
 
-            total_quantity: rest.reduce(
-                (acc, r) =>
-                    acc +
-                    toNumber(
-                        (r as any).total_quantity ??
-                        (toNumber((r as any).quantity) - toNumber((r as any).return_quantity))
-                    ),
-                0
-            ),
+            total_quantity: othersTotalQty,
 
             asp: othersAsp,
             gross_sales: sum("gross_sales"),
@@ -8341,8 +8343,16 @@ export default function DashboardPage() {
 
             cm1_profit_per: 0,
             cm1_profit_per_unit: 0,
-            cm2_profit_per: 0,
-            cm2_profit_per_unit: 0,
+            cm2_profit_per: othersNetSales !== 0 ? (othersCm2Profit / othersNetSales) * 100 : 0,
+            // Others sums the displayed per-SKU CM2 per-unit amounts.
+            cm2_profit_per_unit: rest.reduce(
+                (acc, r) => acc + Math.round(Number(toNumber(r.cm2_profit_per_unit).toLocaleString("en-US", {
+                    useGrouping: false,
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                })) * 100),
+                0
+            ) / 100,
 
             ads_spend: othersAdsSpend,
             product_spend: othersProductSpend,
@@ -8353,7 +8363,7 @@ export default function DashboardPage() {
                 ? (Math.abs(sum("ads_spend")) / Math.abs(othersNetSales)) * 100
                 : 0,
 
-            cm2_profit: sum("cm2_profit"),
+            cm2_profit: othersCm2Profit,
             profit: sum("profit"),
 
             platform_fee: sum("platform_fee"),
