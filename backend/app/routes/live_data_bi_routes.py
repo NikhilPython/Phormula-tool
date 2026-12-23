@@ -27,8 +27,7 @@ from app.utils.pnl_column_placements import (
     VALID_PROMOTIONS_PLACEMENTS,
     apply_pnl_column_placements_to_payload,
 )
-from app.utils.dashboard_card_metrics import add_per_unit_fields
-from app.utils.amazon_fee_metrics import set_amazon_fee_percentage
+from app.utils.dashboard_card_metrics import add_per_unit_fields, set_amazon_fee_percentage
 from app.utils.live_bi_currency import (
     convert_uk_financial_values_to_usd,
     convert_uk_last30_response_to_usd,

@@ -3035,7 +3035,7 @@ def formula_update():
 
     # Backfill existing SKU reports after all formula rebuilds. This also covers
     # Live and historic country reports without a supported raw-source rebuild.
-    from app.utils.amazon_fee_metrics import backfill_amazon_fee_percentages
+    from app.utils.dashboard_card_metrics import backfill_amazon_fee_percentages
 
     try:
         fee_percentage_results = backfill_amazon_fee_percentages(

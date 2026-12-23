@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from typing import Any, Iterable
-from app.utils.amazon_fee_metrics import set_amazon_fee_percentage
 
 from app.utils.dashboard_card_metrics import (
     calculate_pnl_cost_of_advertisement,
     calculate_pnl_tacos,
     calculate_pnl_total_advertising_cost,
+    set_amazon_fee_percentage,
 )
 
 

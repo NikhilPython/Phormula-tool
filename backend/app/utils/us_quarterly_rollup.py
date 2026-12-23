@@ -2,7 +2,7 @@
 
 import numpy as np
 import pandas as pd
-from app.utils.amazon_fee_metrics import with_amazon_fee_percentage
+from app.utils.dashboard_card_metrics import with_amazon_fee_percentage
 
 
 TEXT_COLUMNS = {"sku", "product_name", "ad_type", "generated_at_utc"}

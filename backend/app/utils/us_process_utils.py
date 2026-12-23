@@ -1,7 +1,7 @@
 from sqlalchemy import create_engine, text
 import os, re
 import pandas as pd
-from app.utils.amazon_fee_metrics import with_amazon_fee_percentage
+from app.utils.dashboard_card_metrics import with_amazon_fee_percentage
 import numpy as np
 from dotenv import load_dotenv
 from app.utils.formulas_utils import (

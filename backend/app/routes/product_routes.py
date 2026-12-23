@@ -33,6 +33,7 @@ from app.utils.dashboard_card_metrics import (
     calculate_pnl_tacos,
     calculate_pnl_total_advertising_cost,
     persist_per_unit_fields,
+    set_amazon_fee_percentage,
 )
 from app.utils.live_bi_currency import (
     convert_uk_financial_values_to_usd,
@@ -2236,8 +2237,6 @@ def get_month_tokens_present_for_year(conn, user_id, country, year):
 
 
 def aggregate_monthly_sku_rows(rows):
-    from app.utils.amazon_fee_metrics import set_amazon_fee_percentage
-
     grouped = {}
     metadata_fields = {"id", "month", "year", "country", "user_id"}
 
@@ -2729,8 +2728,6 @@ def _has_cm2_data(rows):
 
 
 def _apply_promotions_placement(rows, placement):
-    from app.utils.amazon_fee_metrics import set_amazon_fee_percentage
-
     for row in rows:
         promotion = safe_float(row.get("promotional_rebates"))
         adjustment = abs(promotion)
@@ -2829,8 +2826,6 @@ def _apply_promotions_placement(rows, placement):
 
 
 def _apply_amazon_fees_placement(rows, placement):
-    from app.utils.amazon_fee_metrics import set_amazon_fee_percentage
-
     if placement != "in_net_sales":
         for row in rows:
             if row.get("amazon_fee_percentage") is None:

@@ -14,8 +14,11 @@ from app import db
 from app.models.user_models import amazon_user, Product, CountryProfile, Member, User
 from app.utils.action_item_assignments import member_has_country
 from app.utils.token_utils import get_effective_user_id_from_token
-from app.utils.dashboard_card_metrics import calculate_amazon_fees_total
-from app.utils.amazon_fee_metrics import with_amazon_fee_percentage, set_amazon_fee_percentage
+from app.utils.dashboard_card_metrics import (
+    calculate_amazon_fees_total,
+    set_amazon_fee_percentage,
+    with_amazon_fee_percentage,
+)
 from app.utils.live_bi_currency import convert_uk_financial_values_to_usd
 from app.utils.pnl_column_placements import (
     VALID_AMAZON_FEES_PLACEMENTS,

@@ -8,7 +8,7 @@ SECRET_KEY = Config.SECRET_KEY
 from config import basedir
 import os
 import pandas as pd
-from app.utils.amazon_fee_metrics import with_amazon_fee_percentage
+from app.utils.dashboard_card_metrics import with_amazon_fee_percentage
 import numpy as np
 from app.models.user_models import User, CountryProfile
 from sqlalchemy import MetaData, Table

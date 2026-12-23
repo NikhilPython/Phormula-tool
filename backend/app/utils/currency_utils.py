@@ -4,7 +4,7 @@ from config import Config
 SECRET_KEY = Config.SECRET_KEY
 import os
 import pandas as pd
-from app.utils.amazon_fee_metrics import with_amazon_fee_percentage
+from app.utils.dashboard_card_metrics import with_amazon_fee_percentage
 import numpy as np
 import re
 from datetime import date

@@ -22,6 +22,8 @@ from app.utils.dashboard_card_metrics import (
     calculate_pnl_cost_of_advertisement,
     calculate_pnl_tacos,
     calculate_pnl_total_advertising_cost,
+    amazon_fee_amount,
+    set_amazon_fee_percentage,
 )
 from app.utils.token_utils import get_effective_user_id_from_token
 from app.utils.live_bi_currency import convert_uk_financial_values_to_usd, uk_period_conversion
@@ -1179,8 +1181,6 @@ def _rolling_month_periods(end_year, end_month, count):
 
 
 def _aggregate_sku_month_tables(table_names, key_column, conversions=None):
-    from app.utils.amazon_fee_metrics import amazon_fee_amount
-
     aggregates = {}
     all_columns = set()
     card_total_fields = {
@@ -1582,8 +1582,6 @@ def _apply_rolling_promotions_placement(rows, placement):
 
 
 def _apply_rolling_amazon_fees_placement(rows, placement):
-    from app.utils.amazon_fee_metrics import set_amazon_fee_percentage
-
     if placement != "in_net_sales":
         for row in rows:
             set_amazon_fee_percentage(row)
@@ -1800,7 +1798,6 @@ def _build_rolling_card_total(rows):
     )
     total["rembursment_vs_cm2_margins"] = reimbursement_vs_cm2
     total["reimbursement_vs_cm2_margins"] = reimbursement_vs_cm2
-    from app.utils.amazon_fee_metrics import set_amazon_fee_percentage
     return set_amazon_fee_percentage(total)
 
 

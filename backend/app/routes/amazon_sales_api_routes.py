@@ -2069,7 +2069,7 @@ def _normalize_sku_row(row: dict) -> dict:
     r["total_quantity"] = _to_number(r.get("total_quantity"))
     r["return_quantity"] = _to_number(r.get("return_quantity"))
     r["cost_of_unit_sold"] = _to_number(r.get("cost_of_unit_sold"))
-    from app.utils.amazon_fee_metrics import amazon_fee_amount
+    from app.utils.dashboard_card_metrics import amazon_fee_amount
     r["amazon_fee"] = (
         _to_number(r.get("amazon_fee")) if r.get("amazon_fee") is not None
         else amazon_fee_amount(r)
