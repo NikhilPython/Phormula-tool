@@ -2288,6 +2288,33 @@ def productwise_growth_ai():
 
 
 
+def _best_performance_by_period(monthly_rows, as_of):
+    metrics = ('units', 'net_sales', 'cm1_profit', 'asp', 'unit_wise_profitability')
+    current_month = as_of.year * 12 + as_of.month
+
+    def best_metrics(rows):
+        if not rows:
+            return None
+
+        best = {}
+        for metric in metrics:
+            row = max(rows, key=lambda row: row[metric])
+            best[metric] = {'month': row['month'], 'year': row['year'], metric: row[metric]}
+        return best
+
+    def recent_metrics(months):
+        return best_metrics([
+            row for row in monthly_rows
+            if current_month - months <= row['year'] * 12 + row['month_num'] < current_month
+        ])
+
+    return {
+        'overall': best_metrics(monthly_rows),
+        'last_12_months': recent_metrics(12),
+        'last_6_months': recent_metrics(6),
+    }
+
+
 @skuwise_bp.route('/ProductBestPerformance', methods=['POST'])
 def product_best_performance():
     try:
@@ -2477,32 +2504,18 @@ def product_best_performance():
                 except Exception as e:
                     continue
 
+        monthly_rows.sort(key=lambda row: (row['year'], row['month_num']))
+        best_by_period = _best_performance_by_period(monthly_rows, datetime.now())
+
         if not monthly_rows:
             return jsonify({
                 'success': True,
                 'product_name': product_name,
                 'country': country,
                 'message': 'No data found for this product',
-                'best_performance': None
+                'best_performance': None,
+                'best_performance_by_period': best_by_period,
             }), 200
-
-        monthly_rows.sort(key=lambda x: (x['year'], x['month_num']))
-
-        best_units = max(monthly_rows, key=lambda x: x['units'])
-        best_net_sales = max(monthly_rows, key=lambda x: x['net_sales'])
-        best_cm1_profit = max(monthly_rows, key=lambda x: x['cm1_profit'])
-        best_asp = max(monthly_rows, key=lambda x: x['asp'])
-        best_unit_wise_profitability = max(
-            monthly_rows,
-            key=lambda x: x['unit_wise_profitability']
-        )
-
-        def clean_best(row, metric):
-            return {
-                'month': row['month'],
-                'year': row['year'],
-                metric: row[metric]
-            }
 
         return jsonify({
             'success': True,
@@ -2513,16 +2526,8 @@ def product_best_performance():
                 'start': f"{monthly_rows[0]['month']} {monthly_rows[0]['year']}",
                 'latest': f"{monthly_rows[-1]['month']} {monthly_rows[-1]['year']}"
             },
-            'best_performance': {
-            'units': clean_best(best_units, 'units'),
-            'net_sales': clean_best(best_net_sales, 'net_sales'),
-            'cm1_profit': clean_best(best_cm1_profit, 'cm1_profit'),
-            'asp': clean_best(best_asp, 'asp'),
-            'unit_wise_profitability': clean_best(
-                best_unit_wise_profitability,
-                'unit_wise_profitability'
-            )
-        }
+            'best_performance': best_by_period['overall'],
+            'best_performance_by_period': best_by_period,
         }), 200
 
     except Exception as e:

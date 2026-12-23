@@ -1,5 +1,6 @@
 'use client';
 
+import ProductBestPerformance, { type ProductBestPerformanceResponse } from "@/components/productwise/ProductBestPerformance";
 import React, { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import '@/app/(admin)/pnlforecast/[countryName]/[month]/[year]/Styles.css';
@@ -249,24 +250,6 @@ type AiPanelData = {
   remainingSkusRecommendation?: string;
   portfolioRecommendation?: string | null;
   otherSkuIncludedProducts?: OtherSkuItem[];
-};
-
-type BestPerformanceMetric = {
-  month?: string;
-  year?: string | number;
-  units?: number;
-  net_sales?: number;
-  asp?: number;
-  cm1_profit?: number;
-  unit_wise_profitability?: number;
-};
-
-type ProductBestPerformanceData = {
-  units?: BestPerformanceMetric;
-  net_sales?: BestPerformanceMetric;
-  asp?: BestPerformanceMetric;
-  cm1_profit?: BestPerformanceMetric;
-  unit_wise_profitability?: BestPerformanceMetric;
 };
 
 const normalizeProductStatus = (value?: string | null): "Active" | "Discontinued" =>
@@ -873,35 +856,6 @@ const buildCurrentMonthUnitsSoldLabel = (
   return `${monthLabel}'s Unit Sales`;
 };
 
-const formatBestPerformancePeriod = (
-  month?: string,
-  year?: string | number
-) => {
-  if (!month) return "-";
-
-  const monthMap: Record<string, string> = {
-    january: "Jan",
-    february: "Feb",
-    march: "Mar",
-    april: "Apr",
-    may: "May",
-    june: "Jun",
-    july: "Jul",
-    august: "Aug",
-    september: "Sep",
-    october: "Oct",
-    november: "Nov",
-    december: "Dec",
-  };
-
-  const shortMonth =
-    monthMap[String(month).toLowerCase()] || String(month).slice(0, 3);
-
-  const shortYear = year ? String(year).slice(-2) : "";
-
-  return shortYear ? `${shortMonth}'${shortYear}` : shortMonth;
-};
-
 const getPeriodBadge = (
   range: RangeType,
   year: string,
@@ -1120,7 +1074,7 @@ type RightProductDrawerProps = {
   currencySymbol?: string;
   bestPerformanceLoading?: boolean;
   bestPerformanceError?: string | null;
-  bestPerformanceData?: ProductBestPerformanceData | null;
+  bestPerformanceData?: ProductBestPerformanceResponse | null;
   sharedInsightData?: {
     blocks: ProductInsightBlock[];
     objective?: ObjectivePayload | null;
@@ -1324,119 +1278,15 @@ const RightProductDrawer: React.FC<RightProductDrawerProps> = ({
 
                 {/* Overall Best Performance */}
                 {!isOtherSkusBlock && (
-                  <div>
-                    <PageBreadcrumb
-                      pageTitle="Overall Best Performance"
-                      variant="page"
-                      align="left"
-                      textSize="xl"
-                    />
-
-                    <p className="mb-2 text-xs 2xl:text-sm text-charcoal-500 mt-1">
-                      Best performance is calculated from overall historical data, not just the selected period.
-                    </p>
-
-                    {bestPerformanceLoading ? (
-                      <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-xs text-charcoal-500 2xl:text-sm">
-                        Loading best performance...
-                      </div>
-                    ) : bestPerformanceError ? (
-                      <div className="rounded-lg border border-red-100 bg-red-50 px-3 py-3 text-xs text-red-600 2xl:text-sm">
-                        {bestPerformanceError}
-                      </div>
-                    ) : bestPerformanceData ? (
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-                        {[
-                          {
-                            label: "Units",
-                            value: formatUnitsNoDecimal(
-                              bestPerformanceData?.units?.units
-                            ),
-                            period: formatBestPerformancePeriod(
-                              bestPerformanceData?.units?.month,
-                              bestPerformanceData?.units?.year
-                            ),
-                          },
-                          {
-                            label: "Net Sales",
-                            value: formatMoneyNoDecimal(
-                              bestPerformanceData?.net_sales?.net_sales,
-                              drawerCurrencySymbol
-                            ),
-                            period: formatBestPerformancePeriod(
-                              bestPerformanceData?.net_sales?.month,
-                              bestPerformanceData?.net_sales?.year
-                            ),
-                          },
-                          {
-                            label: "ASP",
-                            value: formatMoney(
-                              bestPerformanceData?.asp?.asp,
-                              drawerCurrencySymbol
-                            ),
-                            period: formatBestPerformancePeriod(
-                              bestPerformanceData?.asp?.month,
-                              bestPerformanceData?.asp?.year
-                            ),
-                          },
-                          {
-                            label: "CM1 Profit",
-                            value: formatMoneyNoDecimal(
-                              bestPerformanceData?.cm1_profit?.cm1_profit,
-                              drawerCurrencySymbol
-                            ),
-                            period: formatBestPerformancePeriod(
-                              bestPerformanceData?.cm1_profit?.month,
-                              bestPerformanceData?.cm1_profit?.year
-                            ),
-                          },
-                          {
-                            label: "CM1 Profit Per Unit",
-                            value: formatMoney(
-                              bestPerformanceData?.unit_wise_profitability
-                                ?.unit_wise_profitability,
-                              drawerCurrencySymbol
-                            ),
-                            period: formatBestPerformancePeriod(
-                              bestPerformanceData?.unit_wise_profitability?.month,
-                              bestPerformanceData?.unit_wise_profitability?.year
-                            ),
-                          },
-                        ].map((card, index) => (
-                          <div
-                            key={card.label}
-                            className={[
-                              "w-full rounded-xl bg-white shadow-sm p-1.5 2xl:p-2",
-                              "flex flex-col justify-between min-h-[78px]",
-                              getMetricBorderColorByLabel(card.label, index),
-                            ].join(" ")}
-                          >
-                            <div className="flex justify-between items-center">
-                              <span className="text-[10px] 2xl:text-xs font-medium text-charcoal-500">
-                                {formatMetricTitle(card.label)}
-                              </span>
-                            </div>
-
-                            <div className="mt-1 flex items-end justify-between gap-3 leading-tight tabular-nums">
-                              <div className="min-w-0">
-                                <div className="text-[10px] 2xl:text-xs font-medium text-charcoal-500 whitespace-nowrap">
-                                  {card.period}
-                                </div>
-
-                                <div className="mt-1 text-sm 2xl:text-lg font-semibold text-charcoal-500 whitespace-nowrap">
-                                  {card.value}
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-xs text-charcoal-500 2xl:text-sm">
-                        —
-                      </div>
-                    )}
-                  </div>
+                  <ProductBestPerformance
+                    key={block?.name}
+                    data={bestPerformanceData}
+                    loading={bestPerformanceLoading}
+                    error={bestPerformanceError}
+                    formatAmount={(value, decimals) =>
+                      decimals === 0 ? formatMoneyNoDecimal(value, drawerCurrencySymbol) : formatMoney(value, drawerCurrencySymbol)
+                    }
+                  />
                 )}
 
                 {/* Recommendations */}
@@ -4026,7 +3876,7 @@ export default function InputCostPage({ params }: Params) {
     useState<string | null>(null);
 
   const [aiBestPerformanceData, setAiBestPerformanceData] =
-    useState<ProductBestPerformanceData | null>(null);
+    useState<ProductBestPerformanceResponse | null>(null);
 
   const { data: userData } = useGetUserDataQuery();
   const { connections: amazonConnections } = useAmazonConnections();
@@ -6308,12 +6158,12 @@ export default function InputCostPage({ params }: Params) {
           throw new Error(json?.error || "Failed to fetch best performance");
         }
 
-        setAiBestPerformanceData(json?.best_performance ?? null);
+        if (!ac.signal.aborted) setAiBestPerformanceData(json);
       } catch (e: any) {
-        if (e?.name === "AbortError") return;
+        if (ac.signal.aborted || e?.name === "AbortError") return;
         setAiBestPerformanceError(e?.message || "Failed to load best performance");
       } finally {
-        setAiBestPerformanceLoading(false);
+        if (!ac.signal.aborted) setAiBestPerformanceLoading(false);
       }
     };
 

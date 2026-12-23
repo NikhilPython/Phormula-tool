@@ -8372,6 +8372,23 @@ def get_previous_global_data_for_live_bi(
     skuwise_items_us = safe_append_total_row(skuwise_items_us, "us")
     skuwise_items_global = safe_append_total_row(skuwise_items_global, "global")
 
+    # The marketplace drawer compares previous-period profit and ad spend for the same SKU.
+    for country, rows, end, usd_rate in (
+        ("uk", skuwise_items_uk, prev_end_uk, uk_to_usd_rate),
+        ("us", skuwise_items_us, prev_end_us, 1.0),
+    ):
+        if not rows:
+            continue
+        ads_by_sku, _ = fetch_adsdaily_sku_mtd_ads(int(user_id), country, prev_start, end)
+        for row in rows:
+            sku = str(row.get("sku") or "").strip()
+            units = _safe_float(row.get("total_quantity", row.get("net_quantity", row.get("quantity"))))
+            if not sku or sku.upper() in {"TOTAL", "GRAND_TOTAL"} or not units or row.get("profit") is None:
+                continue
+            rate = usd_rate if row.get("currency") == "USD" else 1.0
+            ads_spend = _safe_float(ads_by_sku.get(sku, {}).get("ads_spend")) * rate
+            row["cm2_profit_per_unit"] = round((_safe_float(row["profit"]) - ads_spend) / units, 2)
+
     # -------------------------------------------------------------------------
     # EXTRA TOTALS SAFELY
     # -------------------------------------------------------------------------

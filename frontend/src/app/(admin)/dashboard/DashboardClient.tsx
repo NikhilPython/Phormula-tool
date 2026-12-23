@@ -4129,7 +4129,7 @@ export default function DashboardPage() {
     };
 
     const buildDrawerMetricsWithAds = (
-        metrics: { label: string; value: string; color?: string }[] = [],
+        metrics: MetricItem[] = [],
         sourceRow: any
     ) => {
         const baseMetrics = metrics.filter((m) => {
@@ -7169,11 +7169,25 @@ export default function DashboardPage() {
             actionRows.filter((row: any) => row?.sku)
                 .map((row: any) => [String(row.sku).trim().toUpperCase(), row])
         );
+        const actionByProduct = new Map<string, any>(
+            actionRows.filter((row: any) => row?.product_name)
+                .map((row: any) => [String(row.product_name).trim().toUpperCase(), row])
+        );
 
         const mapRow = (r: any, idx?: number, isTotal = false): MonthlySkuwiseRow => {
             const skuKey = String(r.sku || r.product_name || "").trim().toUpperCase();
             const previousRow = previousBySku.get(skuKey);
             const actionRow = actionBySku.get(skuKey);
+            const cm2ActionRow = actionRow ?? (platform === "global"
+                ? actionByProduct.get(String(r.product_name ?? "").trim().toUpperCase())
+                : undefined);
+            const useComparisonRows = comparisonPeriod === "last30" || Boolean(pnlMarketplace);
+            const previousCm2PerUnit = useComparisonRows
+                ? previousRow?.cm2_profit_per_unit ?? previousRow?.cm2_profit_unit
+                : r.cm2_profit_per_unit_prev ?? cm2ActionRow?.cm2_profit_per_unit_prev;
+            const previousUnits = useComparisonRows
+                ? previousRow?.total_quantity ?? previousRow?.net_quantity ?? previousRow?.quantity
+                : r.quantity_prev ?? cm2ActionRow?.quantity_prev;
             const resolvedProductName = [
                 r.product_name,
                 previousRow?.product_name,
@@ -7266,7 +7280,11 @@ export default function DashboardPage() {
                 cm1_profit_per: Number(r.cm1_profit_per ?? actionRow?.profit_pct_curr ?? 0),
                 cm1_profit_per_unit: Number(r.cm1_profit_per_unit ?? actionRow?.unit_wise_profitability_curr ?? r.unit_wise_profitability ?? 0),
                 cm2_profit_per: Number(r.cm2_profit_per ?? actionRow?.cm2_margin_curr ?? 0),
-                cm2_profit_per_unit: Number(r.cm2_profit_per_unit ?? actionRow?.cm2_profit_per_unit_curr ?? 0),
+                cm2_profit_per_unit: Number(r.cm2_profit_per_unit ?? r.cm2_profit_unit ??
+                    (useComparisonRows ? undefined : cm2ActionRow?.cm2_profit_per_unit_curr) ?? 0),
+                cm2_profit_per_unit_prev: previousUnits != null && Number(previousUnits) === 0
+                    ? null
+                    : previousCm2PerUnit == null ? undefined : Number(previousCm2PerUnit),
                 profit: Number(r.profit ?? actionRow?.profit_curr ?? 0),
 
                 platform_fee: Number(r.platform_fee ?? 0),
@@ -12360,7 +12378,7 @@ export default function DashboardPage() {
 
     const formatDrawerMetricValue = (
         actualValue: number,
-        growthValue: number,
+        growthValue: number | null,
         type: "money" | "number" = "money",
         sourceCurrencyForValue: CurrencyCode = platform === "global" ? "USD" : biSourceCurrency,
         noDecimals: boolean = false
@@ -12377,7 +12395,7 @@ export default function DashboardPage() {
                     ? formatDisplayAmountNoDecimals(convertedValue)
                     : formatDisplayAmount(convertedValue);
 
-        return `${mainValue} (${formatDrawerGrowth(growthValue)})`;
+        return growthValue == null ? mainValue : `${mainValue} (${formatDrawerGrowth(growthValue)})`;
     };
 
     const getLiveBiProductRows = useCallback(() => {
@@ -12517,13 +12535,16 @@ export default function DashboardPage() {
                     0
                 ) || 0;
 
-            const cm2ProfitPerUnit =
-                Number(
-                    source?.cm2_profit_per_unit_curr ??
-                    source?.cm2_profit_per_unit ??
-                    source?.cm2_profit_unit ??
-                    0
-                ) || 0;
+            const useComparisonRows = comparisonPeriod === "last30" || Boolean(pnlMarketplace);
+            const cm2ProfitPerUnit = Number(
+                (!useComparisonRows ? source?.cm2_profit_per_unit_curr : undefined) ??
+                pnlRow?.cm2_profit_per_unit ?? 0
+            );
+            const previousCm2ProfitPerUnit = pnlRow.cm2_profit_per_unit_prev !== undefined || useComparisonRows
+                ? pnlRow.cm2_profit_per_unit_prev
+                : liveRow?.quantity_prev != null && Number(liveRow.quantity_prev) === 0
+                    ? null
+                    : liveRow?.cm2_profit_per_unit_prev;
 
             const hasCm2 =
                 source?.cm2_profit_curr !== undefined ||
@@ -12556,12 +12577,12 @@ export default function DashboardPage() {
                     ? Number(source.cm2_profit_growth_pct)
                     : 0;
 
-            const cm2ProfitPerUnitGrowth =
-                source?.cm2_profit_per_unit_growth_pct !== undefined
-                    ? Number(source.cm2_profit_per_unit_growth_pct)
-                    : 0;
-
             const valueCurrency = pnlMarketplace ? displayCurrency : biSourceCurrency;
+            const hasPreviousCm2ProfitPerUnit = previousCm2ProfitPerUnit != null &&
+                Number.isFinite(Number(previousCm2ProfitPerUnit));
+            const cm2ProfitPerUnitGrowth = hasPreviousCm2ProfitPerUnit
+                ? safeDeltaPct(cm2ProfitPerUnit, Number(previousCm2ProfitPerUnit))
+                : null;
 
             return [
                 {
@@ -12601,12 +12622,12 @@ export default function DashboardPage() {
                         {
                             label: "CM2 profit per unit",
                             value: formatDrawerMetricValue(
-                                Math.round(cm2ProfitPerUnit),
+                                cm2ProfitPerUnit,
                                 cm2ProfitPerUnitGrowth,
                                 "money",
                                 valueCurrency
                             ),
-                            color: cm2ProfitPerUnitGrowth < 0 ? "#FF5C5C" : "#5EA68E",
+                            color: (cm2ProfitPerUnitGrowth ?? 0) < 0 ? "#FF5C5C" : "#5EA68E",
                         },
                     ]
                     : [
@@ -12639,6 +12660,7 @@ export default function DashboardPage() {
             pnlMarketplace,
             displayCurrency,
             biSourceCurrency,
+            comparisonPeriod,
             convertToDisplayCurrency,
             formatDisplayAmount,
             formatDisplayAmountNoDecimals,
@@ -12910,12 +12932,18 @@ export default function DashboardPage() {
                 return;
             }
 
-            openPnlSkuDrawer({
+            const pnlRow = (sku && finalMonthlySkuwiseRowsForTable.find(
+                (row) => !row.isTotal && !row.isOthers && normalizeDrawerKey(row.sku) === normalizeDrawerKey(sku)
+            )) || finalMonthlySkuwiseRowsForTable.find(
+                (row) => !row.isTotal && !row.isOthers &&
+                    normalizeDrawerKey(row.product_name) === normalizeDrawerKey(productName)
+            );
+            openPnlSkuDrawer(pnlRow || {
                 product_name: productName,
                 sku,
             } as MonthlySkuwiseTableRow);
         },
-        [openPnlSkuDrawer]
+        [openPnlSkuDrawer, finalMonthlySkuwiseRowsForTable]
     );
 
     const currentInventoryExportRows = useMemo(() => {

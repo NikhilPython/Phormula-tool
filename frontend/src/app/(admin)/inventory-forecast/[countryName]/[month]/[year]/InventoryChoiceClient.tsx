@@ -1,5 +1,6 @@
 'use client';
 
+import ProductBestPerformance, { type ProductBestPerformanceResponse } from "@/components/productwise/ProductBestPerformance";
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import * as XLSX from 'xlsx';
@@ -225,24 +226,6 @@ const INVENTORY_REQUIREMENT_MESSAGE =
 type DrawerMetric = {
   label: string;
   value: string;
-};
-
-type BestPerformanceMetric = {
-  month?: string;
-  year?: string | number;
-  units?: number;
-  net_sales?: number;
-  asp?: number;
-  cm1_profit?: number;
-  unit_wise_profitability?: number;
-};
-
-type ProductBestPerformanceData = {
-  units?: BestPerformanceMetric;
-  net_sales?: BestPerformanceMetric;
-  asp?: BestPerformanceMetric;
-  cm1_profit?: BestPerformanceMetric;
-  unit_wise_profitability?: BestPerformanceMetric;
 };
 
 type DrawerData = {
@@ -1271,13 +1254,6 @@ const formatDrawerDelta = (delta: string) => {
   return clean;
 };
 
-const formatBestPerformancePeriod = (month?: string, year?: string | number) => {
-  if (!month) return "-";
-  const shortMonth = String(month).slice(0, 3);
-  const shortYear = year ? String(year).slice(-2) : "";
-  return shortYear ? `${shortMonth}'${shortYear}` : shortMonth;
-};
-
 const ProductInsightDrawer = ({
   open,
   onClose,
@@ -1301,7 +1277,7 @@ const ProductInsightDrawer = ({
   countryName: string;
   bestPerformanceLoading: boolean;
   bestPerformanceError: string | null;
-  bestPerformanceData: ProductBestPerformanceData | null;
+  bestPerformanceData: ProductBestPerformanceResponse | null;
 }) => {
   if (!open) return null;
 
@@ -1352,37 +1328,6 @@ const ProductInsightDrawer = ({
       selectedMonthIndex === previousMonthIndex &&
       selectedYear === previousMonthYear
     );
-
-  const bestCards = [
-    {
-      label: "Units",
-      value: Math.round(drawerToNumber(bestPerformanceData?.units?.units)).toLocaleString(),
-      period: formatBestPerformancePeriod(bestPerformanceData?.units?.month, bestPerformanceData?.units?.year),
-    },
-    {
-      label: "Net Sales",
-      value: `${symbol}${Math.round(drawerToNumber(bestPerformanceData?.net_sales?.net_sales)).toLocaleString()}`,
-      period: formatBestPerformancePeriod(bestPerformanceData?.net_sales?.month, bestPerformanceData?.net_sales?.year),
-    },
-    {
-      label: "ASP",
-      value: `${symbol}${drawerToNumber(bestPerformanceData?.asp?.asp).toFixed(2)}`,
-      period: formatBestPerformancePeriod(bestPerformanceData?.asp?.month, bestPerformanceData?.asp?.year),
-    },
-    {
-      label: "CM1 Profit",
-      value: `${symbol}${Math.round(drawerToNumber(bestPerformanceData?.cm1_profit?.cm1_profit)).toLocaleString()}`,
-      period: formatBestPerformancePeriod(bestPerformanceData?.cm1_profit?.month, bestPerformanceData?.cm1_profit?.year),
-    },
-    {
-      label: "CM1 Profit Per Unit",
-      value: `${symbol}${drawerToNumber(bestPerformanceData?.unit_wise_profitability?.unit_wise_profitability).toFixed(2)}`,
-      period: formatBestPerformancePeriod(
-        bestPerformanceData?.unit_wise_profitability?.month,
-        bestPerformanceData?.unit_wise_profitability?.year
-      ),
-    },
-  ];
 
   return (
     <AnimatePresence>
@@ -1474,44 +1419,15 @@ const ProductInsightDrawer = ({
                     </div>
                   </div>
 
-                  <div>
-                    <PageBreadcrumb pageTitle="Overall Best Performance" variant="page" align="left" textSize="xl" />
-                    <p className="mb-2 mt-1 text-xs text-charcoal-500 2xl:text-sm">
-                      Best performance is calculated from overall historical data, not just the selected period.
-                    </p>
-
-                    {bestPerformanceLoading ? (
-                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-                        {Array.from({ length: 5 }).map((_, index) => (
-                          <div key={index} className="h-20.5 animate-pulse rounded-xl border border-slate-200 bg-slate-50" />
-                        ))}
-                      </div>
-                    ) : bestPerformanceError ? (
-                      <div className="rounded-lg border border-red-100 bg-red-50 px-3 py-3 text-xs text-red-600 2xl:text-sm">
-                        {bestPerformanceError}
-                      </div>
-                    ) : bestPerformanceData ? (
-                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-                        {bestCards.map((card, index) => (
-                          <div
-                            key={card.label}
-                            className={[
-                              "flex min-h-19.5 w-full flex-col justify-between rounded-xl border border-t-4 bg-white p-1.5 shadow-sm 2xl:p-2",
-                              getDrawerMetricBorder(card.label, index),
-                            ].join(" ")}
-                          >
-                            <span className="text-[10px] font-medium text-charcoal-500 2xl:text-xs">{card.label}</span>
-                            <div className="mt-1">
-                              <div className="whitespace-nowrap text-[10px] font-medium text-charcoal-500 2xl:text-xs">{card.period}</div>
-                              <div className="mt-1 whitespace-nowrap text-sm font-semibold text-charcoal-500 2xl:text-lg">{card.value}</div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-xs text-charcoal-500 2xl:text-sm">—</div>
-                    )}
-                  </div>
+                  <ProductBestPerformance
+                    key={data.productName}
+                    data={bestPerformanceData}
+                    loading={bestPerformanceLoading}
+                    error={bestPerformanceError}
+                    formatAmount={(value, decimals) =>
+                      symbol + value.toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
+                    }
+                  />
 
                   {showRecommendations ? (
                     <div>
@@ -1763,12 +1679,14 @@ export default function InventoryFlowPage() {
   }, []);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const productDrawerRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => productDrawerRequest.current?.abort(), []);
   const [drawerLoading, setDrawerLoading] = useState(false);
   const [drawerError, setDrawerError] = useState<string | null>(null);
   const [drawerData, setDrawerData] = useState<DrawerData | null>(null);
   const [bestPerformanceLoading, setBestPerformanceLoading] = useState(false);
   const [bestPerformanceError, setBestPerformanceError] = useState<string | null>(null);
-  const [bestPerformanceData, setBestPerformanceData] = useState<ProductBestPerformanceData | null>(null);
+  const [bestPerformanceData, setBestPerformanceData] = useState<ProductBestPerformanceResponse | null>(null);
   const [drawerPeriodMonth, setDrawerPeriodMonth] = useState<string>(effectiveMonth);
   const [drawerPeriodYear, setDrawerPeriodYear] = useState<string>(effectiveYear);
 
@@ -1788,6 +1706,9 @@ export default function InventoryFlowPage() {
   ) => {
     const normalizedProduct = drawerNormalize(productName);
     if (!productName || ["total", "grand total", "others", "other skus", "-"].includes(normalizedProduct)) return;
+
+    productDrawerRequest.current?.abort();
+    const { signal } = (productDrawerRequest.current = new AbortController());
 
     const clickedRow = (excelData || []).find((row) => {
       const rowProduct = row?.["Product Name"] ?? row?.product_name ?? row?.productName;
@@ -1830,42 +1751,44 @@ export default function InventoryFlowPage() {
           home_currency: drawerCurrencySymbol(countryName),
         }),
         cache: "no-store",
+        signal,
       })
         .then(async (response) => {
           const json = await response.json().catch(() => ({}));
           if (!response.ok) {
             throw new Error(json?.error || json?.message || "Failed to load best performance");
           }
-          setBestPerformanceData(json?.best_performance ?? null);
+          if (!signal.aborted) setBestPerformanceData(json);
         })
         .catch((bestError: any) => {
-          setBestPerformanceError(bestError?.message || "Failed to load best performance");
+          if (!signal.aborted) setBestPerformanceError(bestError?.message || "Failed to load best performance");
         })
         .finally(() => {
-          setBestPerformanceLoading(false);
+          if (!signal.aborted) setBestPerformanceLoading(false);
         });
 
       if (isCurrentDrawerMonth) {
         const params = new URLSearchParams({ countryName });
-        const response = await fetch(`${baseUrl}/live_mtd_bi?${params.toString()}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+        const response = await fetch(`${baseUrl}/live_mtd_bi?${params.toString()}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal });
         const json = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(json?.error || json?.message || "Failed to load live product insight");
-        setDrawerData(buildLiveDrawerData(json, clickedRow, productName, sku, countryName));
+        if (!signal.aborted) setDrawerData(buildLiveDrawerData(json, clickedRow, productName, sku, countryName));
       } else {
         const timeline = String(monthNames.indexOf(normalizedPeriodMonth as any) + 1);
         const params = new URLSearchParams({ country: countryName, period: "monthly", timeline, year: periodYear });
-        const response = await fetch(`${baseUrl}/summary?${params.toString()}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+        const response = await fetch(`${baseUrl}/summary?${params.toString()}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal });
         const json = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(json?.error || json?.message || "Failed to load historic product insight");
-        setDrawerData(buildHistoricDrawerData(json, clickedRow, productName, sku, countryName));
+        if (!signal.aborted) setDrawerData(buildHistoricDrawerData(json, clickedRow, productName, sku, countryName));
       }
 
       await bestPerformancePromise;
     } catch (err: any) {
+      if (signal.aborted) return;
       setDrawerError(err?.message || "Failed to load product details");
       setBestPerformanceLoading(false);
     } finally {
-      setDrawerLoading(false);
+      if (!signal.aborted) setDrawerLoading(false);
     }
   };
 
@@ -2805,6 +2728,7 @@ export default function InventoryFlowPage() {
         <ProductInsightDrawer
           open={drawerOpen}
           onClose={() => {
+            productDrawerRequest.current?.abort();
             setDrawerOpen(false);
             setDrawerData(null);
             setDrawerError(null);
