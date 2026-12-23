@@ -1373,6 +1373,8 @@ def process_skuwise_us_data(user_id, country, month, year):
             "WAREHOUSE_LOST",
             "WAREHOUSE_DAMAGE",
             "MISSING_FROM_INBOUND",
+            "MISSING_FROM_INBOUND_CLAWBACK",
+            "COMPENSATED_CLAWBACK",
             "FREE_REPLACEMENT_REFUND_ITEMS",
         }
 
