@@ -1293,7 +1293,7 @@ const AppSidebar: React.FC = () => {
       >
         {showText && (
           <Link
-            href="/"
+            href={liveDashboardPath}
             className="flex items-center gap-2"
           >
             <Image

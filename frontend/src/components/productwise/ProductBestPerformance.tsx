@@ -1,12 +1,13 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useState } from "react";
 import PageBreadcrumb from "@/components/common/PageBreadCrumb";
+import SegmentedToggle from "@/components/ui/SegmentedToggle";
 
 const periods = [
-  { value: "overall", label: "Overall" },
-  { value: "last_12_months", label: "Last 12 months" },
   { value: "last_6_months", label: "Last 6 months" },
+  { value: "last_12_months", label: "Last 12 months" },
+  { value: "overall", label: "Overall" },
 ] as const;
 
 type Period = (typeof periods)[number]["value"];
@@ -36,8 +37,7 @@ type Props = {
 };
 
 export default function ProductBestPerformance({ data, loading, error, formatAmount }: Props) {
-  const [period, setPeriod] = useState<Period>("overall");
-  const filterId = useId();
+  const [period, setPeriod] = useState<Period>("last_6_months");
   const best = period === "overall"
     ? data?.best_performance_by_period?.overall ?? data?.best_performance
     : data?.best_performance_by_period?.[period];
@@ -46,15 +46,14 @@ export default function ProductBestPerformance({ data, loading, error, formatAmo
     <section>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <PageBreadcrumb pageTitle="Best Performance" variant="page" align="left" textSize="xl" />
-        <label htmlFor={filterId} className="sr-only">Best performance period</label>
-        <select
-          id={filterId}
-          value={period}
-          onChange={(event) => setPeriod(event.target.value as Period)}
-          className="max-w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 pr-8 text-sm font-medium text-charcoal-500 focus:border-green-500 focus:outline-none focus:ring-1 focus:ring-green-500"
-        >
-          {periods.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-        </select>
+        <div role="group" aria-label="Best performance period" className="min-w-0 max-w-full">
+          <SegmentedToggle<Period>
+            value={period}
+            options={[...periods]}
+            onChange={setPeriod}
+            className="max-w-full"
+          />
+        </div>
       </div>
 
       <p className="mb-2 mt-1 text-xs text-charcoal-500 2xl:text-sm">

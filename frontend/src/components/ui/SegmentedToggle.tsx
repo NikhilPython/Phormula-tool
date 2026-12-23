@@ -80,6 +80,7 @@ export default function SegmentedToggle<T extends SegmentedValue = SegmentedValu
               <button
                 key={String(opt.value)}
                 type="button"
+                aria-pressed={active}
                 onClick={() => onChange(opt.value)}
                 className={[
                   "flex-none",
