@@ -569,13 +569,17 @@ def _finite(value):
 def amazon_fee_amount(row):
     """Prefer the actual report amazon_fee; live reports have fee aliases."""
     fees = _finite(row.get("amazon_fee"))
-    if fees is None:
-        for key in ("amazon_fees", "marketplace_fees"):
-            fees = _finite(row.get(key))
-            if fees:
-                return abs(fees)
-        fees = abs(_finite(row.get("selling_fees")) or 0) + abs(_finite(row.get("fba_fees")) or 0)
-    return abs(fees)
+    if fees not in (None, 0):
+        return abs(fees)
+
+    for key in ("amazon_fees", "marketplace_fees"):
+        fees = _finite(row.get(key))
+        if fees not in (None, 0):
+            return abs(fees)
+
+    return abs(_finite(row.get("selling_fees")) or 0) + abs(
+        _finite(row.get("fba_fees")) or 0
+    )
 
 
 def amazon_fee_percentage(row):
