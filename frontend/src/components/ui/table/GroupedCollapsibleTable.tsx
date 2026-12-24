@@ -1668,7 +1668,9 @@ export default function GroupedCollapsibleTable<RowT>({
               ? {
                 position: "sticky",
                 bottom: 0,
-                zIndex: 20,
+                // Keep the frozen label cells above the other total cells
+                // during horizontal scrolling, matching the regular rows.
+                zIndex: colIndex < stickyLeftCount ? 30 : 20,
                 backgroundColor: "#EFEFEF",
               }
               : {}),
