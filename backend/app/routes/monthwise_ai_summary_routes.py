@@ -9,6 +9,7 @@ from app.utils.monthwise_ai_summary_utils import get_or_create_summary, get_or_c
 from app.utils.token_utils import get_effective_user_id_from_token
 from app.utils.history_graph_utils import get_performance_trend
 from openai import RateLimitError
+from app.ai_agent.chatbot_provider import groq_selected, create_legacy_chat_client
 
 summary_bp = Blueprint("summary_bp", __name__)
 
@@ -170,6 +171,11 @@ def summary():
             if timeline not in ("ALL", ""):
                 return jsonify({"error": "Invalid timeline for yearly. Use 'ALL'"}), 400
 
+        # Reuse the chatbot's opt-in free-provider chain for this dashboard only.
+        ai_options = (
+            {"chatbot_client": create_legacy_chat_client(), "allow_local_fallback": True}
+            if groq_selected() else {}
+        )
         if country == "global":
             result = get_or_create_global_summary(
                 user_id=user_id,
@@ -177,7 +183,8 @@ def summary():
                 period=period,
                 timeline=timeline,
                 year=year,
-                force_regenerate=False
+                force_regenerate=False,
+                **ai_options
             )
         else:
             result = get_or_create_summary(
@@ -187,7 +194,8 @@ def summary():
                 period=period,
                 timeline=timeline,
                 year=year,
-                force_regenerate=False
+                force_regenerate=False,
+                **ai_options
             )
 
         return jsonify(result), 200

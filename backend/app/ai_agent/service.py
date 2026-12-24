@@ -8,8 +8,7 @@ from copy import deepcopy
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
-from langchain_openai import ChatOpenAI
-from app.ai_agent.chatbot_provider import create_chat_llm
+from app.ai_agent.chatbot_provider import create_chat_llm, groq_selected, ChatbotAIUnavailable
 from pydantic import BaseModel, Field
 from openai import RateLimitError
 
@@ -108,14 +107,8 @@ def _safe_result_copy(result: Dict[str, Any]) -> Dict[str, Any]:
         return dict(clean_result)
 
 
-_scenario_llm = (
-    ChatOpenAI(
-        model=os.getenv("AI_AGENT_SUGGESTION_MODEL", "gpt-4.1-mini"),
-        api_key=os.getenv("OPENAI_API_KEY"),
-        temperature=0.3,
-    )
-    if os.getenv("OPENAI_API_KEY")
-    else None
+_scenario_llm = create_chat_llm(
+    model=os.getenv("AI_AGENT_SUGGESTION_MODEL", "gpt-4.1-mini"), temperature=0.3,
 )
 _suggestion_llm = create_chat_llm(
     model=os.getenv("AI_AGENT_SUGGESTION_MODEL", "gpt-4.1-mini"), temperature=0.3,
@@ -125,9 +118,43 @@ _verifier_llm = create_chat_llm(
 )
 
 
+def _local_what_if_scenario_analysis(scenario_context: Dict[str, Any]) -> str:
+    """Describe validated public scenario outputs only; do not recompute P&L."""
+    baseline = scenario_context["baseline"]
+    scenario = scenario_context["scenario"]
+    currency = scenario_context.get("currency") or ""
+
+    def money(value):
+        return f"{currency} {value:,.2f}".strip()
+
+    def units(value):
+        return f"{value:,.2f}".rstrip("0").rstrip(".")
+
+    def direction(field):
+        if scenario[field] > baseline[field]:
+            return "increases"
+        if scenario[field] < baseline[field]:
+            return "decreases"
+        return "is unchanged"
+
+    lines = [
+        f"- Calculated comparison (AI temporarily unavailable): Units {units(baseline['units'])} to {units(scenario['units'])}; ASP {money(baseline['asp'])} to {money(scenario['asp'])}; sales {direction('net_sales')} (projected {money(scenario['net_sales'])}).",
+        f"- Ads {money(baseline['ads'])} to {money(scenario['ads'])}; CM2 {direction('cm2')} (projected {money(scenario['cm2'])}), and margin {direction('cm2_margin')} (projected {scenario['cm2_margin']:.2f}%).",
+    ]
+    goal = scenario.get("target_roas_goal")
+    break_even = scenario.get("estimated_break_even_roas")
+    if goal is not None and break_even is not None:
+        lines.append(f"- ROAS goal {goal:.2f}x; modeled break-even {break_even:.2f}x. The goal alone does not change projected sales or CM2.")
+    else:
+        lines.append("- Review the projected sales, ad spend and CM2 margin together before applying the scenario.")
+    return "\n".join(lines)
+
+
 def generate_what_if_scenario_analysis(scenario_context: Dict[str, Any]) -> str:
     """Explain a formula-calculated what-if result without changing its numbers."""
     if _scenario_llm is None:
+        if groq_selected():
+            return _local_what_if_scenario_analysis(scenario_context)
         raise RuntimeError("AI scenario analysis is unavailable because the AI model is not configured.")
 
     prompt = f"""You are Phormula's concise Amazon seller scenario analyst.
@@ -138,7 +165,10 @@ Interpret positive COGS, Amazon fees, storage, other fees, and applicable shippi
 Scenario facts:
 {json.dumps(scenario_context, ensure_ascii=False, default=str)}"""
 
-    response = _scenario_llm.invoke(prompt)
+    try:
+        response = _scenario_llm.invoke(prompt)
+    except ChatbotAIUnavailable:
+        return _local_what_if_scenario_analysis(scenario_context)
     content = getattr(response, "content", "")
     if isinstance(content, list):
         content = "\n".join(

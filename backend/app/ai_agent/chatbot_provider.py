@@ -165,8 +165,21 @@ def create_chat_llm(*, model, temperature):
 
 
 class _GroqCompletions:
+    def __init__(self):
+        # Request-scoped flag: a dashboard must not cache an exhausted response.
+        self.failed = False
+
     def create(self, **kwargs):
-        return _groq_completion(**kwargs)
+        try:
+            return _groq_completion(**kwargs)
+        except ChatbotAIUnavailable:
+            self.failed = True
+            raise
+
+
+def create_free_chat_client():
+    """Create an explicit free-only client, even when keys are missing."""
+    return SimpleNamespace(chat=SimpleNamespace(completions=_GroqCompletions()))
 
 
 def create_legacy_chat_client():
@@ -174,6 +187,6 @@ def create_legacy_chat_client():
     if groq_selected():
         if not _free_api_configured():
             return None
-        return SimpleNamespace(chat=SimpleNamespace(completions=_GroqCompletions()))
+        return create_free_chat_client()
     key = os.getenv("OPENAI_API_KEY")
     return OpenAI(api_key=key) if key else None

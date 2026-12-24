@@ -15,6 +15,7 @@ from app.utils.formulas_utils import safe_num
 from app.utils.uk_prompts_utils import AI_SYSTEM_PROMPT_1, AI_SYSTEM_PROMPT_2, AI_SYSTEM_PROMPT_3_POLISHER, AI_GLOBAL_COMPARISON_PROMPT, get_excel_recommendation_from_metrics
 from app import db
 from openai import OpenAIError
+from app.ai_agent.chatbot_provider import ChatbotAIUnavailable
 from app.utils.uk_coverage_ratio_utils import compute_inventory_coverage_ratio
 
 
@@ -4595,6 +4596,27 @@ def render_month_end_summary(
 #         "source": "ai",
 #     }
 
+def _dashboard_ai_call(prompt_fn, chatbot_client, allow_local_fallback, *args, **kwargs):
+    """Prevent paid fallback if dashboard free mode lacks a configured key."""
+    if allow_local_fallback and chatbot_client is None:
+        raise ChatbotAIUnavailable("Free AI is not configured.")
+    return prompt_fn(*args, chatbot_client=chatbot_client, **kwargs)
+
+
+def _local_portfolio_takeaway(period_pct_changes):
+    """Report only existing computed changes; never infer causes without the LLM."""
+    values = period_pct_changes or {}
+    parts = []
+    for key, label in (("units", "Units"), ("asp", "ASP"), ("net_sales", "Net sales"),
+                       ("cm1_profit", "CM1 profit"), ("cm2_profit", "CM2 profit"),
+                       ("advertising", "Advertising")):
+        value = values.get(key)
+        if isinstance(value, (int, float)) and np.isfinite(value):
+            parts.append(f"{label}: {value:+.2f}%")
+    note = "AI narrative is temporarily unavailable. Showing calculated insights and existing rule-based actions."
+    return note + (" Period changes: " + "; ".join(parts) + "." if parts else "")
+
+
 def get_or_create_summary(
     user_id,
     country,
@@ -4605,7 +4627,8 @@ def get_or_create_summary(
     objective=None,
     target_sku: str | list | None = None,
     force_regenerate=False,
-    chatbot_client=None
+    chatbot_client=None,
+    allow_local_fallback=False
 ):
 
     # ============================================================
@@ -5211,6 +5234,7 @@ def get_or_create_summary(
     # ============================================================
     analysis_insights = {}
     analysis_raw = ""
+    ai_degraded = False
 
     if not single_sku_mode:
         ai_payload = {
@@ -5247,12 +5271,20 @@ def get_or_create_summary(
             ),
         }
 
-        analysis_raw = run_prompt_1_analysis(ai_payload, chatbot_client=chatbot_client)
-
         try:
-            analysis_insights = json.loads(analysis_raw)
-        except Exception:
-            analysis_insights = {}
+            analysis_raw = _dashboard_ai_call(
+                run_prompt_1_analysis, chatbot_client, allow_local_fallback, ai_payload
+            )
+        except ChatbotAIUnavailable:
+            if not allow_local_fallback:
+                raise
+            ai_degraded = True
+            analysis_insights = {"executive_takeaway": _local_portfolio_takeaway(period_pct_changes)}
+        else:
+            try:
+                analysis_insights = json.loads(analysis_raw)
+            except Exception:
+                analysis_insights = {}
 
     # ============================================================
     # PORTFOLIO NARRATIVE
@@ -5267,34 +5299,50 @@ def get_or_create_summary(
     strategy_raw = ""
 
     if analysis_insights or single_sku_mode:
-        sku_time_series = {}
+        if ai_degraded:
+            # Existing parser still applies deterministic SKU/inventory rules.
+            strategy_raw = "{}"
+        else:
+            try:
+                sku_time_series = {}
 
-        prompt_skus = top_5_skus if single_sku_mode else all_individual_skus
+                prompt_skus = top_5_skus if single_sku_mode else all_individual_skus
 
-        if analysis_anchor_year and analysis_anchor_month:
-            for sku in prompt_skus:
-                sku_time_series[sku] = build_rolling_sku_series(
-                    user_id=user_id,
-                    country=country,
-                    sku=sku,
-                    anchor_year=analysis_anchor_year,
-                    anchor_month=analysis_anchor_month
+                if analysis_anchor_year and analysis_anchor_month:
+                    for sku in prompt_skus:
+                        sku_time_series[sku] = build_rolling_sku_series(
+                            user_id=user_id,
+                            country=country,
+                            sku=sku,
+                            anchor_year=analysis_anchor_year,
+                            anchor_month=analysis_anchor_month
+                        )
+
+                strategy_raw = _dashboard_ai_call(
+                    run_prompt_2_strategy, chatbot_client, allow_local_fallback,
+                    analysis_insights=analysis_insights,
+                    sku_mom=sku_mom,
+                    objective_v2=objective_v2,
+                    focus_skus=prompt_skus,
+                    sku_time_series=sku_time_series,
+                    inventory_alerts=inventory_alerts,
+                    country=str(country).lower(),
+                    sku_inventory_flags=sku_inventory_flags,
+                    sku_ads_context=sku_ads_context,
+                    ads_monthly=ads_monthly,
+                    remaining_skus_context=remaining_skus_context,
                 )
 
-        strategy_raw = run_prompt_2_strategy(
-            analysis_insights=analysis_insights,
-            sku_mom=sku_mom,
-            objective_v2=objective_v2,
-            focus_skus=prompt_skus,
-            sku_time_series=sku_time_series,
-            inventory_alerts=inventory_alerts,
-            country=str(country).lower(),
-            sku_inventory_flags=sku_inventory_flags,
-            sku_ads_context=sku_ads_context,
-            ads_monthly=ads_monthly,
-            remaining_skus_context=remaining_skus_context,
-            chatbot_client=chatbot_client
-        )
+            except ChatbotAIUnavailable:
+                if not allow_local_fallback:
+                    raise
+                ai_degraded = True
+                strategy_raw = "{}"
+                note = _local_portfolio_takeaway({})
+                previous_takeaway = analysis_insights.get("executive_takeaway", "")
+                analysis_insights["executive_takeaway"] = " ".join(
+                    part for part in (previous_takeaway, note) if isinstance(part, str) and part.strip()
+                )
 
         try:
             parsed = json.loads(strategy_raw)
@@ -5402,7 +5450,7 @@ def get_or_create_summary(
         all_sku_mom=all_sku_mom,
     )
 
-    if not single_sku_mode:
+    if not single_sku_mode and not ai_degraded:
         save_summary_to_db({
             "user_id": user_id,
             "country": country,
@@ -5430,7 +5478,7 @@ def get_or_create_summary(
         "objective": objective_v2,
         "sku_actions": sku_actions,
         "scope": scope,
-        "source": "ai",
+        "source": "local" if ai_degraded else "ai",
     }
 
 
@@ -6902,14 +6950,15 @@ def key_metrics_by_product_name(metrics_by_sku: dict) -> dict:
     return output
 
 
-def run_global_comparison_prompt(global_payload: dict) -> dict:
-    resp = openai_client.chat.completions.create(
+def run_global_comparison_prompt(global_payload: dict, chatbot_client=None) -> dict:
+    resp = (chatbot_client or openai_client).chat.completions.create(
         model="gpt-4.1",
         messages=[
             {"role": "system", "content": AI_GLOBAL_COMPARISON_PROMPT},
             {"role": "user", "content": json.dumps(global_payload, separators=(",", ":"))},
         ],
         temperature=0.2,
+        **({"response_format": {"type": "json_object"}} if chatbot_client is not None else {}),
     )
     try:
         return json.loads(resp.choices[0].message.content)
@@ -7292,7 +7341,9 @@ def get_or_create_global_summary(
     year,
     objective=None,
     target_sku: str | list | None = None,
-    force_regenerate=False
+    force_regenerate=False,
+    chatbot_client=None,
+    allow_local_fallback=False
 ):
     """
     Global is not a physical country table.
@@ -7496,6 +7547,8 @@ def get_or_create_global_summary(
                 objective=objective,
                 target_sku=target_sku,
                 force_regenerate=True,
+                chatbot_client=chatbot_client,
+                allow_local_fallback=allow_local_fallback,
             )
         )
 
@@ -7643,7 +7696,23 @@ def get_or_create_global_summary(
     # ============================================================
     # 5. RUN GLOBAL LLM
     # ============================================================
-    global_ai = run_global_comparison_prompt(global_payload)
+    ai_degraded = any(result.get("source") == "local" for result in country_results.values())
+    try:
+        global_ai = _dashboard_ai_call(
+            run_global_comparison_prompt, chatbot_client, allow_local_fallback, global_payload
+        )
+    except ChatbotAIUnavailable:
+        if not allow_local_fallback:
+            raise
+        ai_degraded = True
+        global_ai = {
+            "global_summary": "AI comparison is temporarily unavailable. Showing calculated Global SKU metrics.",
+            "country_comparison": [],
+            "uk_vs_us_comparison": [],
+            "product_journey_comparison": [],
+            "other_skus_comparison": {},
+            "global_overall_recommendation": "",
+        }
 
     # Keep frontend-compatible lowercase country action keys:
     # country_actions["UK"] becomes country_actions["uk"]
@@ -7719,40 +7788,41 @@ def get_or_create_global_summary(
     # ============================================================
     # 6. SAVE GLOBAL SUMMARY TO DB
     # ============================================================
-    save_summary_to_db({
-        "user_id": user_id,
-        "country": "global",
-        "marketplace_id": marketplace_id,
-        "period": period,
-        "timeline": timeline,
-        "year": year,
-        "summary": final_text,
-        "recommendations": json.dumps({
-        "global_ai": global_ai,
-        "overall_recommendation": global_ai.get("global_overall_recommendation", ""),
+    if not ai_degraded:
+        save_summary_to_db({
+            "user_id": user_id,
+            "country": "global",
+            "marketplace_id": marketplace_id,
+            "period": period,
+            "timeline": timeline,
+            "year": year,
+            "summary": final_text,
+            "recommendations": json.dumps({
+            "global_ai": global_ai,
+            "overall_recommendation": global_ai.get("global_overall_recommendation", ""),
 
-        # Frontend-compatible recommendation object
-        "frontend_recommendations": global_recommendations,
+            # Frontend-compatible recommendation object
+            "frontend_recommendations": global_recommendations,
 
-        "mapped_product_count": len(mapped_product_journeys),
-        "metrics_debug": metrics_debug,
-        "available_countries": available_countries,
+            "mapped_product_count": len(mapped_product_journeys),
+            "metrics_debug": metrics_debug,
+            "available_countries": available_countries,
 
-        "allow_global_recommendations": allow_global_recommendations,
+            "allow_global_recommendations": allow_global_recommendations,
 
-        "metrics": metrics,
-        "metrics_by_country": country_usd_metrics,
-        "metrics_uk": country_usd_metrics.get("uk", {}),
-        "metrics_us": country_usd_metrics.get("us", {}),
+            "metrics": metrics,
+            "metrics_by_country": country_usd_metrics,
+            "metrics_uk": country_usd_metrics.get("uk", {}),
+            "metrics_us": country_usd_metrics.get("us", {}),
 
-        # ✅ NEW
-        "country_contribution_context": country_contribution_context,
+            # ✅ NEW
+            "country_contribution_context": country_contribution_context,
 
-        "inventory_alerts": inventory_alerts_by_country,
-        "objectives": objectives_by_country,
-    }),
-        "upsert": True,
-    })
+            "inventory_alerts": inventory_alerts_by_country,
+            "objectives": objectives_by_country,
+        }),
+            "upsert": True,
+        })
 
     # ============================================================
     # 7. RETURN FRESH AI RESPONSE
@@ -7760,7 +7830,7 @@ def get_or_create_global_summary(
     return {
         "summary": final_text,
         "scope": "global",
-        "source": "ai",
+        "source": "local" if ai_degraded else "ai",
         "global_ai": global_ai,
         "overall_recommendation": global_ai.get("global_overall_recommendation", ""),
         "recommendations": global_recommendations,

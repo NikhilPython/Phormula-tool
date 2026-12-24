@@ -3386,6 +3386,7 @@ def build_global_journey_comparison_for_product(
     product_name,
     uk_data,
     us_data,
+    chatbot_client=None,
 ):
     """
     Creates one combined UK+US historical journey comparison for a product.
@@ -3484,7 +3485,7 @@ Rules:
 """
 
     try:
-        resp = openai_client.chat.completions.create(
+        resp = (chatbot_client or openai_client).chat.completions.create(
             model="gpt-4o-mini",
             messages=[
                 {
@@ -3497,6 +3498,7 @@ Rules:
                 },
             ],
             temperature=0.2,
+            **({"response_format": {"type": "json_object"}} if chatbot_client is not None else {}),
         )
 
         raw = resp.choices[0].message.content or "{}"
@@ -4001,8 +4003,8 @@ def pct_change_2(prev, curr):
 
 
 
-def run_live_prompt_1_analysis(payload: dict) -> dict:
-    resp = oa_client.chat.completions.create(
+def run_live_prompt_1_analysis(payload: dict, chatbot_client=None) -> dict:
+    resp = (chatbot_client or oa_client).chat.completions.create(
         model="gpt-4o",
         messages=[
             {"role": "system", "content": LIVE_BI_PROMPT_1_ANALYSIS},
@@ -4019,6 +4021,7 @@ def run_live_prompt_1_5_summary(
     analysis_output: dict,
     numeric_context: dict,
     user_objective: dict,
+    chatbot_client=None,
 ) -> dict:
     payload = {
         "analysis_output": analysis_output,
@@ -4027,7 +4030,7 @@ def run_live_prompt_1_5_summary(
     }
 
     try:
-        resp = oa_client.chat.completions.create(
+        resp = (chatbot_client or oa_client).chat.completions.create(
             model="gpt-4o",
             messages=[
                 {"role": "system", "content": LIVE_BI_PROMPT_1_5_SUMMARY},
@@ -4065,8 +4068,8 @@ def run_live_prompt_1_5_summary(
         }
 
 
-def run_inventory_ai_summary(inventory_summary: dict) -> dict:
-    resp = oa_client.chat.completions.create(
+def run_inventory_ai_summary(inventory_summary: dict, chatbot_client=None) -> dict:
+    resp = (chatbot_client or oa_client).chat.completions.create(
         model="gpt-4o",
         messages=[
             {"role": "system", "content": LIVE_BI_INVENTORY_SUMMARY_PROMPT},
@@ -6128,7 +6131,7 @@ def generate_sku_inventory_flags(
     return flags
 
 
-def generate_live_insight_with_app_context(app, item, country, prev_label, curr_label, user_id, month2):
+def generate_live_insight_with_app_context(app, item, country, prev_label, curr_label, user_id, month2, chatbot_client=None):
     with app.app_context():
         return generate_live_insight(
             item,
@@ -6136,7 +6139,8 @@ def generate_live_insight_with_app_context(app, item, country, prev_label, curr_
             prev_label,
             curr_label,
             user_id,
-            month2
+            month2,
+            chatbot_client=chatbot_client,
         )
 
 
@@ -6243,7 +6247,7 @@ def generate_live_insight_with_app_context(app, item, country, prev_label, curr_
 
 
 
-def generate_live_insight(item, country, prev_label, curr_label, user_id, month2):
+def generate_live_insight(item, country, prev_label, curr_label, user_id, month2, chatbot_client=None):
 
     sku = safe_strip(item.get("sku"), default=None)
     product_name = safe_strip(item.get("product_name"), default="this product")
@@ -6306,7 +6310,8 @@ def generate_live_insight(item, country, prev_label, curr_label, user_id, month2
                 year=int(latest_year),
                 objective=None,
                 target_sku=key,
-                force_regenerate=True
+                force_regenerate=True,
+                **({"chatbot_client": chatbot_client, "allow_local_fallback": True} if chatbot_client is not None else {}),
             )
 
             global_ai = summary_result.get("global_ai") or {}
@@ -6382,7 +6387,8 @@ def generate_live_insight(item, country, prev_label, curr_label, user_id, month2
                 year=int(latest_year),
                 objective=None,
                 target_sku=key,
-                force_regenerate=True
+                force_regenerate=True,
+                **({"chatbot_client": chatbot_client, "allow_local_fallback": True} if chatbot_client is not None else {}),
             )
 
 

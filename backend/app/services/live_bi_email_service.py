@@ -42,6 +42,7 @@ from app.utils.live_bi_utils import (
 )
 from app.utils.uk_time_series_utils import build_remaining_skus_time_series, build_rolling_sku_series
 from app.utils.monthwise_ai_summary_utils import run_prompt_2_strategy
+from app.ai_agent.chatbot_provider import groq_selected, create_free_chat_client, ChatbotAIUnavailable
 
 
 def build_live_mtd_bi_payload(
@@ -53,6 +54,9 @@ def build_live_mtd_bi_payload(
     generate_ai_insights=False,
 ):
     # ✅ PRE-INITIALIZE
+    # Use the same opt-in free-provider chain as the dashboard. The email
+    # payload, renderer, scheduling and delivery logic remain unchanged.
+    email_ai_client = create_free_chat_client() if groq_selected() else None
     portfolio_recommendation = None
     sku_strategy_actions = {}
     remaining_skus_reco = None
@@ -357,9 +361,17 @@ def build_live_mtd_bi_payload(
         current_month=ranges["meta"]["current_month"],
     )
 
-    analysis = run_live_prompt_1_analysis(payload_ai)
+    try:
+        analysis = run_live_prompt_1_analysis(payload_ai, chatbot_client=email_ai_client)
+    except ChatbotAIUnavailable:
+        if email_ai_client is None:
+            raise
+        # The existing summary/strategy generators can still use numeric data.
+        # If they also fail, the existing email renderer supplies its fallback text.
+        analysis = {}
 
     summary_out = run_live_prompt_1_5_summary(
+        chatbot_client=email_ai_client,
         analysis_output=analysis,
         numeric_context={
             "periods": payload_ai["periods"],
@@ -476,6 +488,7 @@ def build_live_mtd_bi_payload(
 
     try:
         strategy_raw = run_prompt_2_strategy(
+            chatbot_client=email_ai_client,
             analysis_insights=analysis,
             objective_v2=user_objective,
             focus_skus=[r.get("sku") for r in top_80_skus],
@@ -551,6 +564,7 @@ def build_live_mtd_bi_payload(
                     curr_label,
                     user_id,
                     month2,
+                    chatbot_client=email_ai_client,
                 )
                 for item in skus_for_ai
             ]):

@@ -21,6 +21,7 @@ attach_adsdaily_mtd_ads_to_growth_rows, fetch_inventory_policy_context, fetch_cu
 from app.utils.email_utils import (send_live_bi_email,get_user_email_and_name_by_id,get_user_brand_name_by_id,has_recent_bi_email,mark_bi_email_sent,)
 from app.utils.mail_delivery import should_send_bi_email
 from app.utils.monthwise_ai_summary_utils import run_prompt_2_strategy
+from app.ai_agent.chatbot_provider import groq_selected, create_free_chat_client
 from app.utils.token_utils import get_effective_user_id_from_token
 from app.utils.pnl_column_placements import (
     VALID_AMAZON_FEES_PLACEMENTS,
@@ -1136,6 +1137,7 @@ def build_global_country_recommendations(
     anchor_year=None,
     anchor_month=None,
     analysis=None,
+    chatbot_client=None,
 ):
     """
     Builds country-specific recommendations for global Live BI.
@@ -1361,6 +1363,7 @@ def build_global_country_recommendations(
             sku_live_context=sku_live_context,
             ads_monthly=ads_monthly,
             remaining_skus_context={},
+            chatbot_client=chatbot_client,
         )
 
         strategy_parsed = json.loads(strategy_raw) if strategy_raw else {}
@@ -1499,6 +1502,7 @@ def build_global_product_journey_from_country_actions(
     uk_actions,
     us_actions,
     generate_ai=True,
+    chatbot_client=None,
 ):
     """
     Combines UK + US journey_summary by product_name.
@@ -1592,6 +1596,7 @@ def build_global_product_journey_from_country_actions(
             product_name=product_data.get("product_name"),
             uk_data=product_data.get("uk", {}),
             us_data=product_data.get("us", {}),
+            chatbot_client=chatbot_client,
         )
 
     return product_journey
@@ -2964,6 +2969,27 @@ def save_live_ai_cache(
     db.session.commit()
     return record
 
+def _live_free_ai_failed(client):
+    return client is not None and client.chat.completions.failed
+
+
+def _live_ai_cache_is_empty(cached_ai):
+    if not cached_ai:
+        return False
+    summary = cached_ai.get("summary") or {}
+    return not (cached_ai.get("analysis") or cached_ai.get("strategy")
+                or summary.get("summary_text") or summary.get("metric_bullets"))
+
+
+def _live_free_summary_if_needed(summary, client):
+    if not _live_free_ai_failed(client) or summary.get("summary_text") or summary.get("metric_bullets"):
+        return summary
+    return {
+        "summary_text": "AI narrative is temporarily unavailable. Calculated dashboard metrics and existing rule-based recommendations are still available.",
+        "metric_bullets": [],
+    }
+
+
 @live_data_bi_bp.route("/live_mtd_bi", methods=["GET"])
 def live_mtd_vs_previous(period_mode=None):
     auth_header = request.headers.get("Authorization")
@@ -2973,6 +2999,9 @@ def live_mtd_vs_previous(period_mode=None):
     token = auth_header.split(" ")[1]
 
     try:
+        # One free-only adapter is shared by all AI calls for this request.
+        live_ai_client = create_free_chat_client() if groq_selected() else None
+
         # ✅ PRE-INITIALIZE (VERY IMPORTANT)
         portfolio_recommendation = None
         sku_strategy_actions = {}
@@ -4085,6 +4114,8 @@ def live_mtd_vs_previous(period_mode=None):
                     objective_hash=objective_hash,
                 )
 
+                if live_ai_client is not None and not data_only_refresh and _live_ai_cache_is_empty(cached_ai):
+                    cached_ai = None
                 if cached_ai:
                     ai_last_refreshed_at = format_ai_last_refreshed_at(
                         cached_ai.get("created_at"),
@@ -4111,9 +4142,10 @@ def live_mtd_vs_previous(period_mode=None):
                 global_strategy_parsed = {}
             else:
                 try:
-                    analysis = run_live_prompt_1_analysis(payload_ai)
+                    analysis = run_live_prompt_1_analysis(payload_ai, chatbot_client=live_ai_client)
 
                     summary_out = run_live_prompt_1_5_summary(
+                    chatbot_client=live_ai_client,
                     analysis_output=analysis,
                     numeric_context={
                     "report_type": "global",
@@ -4249,6 +4281,7 @@ def live_mtd_vs_previous(period_mode=None):
                     }
 
                     global_strategy_raw = run_prompt_2_strategy(
+                        chatbot_client=live_ai_client,
                         analysis_insights=analysis or {},
                         objective_v2=user_objective,
                         focus_skus=[
@@ -4283,6 +4316,8 @@ def live_mtd_vs_previous(period_mode=None):
                 except Exception as e:
                     global_strategy_parsed = {}
 
+            summary_out = _live_free_summary_if_needed(summary_out, live_ai_client)
+
             portfolio_recommendation = (
                 global_strategy_parsed.get("portfolio_recommendation")
                 or global_strategy_parsed.get("recommendation")
@@ -4292,7 +4327,7 @@ def live_mtd_vs_previous(period_mode=None):
             if not portfolio_recommendation:
                 portfolio_recommendation = "AI portfolio recommendation could not be generated for this refresh."
 
-            if not cached_ai and not data_only_refresh:
+            if not cached_ai and not data_only_refresh and not _live_free_ai_failed(live_ai_client):
                 try:
                     ai_cache_record = save_live_ai_cache(
                         user_id=user_id,
@@ -4336,6 +4371,7 @@ def live_mtd_vs_previous(period_mode=None):
                     anchor_year=anchor_year,
                     anchor_month=anchor_month,
                     analysis=analysis,
+                    chatbot_client=live_ai_client,
                 )
 
                 recommended_actions_us = build_global_country_recommendations(
@@ -4348,12 +4384,14 @@ def live_mtd_vs_previous(period_mode=None):
                     anchor_year=anchor_year,
                     anchor_month=anchor_month,
                     analysis=analysis,
+                    chatbot_client=live_ai_client,
                 )
 
             product_journey = build_global_product_journey_from_country_actions(
                 uk_actions=recommended_actions_uk,
                 us_actions=recommended_actions_us,
                 generate_ai=not data_only_refresh,
+                chatbot_client=live_ai_client,
             )
 
             # -------------------------------------------------
@@ -6156,6 +6194,8 @@ def live_mtd_vs_previous(period_mode=None):
 
               
 
+                if live_ai_client is not None and not data_only_refresh and _live_ai_cache_is_empty(cached_ai):
+                    cached_ai = None
                 if cached_ai:
                     ai_last_refreshed_at = format_ai_last_refreshed_at(
                         cached_ai.get("created_at"),
@@ -6194,7 +6234,7 @@ def live_mtd_vs_previous(period_mode=None):
                 # ---------------------------
                 # PROMPT-1 (ANALYSIS)
                 # ---------------------------
-                analysis = run_live_prompt_1_analysis(payload_ai)
+                analysis = run_live_prompt_1_analysis(payload_ai, chatbot_client=live_ai_client)
 
                 # ---------------------------
                 # PROMPT-1.5 (EXECUTIVE SUMMARY)
@@ -6243,6 +6283,7 @@ def live_mtd_vs_previous(period_mode=None):
 
 
                 summary_out = run_live_prompt_1_5_summary(
+                    chatbot_client=live_ai_client,
                     analysis_output=analysis,
                     numeric_context=summary_numeric_context,
                     user_objective=user_objective,
@@ -6262,6 +6303,7 @@ def live_mtd_vs_previous(period_mode=None):
         # ===========================
         # EXTRACT EXECUTIVE SUMMARY  ✅ (THIS IS STEP 3)
         # ===========================
+        summary_out = _live_free_summary_if_needed(summary_out, live_ai_client)
         overall_summary_text = summary_out.get("summary_text", "")
         overall_summary_bullets = summary_out.get("metric_bullets", [])
 
@@ -6582,7 +6624,7 @@ def live_mtd_vs_previous(period_mode=None):
                     } if product_action_context.get("remaining_skus") else {},
                 }
 
-                strategy_raw = run_prompt_2_strategy(**strategy_debug_payload)
+                strategy_raw = run_prompt_2_strategy(**strategy_debug_payload, chatbot_client=live_ai_client)
 
                 if strategy_raw:
                     strategy_parsed = json.loads(strategy_raw)
@@ -6610,7 +6652,7 @@ def live_mtd_vs_previous(period_mode=None):
 
 
 
-        if (manual_ai_refresh or not cached_ai) and not data_only_refresh:
+        if (manual_ai_refresh or not cached_ai) and not data_only_refresh and not _live_free_ai_failed(live_ai_client):
             try:
                 ai_cache_record = save_live_ai_cache(
                     user_id=user_id,
@@ -6918,6 +6960,7 @@ def live_mtd_vs_previous(period_mode=None):
                         curr_label,
                         user_id,
                         month2,
+                        chatbot_client=live_ai_client,
                     )
                     for item in skus_for_ai
                 ]
