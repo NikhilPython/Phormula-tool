@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
 from langchain_openai import ChatOpenAI
+from app.ai_agent.chatbot_provider import create_chat_llm
 from pydantic import BaseModel, Field
 from openai import RateLimitError
 
@@ -107,7 +108,7 @@ def _safe_result_copy(result: Dict[str, Any]) -> Dict[str, Any]:
         return dict(clean_result)
 
 
-_suggestion_llm = (
+_scenario_llm = (
     ChatOpenAI(
         model=os.getenv("AI_AGENT_SUGGESTION_MODEL", "gpt-4.1-mini"),
         api_key=os.getenv("OPENAI_API_KEY"),
@@ -116,20 +117,17 @@ _suggestion_llm = (
     if os.getenv("OPENAI_API_KEY")
     else None
 )
-_verifier_llm = (
-    ChatOpenAI(
-        model=os.getenv("AI_AGENT_VERIFIER_MODEL", "gpt-4.1-mini"),
-        api_key=os.getenv("OPENAI_API_KEY"),
-        temperature=0,
-    )
-    if os.getenv("OPENAI_API_KEY")
-    else None
+_suggestion_llm = create_chat_llm(
+    model=os.getenv("AI_AGENT_SUGGESTION_MODEL", "gpt-4.1-mini"), temperature=0.3,
+)
+_verifier_llm = create_chat_llm(
+    model=os.getenv("AI_AGENT_VERIFIER_MODEL", "gpt-4.1-mini"), temperature=0,
 )
 
 
 def generate_what_if_scenario_analysis(scenario_context: Dict[str, Any]) -> str:
     """Explain a formula-calculated what-if result without changing its numbers."""
-    if _suggestion_llm is None:
+    if _scenario_llm is None:
         raise RuntimeError("AI scenario analysis is unavailable because the AI model is not configured.")
 
     prompt = f"""You are Phormula's concise Amazon seller scenario analyst.
@@ -140,7 +138,7 @@ Interpret positive COGS, Amazon fees, storage, other fees, and applicable shippi
 Scenario facts:
 {json.dumps(scenario_context, ensure_ascii=False, default=str)}"""
 
-    response = _suggestion_llm.invoke(prompt)
+    response = _scenario_llm.invoke(prompt)
     content = getattr(response, "content", "")
     if isinstance(content, list):
         content = "\n".join(
@@ -857,10 +855,7 @@ Context JSON:
     except Exception as exc:
 
         if _is_insufficient_quota_error(exc):
-            result["final_response"] = INSUFFICIENT_BALANCE_MESSAGE
-            result["error"] = "insufficient_quota"
-            result["insufficient_balance"] = True
-
+            # Verification is optional: keep the already-computed answer.
             result["answer_validation"] = {
                 "status": "failed",
                 "reason": "insufficient_quota",

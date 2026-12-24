@@ -17,13 +17,13 @@ import io
 import numpy as np
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-openai_client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+openai_client = OpenAI(api_key=os.getenv("OPENAI_API_KEY")) if os.getenv("OPENAI_API_KEY") else None
 
 llm = ChatOpenAI(
     model="gpt-4.1",
     api_key=os.getenv("OPENAI_API_KEY"),
     temperature=0.2,
-)
+) if os.getenv("OPENAI_API_KEY") else None
 
 
 load_dotenv()
@@ -1035,7 +1035,7 @@ def detect_risks_node(state: EventPlannerState) -> EventPlannerState:
     }
 
 
-def generate_execution_plan_node(state: EventPlannerState) -> EventPlannerState:
+def generate_execution_plan_node(state: EventPlannerState, chatbot_llm=None) -> EventPlannerState:
     analytics = state["analytics"]
     validation_errors = state.get("validation_errors", [])
 
@@ -1269,7 +1269,7 @@ Upper end of range:
 {retry_note}
 """
 
-    structured_llm = llm.with_structured_output(ExecutionPlan)
+    structured_llm = (chatbot_llm or llm).with_structured_output(ExecutionPlan)
     plan = structured_llm.invoke(
         [
             {"role": "system", "content": prompt},
@@ -1345,7 +1345,7 @@ def finalize_node(state: EventPlannerState) -> EventPlannerState:
     }
 
 
-def build_event_planner_graph(phormula_engine, amazon_engine):
+def build_event_planner_graph(phormula_engine, amazon_engine, chatbot_llm=None):
     graph = StateGraph(EventPlannerState)
 
     graph.add_node("load_context", load_context_node)
@@ -1357,7 +1357,7 @@ def build_event_planner_graph(phormula_engine, amazon_engine):
     graph.add_node("optimize_pricing", optimize_pricing_node)
 
     graph.add_node("detect_risks", detect_risks_node)
-    graph.add_node("generate_execution_plan", generate_execution_plan_node)
+    graph.add_node("generate_execution_plan", lambda state: generate_execution_plan_node(state, chatbot_llm=chatbot_llm))
     graph.add_node("validate_plan", validate_plan_node)
     graph.add_node("finalize", finalize_node)
 
@@ -1425,7 +1425,7 @@ graph = build_event_planner_graph(phormula_engine, amazon_engine)
 
 
 
-def build_plan_langgraph(payload, phormula_engine, amazon_engine):
+def build_plan_langgraph(payload, phormula_engine, amazon_engine, chatbot_llm=None):
 
     # Step 1: Load full sales data once
     sales_df = load_sales_data(
@@ -1446,7 +1446,7 @@ def build_plan_langgraph(payload, phormula_engine, amazon_engine):
     def run_sku(sku, payload):
         try:
             # ✅ Create graph per thread (avoids memory collision)
-            local_graph = build_event_planner_graph(phormula_engine, amazon_engine)
+            local_graph = build_event_planner_graph(phormula_engine, amazon_engine, chatbot_llm=chatbot_llm)
 
             initial_state = {
                 "user_id": int(payload["user_id"]),

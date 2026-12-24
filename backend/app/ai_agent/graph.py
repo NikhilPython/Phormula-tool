@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 from types import SimpleNamespace 
-from langchain_openai import ChatOpenAI
+from app.ai_agent.chatbot_provider import create_chat_llm, groq_selected
 from pydantic import BaseModel, Field
 from openai import RateLimitError
 from sqlalchemy import text
@@ -73,13 +73,10 @@ except Exception:
     amazon_engine = None
 
 
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-LLM_ENABLED = bool(OPENAI_API_KEY)
-
-planner_llm = ChatOpenAI(model="gpt-4.1", api_key=OPENAI_API_KEY, temperature=0) if LLM_ENABLED else None
-chat_llm = ChatOpenAI(model="gpt-4.1", api_key=OPENAI_API_KEY, temperature=0.5) if LLM_ENABLED else None
-explain_llm = ChatOpenAI(model="gpt-4.1", api_key=OPENAI_API_KEY, temperature=0.2) if LLM_ENABLED else None
-advisor_llm = ChatOpenAI(model="gpt-4.1", api_key=OPENAI_API_KEY, temperature=0.2) if LLM_ENABLED else None
+planner_llm = create_chat_llm(model="gpt-4.1", temperature=0)
+chat_llm = create_chat_llm(model="gpt-4.1", temperature=0.5)
+explain_llm = create_chat_llm(model="gpt-4.1", temperature=0.2)
+advisor_llm = create_chat_llm(model="gpt-4.1", temperature=0.2)
 
 
 ALIAS_MAP = {
@@ -1229,7 +1226,7 @@ def _plan_request(query: str, email_requested: bool = False) -> RequestPlan:
         )
     except Exception as exc:
 
-        if _is_insufficient_quota_error(exc):
+        if _is_insufficient_quota_error(exc) and not groq_selected():
             raise
 
         return fallback
@@ -2171,7 +2168,14 @@ def _run_event_planner(state: AgentState) -> AgentState:
         "future_event": {"month": int(state.get("future_event_month") or state.get("last_event_month") or 11), "year": now.year},
         "target_sales": state.get("target_sales"),
     }
-    result = build_plan_langgraph(payload, phormula_engine, amazon_engine)
+    if groq_selected():
+        if advisor_llm is None:
+            raise RuntimeError("Chatbot AI is not configured for event planning.")
+        result = build_plan_langgraph(
+            payload, phormula_engine, amazon_engine, chatbot_llm=advisor_llm
+        )
+    else:
+        result = build_plan_langgraph(payload, phormula_engine, amazon_engine)
     top_items = result[:3] if isinstance(result, list) else []
     summary: List[str] = []
     actions: List[str] = []

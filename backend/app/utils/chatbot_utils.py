@@ -1,7 +1,7 @@
 from __future__ import annotations
 import os
 import re
-from openai import OpenAI 
+from app.ai_agent.chatbot_provider import create_legacy_chat_client, groq_selected
 from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
@@ -282,7 +282,7 @@ def _fallback_natural_response(analysis: dict, user_query: str) -> str:
 
 
 try:
-    oa_client = OpenAI(api_key=OPENAI_API_KEY)
+    oa_client = create_legacy_chat_client()
 except Exception:
     oa_client = None
 
@@ -341,7 +341,7 @@ def plan_query(user_query: str) -> Dict[str, Any]:
     }
 
     
-    client = oa_client or OpenAI()
+    client = oa_client
 
     raw_json = "{}"
     try:
@@ -3978,7 +3978,7 @@ _INTENT_SYSTEM = (
 
 def route_intent(user_query: str) -> Dict[str, Any]:
     """LLM-based semantic router: analytics vs general_finance vs chit_chat/out_of_scope."""
-    client = oa_client or OpenAI(api_key=OPENAI_API_KEY)
+    client = oa_client
     try:
         resp = client.chat.completions.create(
             model="gpt-4o",
@@ -4012,7 +4012,7 @@ def generate_general_answer(user_query: str) -> str:
     """Use ChatGPT-like fallback for general marketplace/finance/business questions."""
     if oa_client is None:
         # Fail-safe local response
-        return f"Here’s a quick take:\n- {user_query.strip()} (general explanation requested)\n- I don’t have an OpenAI client configured, so this is a placeholder."
+        return f"Here’s a quick take:\n- {user_query.strip()} (general explanation requested)\n- I don’t have a chatbot AI configured, so this is a placeholder."
     try:
         resp = oa_client.chat.completions.create(
             model="gpt-4o",
@@ -4390,6 +4390,8 @@ class BusinessAdvisor:
 
 
             # 🔒 STEP 2: Always regenerate (advisor must be fresh)
+            if groq_selected() and oa_client is None:
+                return ["I couldn't generate recommendations right now. Please try again in a moment."]
             analyst_result = get_or_create_summary(
                 user_id=user_id,
                 country=country,
@@ -4400,6 +4402,7 @@ class BusinessAdvisor:
                 objective=objective,
                 force_regenerate=True,
                 target_sku=target_sku,
+                **({"chatbot_client": oa_client} if groq_selected() else {}),
             )
 
             if not analyst_result:

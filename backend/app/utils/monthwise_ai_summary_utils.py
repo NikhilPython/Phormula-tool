@@ -2839,14 +2839,15 @@ def resolve_comparison(period, timeline, year):
 
     raise ValueError("Invalid period")
 
-def run_prompt_1_analysis(ai_payload):
-    resp = openai_client.chat.completions.create(
+def run_prompt_1_analysis(ai_payload, chatbot_client=None):
+    resp = (chatbot_client or openai_client).chat.completions.create(
         model="gpt-4.1",
         messages=[
             {"role": "system", "content": AI_SYSTEM_PROMPT_1},
             {"role": "user", "content": json.dumps(ai_payload, separators=(",", ":"))}
         ],
         temperature=0.2,
+        **({"response_format": {"type": "json_object"}} if chatbot_client is not None else {}),
     )
     return resp.choices[0].message.content.strip()
 
@@ -2865,6 +2866,7 @@ def run_prompt_2_strategy(
     sku_live_context: list | None = None,
     sku_inventory_flags: dict | None = None,
     remaining_skus_context: dict | None = None,
+    chatbot_client=None,
 
 ):
 
@@ -2916,13 +2918,14 @@ def run_prompt_2_strategy(
     # -------------------------------------------------
     safe_payload = _make_json_safe(payload)
 
-    resp = openai_client.chat.completions.create(
+    resp = (chatbot_client or openai_client).chat.completions.create(
         model="gpt-4.1",
         messages=[
             {"role": "system", "content": AI_SYSTEM_PROMPT_2},
             {"role": "user", "content": json.dumps(safe_payload, separators=(",", ":"))},
         ],
         temperature=0.1,
+        **({"response_format": {"type": "json_object"}} if chatbot_client is not None else {}),
     )
 
     return resp.choices[0].message.content.strip()
@@ -4601,7 +4604,8 @@ def get_or_create_summary(
     year,
     objective=None,
     target_sku: str | list | None = None,
-    force_regenerate=False
+    force_regenerate=False,
+    chatbot_client=None
 ):
 
     # ============================================================
@@ -5243,7 +5247,7 @@ def get_or_create_summary(
             ),
         }
 
-        analysis_raw = run_prompt_1_analysis(ai_payload)
+        analysis_raw = run_prompt_1_analysis(ai_payload, chatbot_client=chatbot_client)
 
         try:
             analysis_insights = json.loads(analysis_raw)
@@ -5288,7 +5292,8 @@ def get_or_create_summary(
             sku_inventory_flags=sku_inventory_flags,
             sku_ads_context=sku_ads_context,
             ads_monthly=ads_monthly,
-            remaining_skus_context=remaining_skus_context
+            remaining_skus_context=remaining_skus_context,
+            chatbot_client=chatbot_client
         )
 
         try:
