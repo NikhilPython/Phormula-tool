@@ -8,7 +8,6 @@ from dotenv import load_dotenv
 from config import Config
 from calendar import month_abbr, monthrange
 from datetime import date, datetime, timedelta
-from openai import OpenAI
 import json
 from sqlalchemy import text
 from calendar import month_name
@@ -94,8 +93,6 @@ ADMIN_ENGINE = (
     else build_db_engine(db_url1)
 )
 
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-oa_client = OpenAI(api_key=OPENAI_API_KEY)
 # simple process-level debounce (survives hot reload)
 _SENT_EMAIL_CACHE = set()
 

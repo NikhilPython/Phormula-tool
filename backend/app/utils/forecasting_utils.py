@@ -20,6 +20,7 @@ import json
 from statsmodels.tsa.holtwinters import ExponentialSmoothing
 import re  # <-- added
 from multiprocessing import cpu_count
+from app.ai_agent.chatbot_provider import create_backend_chat_client, groq_selected
 
 
 
@@ -1350,17 +1351,17 @@ def call_chatgpt_adjudicator(
     """
     global _GPT_ADJUDICATOR_RATE_LIMITED
 
-    if not OPENAI_API_KEY:
+    free_mode = groq_selected()
+    if not free_mode and not OPENAI_API_KEY:
         return None  # no key => signal caller to fallback
 
-    if _GPT_ADJUDICATOR_RATE_LIMITED:
+    if not free_mode and _GPT_ADJUDICATOR_RATE_LIMITED:
         return None
 
     try:
         # prefer official SDK if available
         try:
-            from openai import OpenAI
-            client = OpenAI(api_key=OPENAI_API_KEY)
+            client = create_backend_chat_client()
             messages = [
                 {
                     "role": "system",
@@ -1394,6 +1395,10 @@ def call_chatgpt_adjudicator(
             )
             text = resp.choices[0].message.content.strip().upper()
         except Exception as sdk_error:
+            # The shared free chain is exhausted; use the existing local expert.
+            # Never bypass free-only mode via the legacy OpenAI HTTP request.
+            if free_mode:
+                return None
             if _is_rate_limit_error(sdk_error):
                 _GPT_ADJUDICATOR_RATE_LIMITED = True
                 return None

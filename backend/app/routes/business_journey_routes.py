@@ -2,7 +2,7 @@ from flask import Blueprint, request, jsonify
 from app.utils.token_utils import get_effective_user_id_from_token
 from sqlalchemy import create_engine
 from config import Config
-from openai import OpenAI
+from app.ai_agent.chatbot_provider import create_backend_chat_client
 from dotenv import load_dotenv
 import os
 from datetime import datetime
@@ -35,7 +35,7 @@ phormula_engine = create_engine(db_url)
 chatbot_engine = create_engine(db_url2)
 amazon_engine = create_engine(db_url3)
 
-openai_client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+openai_client = create_backend_chat_client()
 
 business_journey_bp = Blueprint("business_journey_bp", __name__)
 

@@ -6,7 +6,6 @@ from dotenv import load_dotenv
 from config import Config
 from calendar import month_abbr, monthrange
 from datetime import date, datetime, timedelta
-from openai import OpenAI
 import json
 import pandas as pd
 import numpy as np
@@ -15,7 +14,7 @@ from app.utils.formulas_utils import safe_num
 from app.utils.uk_prompts_utils import AI_SYSTEM_PROMPT_1, AI_SYSTEM_PROMPT_2, AI_SYSTEM_PROMPT_3_POLISHER, AI_GLOBAL_COMPARISON_PROMPT, get_excel_recommendation_from_metrics
 from app import db
 from openai import OpenAIError
-from app.ai_agent.chatbot_provider import ChatbotAIUnavailable
+from app.ai_agent.chatbot_provider import ChatbotAIUnavailable, create_backend_chat_client
 from app.utils.uk_coverage_ratio_utils import compute_inventory_coverage_ratio
 
 
@@ -32,7 +31,7 @@ chatbot_engine = create_engine(db_url2)
 amazon_engine = create_engine(db_url3)
 # Avoid retry storms for permanent quota exhaustion (429 insufficient_quota).
 # The summary route converts that response into a user-facing service message.
-openai_client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"), max_retries=0)
+openai_client = create_backend_chat_client(max_retries=0)
 
 
 MONTH_NUM_TO_NAME = {

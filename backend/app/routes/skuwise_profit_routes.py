@@ -9,7 +9,8 @@ from config import Config
 import json
 import time
 from contextlib import contextmanager
-from openai import OpenAI, RateLimitError
+from openai import RateLimitError
+from app.ai_agent.chatbot_provider import create_backend_chat_client, ChatbotAIUnavailable
 from dotenv import load_dotenv
 from app.routes.business_intelligence import get_sku_monthly_history
 from app.utils.token_utils import get_effective_user_id_from_token
@@ -30,11 +31,10 @@ db_url = os.getenv('DATABASE_URL')
 db_url1 = os.getenv('DATABASE_ADMIN_URL')
 db_url2 = os.getenv('DATABASE_AMAZON_URL')
 db_url_chatbot = os.getenv('DATABASE_CHATBOT_URL')
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 
 # Product summaries can be requested concurrently; do not retry permanent
 # insufficient-quota errors several times before returning a useful response.
-client = OpenAI(api_key=OPENAI_API_KEY, max_retries=0)
+client = create_backend_chat_client(max_retries=0)
 skuwise_bp = Blueprint('skuwise_bp', __name__)
 
 # Create engines once only.
@@ -3553,6 +3553,8 @@ def generate_product_ai_summary(product_name, country, home_currency, payload):
         except Exception as e:
             if isinstance(e, RateLimitError):
                 raise
+            if isinstance(e, ChatbotAIUnavailable):
+                return None
             last_error = e
             if attempt == 0:
                 time.sleep(0.5)

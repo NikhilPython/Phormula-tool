@@ -1,7 +1,6 @@
 from flask import Blueprint, request, jsonify, current_app
 import jwt
 import os
-from openai import OpenAI
 from sqlalchemy import create_engine, text
 from dotenv import load_dotenv
 from config import Config
@@ -12,7 +11,6 @@ from datetime import date
 from calendar import month_name
 from calendar import month_name, month_abbr
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from openai import OpenAIError
 from decimal import Decimal
 from app.utils.monthwise_ai_summary_utils import get_or_create_summary, resolve_latest_available_month, get_or_create_global_summary
 from app.utils.dashboard_card_metrics import (
@@ -34,10 +32,8 @@ from app.models.user_models import UserObjective
 # Load environment variables
 load_dotenv()
 SECRET_KEY = Config.SECRET_KEY
-OPENAI_API_KEY = os.getenv('OPENAI_API_KEY')
 db_url = os.getenv('DATABASE_URL')
 db_url2 = os.getenv("DATABASE_AMAZON_URL")
-oa_client = OpenAI(api_key=OPENAI_API_KEY)
 
 user_engine = create_engine(
     db_url,

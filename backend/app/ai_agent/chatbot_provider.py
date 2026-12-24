@@ -25,7 +25,7 @@ class ChatbotAIUnavailable(RuntimeError):
 
 def groq_selected():
     provider = os.getenv("CHATBOT_AI_PROVIDER", "auto").strip().lower()
-    return provider == "groq" or (provider == "auto" and bool(os.getenv("GROQ_API_KEY")))
+    return provider == "groq" or (provider == "auto" and _free_api_configured())
 
 
 def _groq_models():
@@ -180,6 +180,14 @@ class _GroqCompletions:
 def create_free_chat_client():
     """Create an explicit free-only client, even when keys are missing."""
     return SimpleNamespace(chat=SimpleNamespace(completions=_GroqCompletions()))
+
+
+def create_backend_chat_client(**openai_options):
+    """Shared SDK-style client for backend features, preserving legacy OpenAI options."""
+    if groq_selected():
+        return create_free_chat_client()
+    key = os.getenv("OPENAI_API_KEY")
+    return OpenAI(api_key=key, **openai_options) if key else None
 
 
 def create_legacy_chat_client():

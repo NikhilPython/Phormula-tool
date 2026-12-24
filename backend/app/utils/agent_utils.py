@@ -4,29 +4,20 @@ import pandas as pd
 from datetime import datetime
 from dateutil.relativedelta import relativedelta
 import json
-from openai import OpenAI
 from config import Config
 import os
 from typing import Any, Dict, List, Optional, TypedDict
 from pydantic import BaseModel, Field
 from langgraph.graph import StateGraph, START, END
 from langgraph.checkpoint.memory import MemorySaver
-from langchain_openai import ChatOpenAI
+from app.ai_agent.chatbot_provider import create_chat_llm
 from sqlalchemy import create_engine, text
 import io
 import numpy as np
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-openai_client = OpenAI(api_key=os.getenv("OPENAI_API_KEY")) if os.getenv("OPENAI_API_KEY") else None
-
-llm = ChatOpenAI(
-    model="gpt-4.1",
-    api_key=os.getenv("OPENAI_API_KEY"),
-    temperature=0.2,
-) if os.getenv("OPENAI_API_KEY") else None
-
-
 load_dotenv()
+llm = create_chat_llm(model="gpt-4.1", temperature=0.2)
 db_url = os.getenv("DATABASE_URL")
 db_url2 = os.getenv("DATABASE_CHATBOT_URL")
 db_url3 = os.getenv("DATABASE_AMAZON_URL")

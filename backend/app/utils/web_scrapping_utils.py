@@ -2,14 +2,14 @@ import os
 import trafilatura
 from urllib.parse import urljoin, urlparse
 from dotenv import load_dotenv
-from openai import OpenAI
+from app.ai_agent.chatbot_provider import create_backend_chat_client
 from playwright.sync_api import sync_playwright
 from bs4 import BeautifulSoup
 from pptx import Presentation
 
 
 load_dotenv()
-openai_client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+openai_client = create_backend_chat_client()
 
 def extract_ppt_text(file_path):
 

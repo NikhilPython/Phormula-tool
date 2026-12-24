@@ -2,7 +2,7 @@ from sqlalchemy import create_engine, text
 from dotenv import load_dotenv
 from config import Config
 from datetime import datetime
-from openai import OpenAI, OpenAIError
+from openai import OpenAIError
 import os
 import json
 import pandas as pd
@@ -19,7 +19,6 @@ phormula_engine = create_engine(db_url)
 chatbot_engine = create_engine(db_url2)
 amazon_engine = create_engine(db_url3)
 
-openai_client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
 
 def get_previous_month_year(month_name, year):

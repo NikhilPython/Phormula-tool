@@ -6,7 +6,7 @@ from calendar import month_name,monthrange
 from datetime import date, datetime, timedelta
 import pandas as pd
 import numpy as np
-from openai import OpenAI
+from app.ai_agent.chatbot_provider import create_backend_chat_client
 import json
 from openai import OpenAIError
 from app.utils.monthwise_ai_summary_utils import get_or_create_summary, resolve_latest_available_month, get_or_create_global_summary
@@ -40,9 +40,8 @@ db_url3 = os.getenv("DATABASE_CHATBOT_URL")
 engine_hist = create_engine(db_url)
 engine_live = create_engine(db_url2)
 engine_chatbot = create_engine(db_url3)
-openai_client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-oa_client = OpenAI(api_key=OPENAI_API_KEY)
+openai_client = create_backend_chat_client()
+oa_client = openai_client
 # simple process-level debounce (survives hot reload)
 
 

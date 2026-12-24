@@ -2,7 +2,6 @@ from __future__ import annotations
 import os
 import re
 import calendar
-from openai import OpenAI 
 from typing import Any, Dict, List, Optional, Tuple
 import json
 import numpy as np
@@ -41,7 +40,6 @@ except Exception:
 # ---------- env & setup ----------
 load_dotenv()
 SECRET_KEY = os.getenv("SECRET_KEY")
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 DB_URL = os.getenv("DATABASE_URL")
 
 
@@ -51,10 +49,6 @@ try:
 except Exception:
     engine = None
 
-try:
-    oa_client = OpenAI(api_key=OPENAI_API_KEY)
-except Exception:
-    oa_client = None
 
 # Blueprint
 chatbot_bp = Blueprint("chatbot_bp", __name__)
