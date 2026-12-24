@@ -8,7 +8,8 @@ from copy import deepcopy
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
-from app.ai_agent.chatbot_provider import create_chat_llm, groq_selected, ChatbotAIUnavailable
+from app.ai_agent.chatbot_provider import (create_chat_llm, groq_selected, ChatbotAIUnavailable,
+    capture_ai_scope, ai_cache_context)
 from pydantic import BaseModel, Field
 from openai import RateLimitError
 
@@ -63,7 +64,11 @@ def _run_with_timeout(
     if timeout_seconds <= 0:
         return func()
 
-    future = executor.submit(func)
+    scope = capture_ai_scope()
+    def scoped_call():
+        with ai_cache_context(scope):
+            return func()
+    future = executor.submit(scoped_call)
     try:
         return future.result(timeout=timeout_seconds)
     except FutureTimeout:
@@ -163,7 +168,7 @@ The supplied figures are authoritative outputs from deterministic formulas. Do n
 Interpret positive COGS, Amazon fees, storage, other fees, and applicable shipping as CM2 deductions; other_transaction_fees is signed and added in CM1, while inventory_charges_and_reimbursement is signed and added in CM2. Use internal_cost_context only to understand the CM1/CM2 outcome. Never name, list, quote, or directly refer to any hidden cost input, amount, or hidden assumptions in the response. Compare changes in units, ASP, and ads explicitly; explain their effects on projected sales, CM2, and margin without attributing all movement to units. estimated_break_even_roas is the modeled break-even point, not achieved performance. target_roas_goal is the user's editable ad goal; compare it with estimated_break_even_roas when both are available, and explain that the goal alone does not change projected sales or CM2. Use only supplied facts. Mention whether CM2 and margin improve or decline, and give at most two practical observations. Keep the response to 3 short bullets and under 100 words.
 
 Scenario facts:
-{json.dumps(scenario_context, ensure_ascii=False, default=str)}"""
+{json.dumps(scenario_context, ensure_ascii=False, default=str, separators=(",", ":") if groq_selected() else None)}"""
 
     try:
         response = _scenario_llm.invoke(prompt)
@@ -425,7 +430,7 @@ def _clean_suggested_questions(questions: List[Any], user_query: str) -> List[st
 
 def _compact_json(value: Any, max_chars: int = 4000) -> str:
     try:
-        text = json.dumps(value, default=str, ensure_ascii=True)
+        text = json.dumps(value, default=str, ensure_ascii=True, separators=(",", ":") if groq_selected() else None)
     except Exception:
         text = str(value)
     if len(text) > max_chars:

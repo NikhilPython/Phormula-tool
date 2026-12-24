@@ -56,7 +56,7 @@ def build_live_mtd_bi_payload(
     # ✅ PRE-INITIALIZE
     # Use the same opt-in free-provider chain as the dashboard. The email
     # payload, renderer, scheduling and delivery logic remain unchanged.
-    email_ai_client = create_free_chat_client() if groq_selected() else None
+    email_ai_client = create_free_chat_client(cache_scope=("scheduled-live-bi", int(user_id), str(country).lower())) if groq_selected() else None
     portfolio_recommendation = None
     sku_strategy_actions = {}
     remaining_skus_reco = None

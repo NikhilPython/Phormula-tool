@@ -1,6 +1,7 @@
 from flask import Blueprint, request, jsonify
 import jwt
 import os
+import math
 import numpy as np
 from sqlalchemy import create_engine
 from sqlalchemy.exc import SQLAlchemyError
@@ -2978,13 +2979,84 @@ def _live_ai_cache_is_empty(cached_ai):
                 or summary.get("summary_text") or summary.get("metric_bullets"))
 
 
-def _live_free_summary_if_needed(summary, client):
+def _live_fallback_payload(payload, prev_totals, curr_totals):
+    result = dict(payload or {})
+    periods = result.get("periods") or {}
+    previous = dict(periods.get("previous") or {})
+    current = dict(periods.get("current") or {})
+    changes = dict(result.get("pct_changes") or {})
+    # Match the live dashboard's CM2 source of truth; don't reuse monthly
+    # analysis-period CM2 values for the MTD comparative display.
+    previous.pop("cm2_profit_total", None)
+    current.pop("cm2_profit_total", None)
+    changes.pop("cm2_profit_pct", None)
+    try:
+        old = float(prev_totals["cm2_profit"])
+        new = float(curr_totals["cm2_profit"])
+        if math.isfinite(old) and math.isfinite(new):
+            previous["cm2_profit_total"] = old
+            current["cm2_profit_total"] = new
+            if old:
+                changes["cm2_profit_pct"] = round((new - old) / abs(old) * 100, 2)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        pass
+    result["periods"] = {**periods, "previous": previous, "current": current}
+    result["pct_changes"] = changes
+    return result
+
+
+def _live_free_summary_if_needed(summary, client, payload=None):
     if not _live_free_ai_failed(client) or summary.get("summary_text") or summary.get("metric_bullets"):
         return summary
+    # Use the already-calculated comparable period metrics, not AI estimates.
+    payload = payload or {}
+    periods = payload.get("periods") or {}
+    previous = periods.get("previous") or {}
+    current = periods.get("current") or {}
+    changes = payload.get("pct_changes") or {}
+    symbol = (payload.get("currency") or {}).get("symbol", "")
+    bullets = []
+    for label, key, change_key, money in (
+        ("Units sold", "quantity_total", "quantity_pct", False),
+        ("Net sales", "net_sales_total", "net_sales_pct", True),
+        ("ASP", "total_asp", "asp_pct", True),
+        ("CM1 profit", "profit_total", "profit_pct", True),
+        ("CM2 profit", "cm2_profit_total", "cm2_profit_pct", True),
+    ):
+        try:
+            old, new = float(previous[key]), float(current[key])
+            if not (math.isfinite(old) and math.isfinite(new)):
+                continue
+            fmt = (lambda n: f"{symbol}{n:,.2f}") if money else (lambda n: f"{n:,.0f}")
+            message = f"{label}: {fmt(new)} vs {fmt(old)} in the previous comparable period."
+            delta = changes.get(change_key)
+            if delta is not None and old != 0 and math.isfinite(float(delta)):
+                message += f" Change: {float(delta):+.2f}%."
+            bullets.append(message)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
     return {
-        "summary_text": "AI narrative is temporarily unavailable. Calculated dashboard metrics and existing rule-based recommendations are still available.",
-        "metric_bullets": [],
+        "summary_text": "AI narrative is temporarily unavailable. The following is a calculated comparison of the current and previous periods." if bullets else "AI narrative is temporarily unavailable. Calculated dashboard metrics and existing rule-based recommendations are still available.",
+        "metric_bullets": bullets,
     }
+
+
+def _live_portfolio_fallback(payload, client):
+    if not _live_free_ai_failed(client):
+        return "AI portfolio recommendation could not be generated for this refresh."
+    periods = (payload or {}).get("periods") or {}
+    previous = periods.get("previous") or {}
+    current = periods.get("current") or {}
+    try:
+        prev_profit = float(previous["cm2_profit_total"])
+        curr_profit = float(current["cm2_profit_total"])
+        if math.isfinite(prev_profit) and math.isfinite(curr_profit) and curr_profit < prev_profit:
+            return ("Rule-based review (AI unavailable): CM2 profit is below the previous comparable period. "
+                    "Review SKU-level profit, advertising costs and selling fees before changing budgets or pricing.")
+    except (KeyError, TypeError, ValueError, OverflowError):
+        pass
+    return ("Rule-based review (AI unavailable): use the existing SKU performance and inventory "
+            "recommendations to check profitability, stock coverage and advertising efficiency before taking action.")
 
 
 @live_data_bi_bp.route("/live_mtd_bi", methods=["GET"])
@@ -4313,7 +4385,7 @@ def live_mtd_vs_previous(period_mode=None):
                 except Exception as e:
                     global_strategy_parsed = {}
 
-            summary_out = _live_free_summary_if_needed(summary_out, live_ai_client)
+            summary_out = _live_free_summary_if_needed(summary_out, live_ai_client, _live_fallback_payload(payload_ai, prev_totals, curr_totals))
 
             portfolio_recommendation = (
                 global_strategy_parsed.get("portfolio_recommendation")
@@ -4322,7 +4394,7 @@ def live_mtd_vs_previous(period_mode=None):
             )
 
             if not portfolio_recommendation:
-                portfolio_recommendation = "AI portfolio recommendation could not be generated for this refresh."
+                portfolio_recommendation = _live_portfolio_fallback(_live_fallback_payload(payload_ai, prev_totals, curr_totals), live_ai_client)
 
             if not cached_ai and not data_only_refresh and not _live_free_ai_failed(live_ai_client):
                 try:
@@ -6300,7 +6372,7 @@ def live_mtd_vs_previous(period_mode=None):
         # ===========================
         # EXTRACT EXECUTIVE SUMMARY  ✅ (THIS IS STEP 3)
         # ===========================
-        summary_out = _live_free_summary_if_needed(summary_out, live_ai_client)
+        summary_out = _live_free_summary_if_needed(summary_out, live_ai_client, _live_fallback_payload(payload_ai, prev_totals, curr_totals))
         overall_summary_text = summary_out.get("summary_text", "")
         overall_summary_bullets = summary_out.get("metric_bullets", [])
 
@@ -6689,7 +6761,7 @@ def live_mtd_vs_previous(period_mode=None):
         portfolio_recommendation = strategy_parsed.get("portfolio_recommendation")
 
         if not portfolio_recommendation:
-            portfolio_recommendation = "AI portfolio recommendation could not be generated for this refresh."
+            portfolio_recommendation = _live_portfolio_fallback(_live_fallback_payload(payload_ai, prev_totals, curr_totals), live_ai_client)
 
         raw_sku_strategy_actions = strategy_parsed.get("sku_actions", {}) or {}
 

@@ -14,7 +14,8 @@ from app.utils.formulas_utils import safe_num
 from app.utils.uk_prompts_utils import AI_SYSTEM_PROMPT_1, AI_SYSTEM_PROMPT_2, AI_SYSTEM_PROMPT_3_POLISHER, AI_GLOBAL_COMPARISON_PROMPT, get_excel_recommendation_from_metrics
 from app import db
 from openai import OpenAIError
-from app.ai_agent.chatbot_provider import ChatbotAIUnavailable, create_backend_chat_client
+from app.ai_agent.chatbot_provider import (ChatbotAIUnavailable, create_backend_chat_client,
+    packed_ai_messages, estimate_ai_tokens, groq_selected, groq_request_token_budget)
 from app.utils.uk_coverage_ratio_utils import compute_inventory_coverage_ratio
 
 
@@ -2839,10 +2840,30 @@ def resolve_comparison(period, timeline, year):
 
     raise ValueError("Invalid period")
 
+def _financial_free_analysis_payload(ai_payload):
+    # Prompt 1 diagnoses focus SKUs. All-SKU data is retained for the existing
+    # strategy prompt, deterministic recommendations and frontend response.
+    compact = dict(ai_payload)
+    rows = ai_payload.get("sku_mom")
+    focus = ai_payload.get("focus_skus")
+    if isinstance(rows, dict) and isinstance(focus, list) and focus:
+        selected = {str(sku).strip().casefold() for sku in focus}
+        total_keys = {str(key).strip().casefold() for key in TOTAL_LABELS}
+        # If focus identifiers cannot be resolved, keep the original input.
+        row_keys = {str(key).strip().casefold() for key in rows}
+        if selected.issubset(row_keys):
+            compact["sku_mom"] = {
+                key: value for key, value in rows.items()
+                if str(key).strip().casefold() in selected | total_keys
+            }
+    return compact
+
+
 def run_prompt_1_analysis(ai_payload, chatbot_client=None):
+    ai_payload = _financial_free_analysis_payload(ai_payload) if chatbot_client is not None else ai_payload
     resp = (chatbot_client or openai_client).chat.completions.create(
         model="gpt-4.1",
-        messages=[
+        messages=packed_ai_messages(AI_SYSTEM_PROMPT_1, ai_payload) if chatbot_client is not None else [
             {"role": "system", "content": AI_SYSTEM_PROMPT_1},
             {"role": "user", "content": json.dumps(ai_payload, separators=(",", ":"))}
         ],
@@ -2850,6 +2871,99 @@ def run_prompt_1_analysis(ai_payload, chatbot_client=None):
         **({"response_format": {"type": "json_object"}} if chatbot_client is not None else {}),
     )
     return resp.choices[0].message.content.strip()
+
+# Free-mode equivalent of the long strategy prompt. Existing deterministic
+# pricing/inventory rules and downstream response parsing are unchanged.
+_FREE_STRATEGY_PROMPT = """You are an Amazon commercial decision engine. Use validated analysis_insights as factual source of current direction; sku_time_series is historical context only. Never reverse metric direction, invent numbers/months, or introduce metrics. Use sku_mom, sku_live_context, sku_ads_context, inventory_alerts, sku_inventory_flags, objective_v2 and country. Distinguish CM1 from CM2. Output valid JSON only.
+For EVERY focus_skus entry, including zero-sales/new/small SKUs, generate exactly journey_summary (array), recommendation, ads_recommendation, inventory_recommendation (strings). No omitted or extra SKU keys. If focus_skus is empty, sku_actions must be {}.
+Journey: plain English for a new account manager; first bullet explains lifecycle and current state, then ordinarily 6-8 bullets (8-10 for long history), each one meaningful phase rather than monthly repetition. Use exact available months, actual values, from/to and % change for material phases; mention units, ASP, net sales, CM1, unit profitability, sales/profit mix, sellable/damaged/expired inventory when present. Include inventory first appearance, rise/decline, peak and subsequent sell-through; identify meaningful demand/profit milestones. Describe early traction, growth, stable demand, price/demand shifts, stock build-up, clearance and recovery only if evidenced. No advice in journey. Sparse data: directional only, never fabricate. Rising ASP with falling units suggests price sensitivity; falling ASP with rising units suggests price-supported demand; stable sales with falling profit suggests margin pressure; sales mix stable while profit mix falls implies weaker contribution; inventory rising faster than demand suggests overstock; lower ASP with higher units and lower profit may reflect clearance.
+Actions: 1-month tactical horizon, two short operator sentences (monitor a concrete metric/driver then control). Use only Reduce ASP, Increase ASP, Maintain current ASP, avoid further ASP Increase, avoid further ASP decrease; no numeric price targets. Apply four-metric rules: ASP up + units down -> Reduce ASP or avoid further ASP Increase; ASP down + units up + sales up + CM1 stable/up -> Maintain current ASP; ASP down + sales up + CM1 down -> avoid further ASP decrease; ASP down + units down + sales down -> avoid further ASP decrease and check visibility; units and sales stable/up + CM1 down -> Increase ASP or Maintain current ASP. If ASP up and units up, maintain or increase ASP; if ASP down and units up, maintain or avoid further decrease, subject to margin rule. If units, sales, ASP and either CM1 or CM1/unit all decline, exact recommendation: Check product visibility and traffic. Avoid further ASP decrease. Never suggest volume growth while units decline; minor <=10% decline is softening, 10-25% weakness, >25% deterioration. Select demand first, objective next, inventory then ads. Conservative: stabilize and protect per-unit CM1; balanced: growth/profit equilibrium; aggressive: capture demand with temporary compression if total CM1 grows, allow Reduce ASP for elasticity. High profit priority: protect per-unit CM1, Increase ASP for discount-margin pressure; protect_growth: mild compression if demand/profit strong, avoid further decrease for discount-margin pressure; sacrifice_short_term: temporary pressure for expansion. Launch/rank/market-capture context favors visibility/growth; cash flow/margin/cost pressure favors profit. Inventory clearance priority overrides profit if aged stock exists; explicitly address liquidation, accept compression; otherwise inventory secondary.
+Ads: only use supplied current-month signals, never invent. ACOS >40 inefficient, 25-40 moderate, <25 efficient (ads spend/net sales as specified); CM2 after advertising; positive CM1/negative CM2 means ads may erode contribution. High profit priority avoids raising inefficient ads; clearance overrides ads commentary. One short plain-language ads sentence, no technical campaign jargon; if no signal: Monitor & cross check current advertising.
+Inventory separate one short operational sentence with supplied actual values, coverage rounded 1 decimal: supply <=2 months: Your coverage ratio is {ratio} months. Please immediately send stock to avoid stock-out. Supply >2 and <=5: Your coverage ratio is {ratio} months. Please supply inventory soon to avoid stock-out risk. Excess: Your coverage ratio is {ratio} months, which may Increase storage cost. Please improve sell-through to avoid excess storage fees. Overaged: {long_term_aged_units} units are ageing long-term. Review and liquidate this stock to avoid additional storage cost. Cost: Estimated storage cost is {estimated_storage_cost}. Reduce inventory exposure to control storage expense. No signal: Cross Check current inventory. Do not mix margin/pricing into inventory action.
+Portfolio recommendation: 1-2 concrete operator sentences for next month aligned with growth, profit, inventory objectives, using overall direction but not restating figures. Remaining SKUs are a separate aggregated group; use its own metrics/time_series, same journey and actions, no individual SKU omission. If no remaining group, empty remaining fields. Return exactly {"portfolio_recommendation":"","sku_actions":{"<sku>":{"journey_summary":[],"recommendation":"","ads_recommendation":"","inventory_recommendation":""}},"remaining_skus_recommendation":"","remaining_skus_journey_summary":[],"remaining_skus_ads_recommendation":"","remaining_skus_inventory_recommendation":""}."""
+
+
+def _strategy_batch_payload(payload, skus, include_remaining):
+    batch = dict(payload)
+    batch["focus_skus"] = list(skus)
+    wanted = {str(sku).strip().casefold() for sku in skus}
+    for key in ("sku_time_series", "sku_mom", "sku_inventory_flags"):
+        rows = payload.get(key)
+        if isinstance(rows, dict):
+            batch[key] = {k: v for k, v in rows.items() if str(k).strip().casefold() in wanted}
+    for key in ("sku_ads_context", "sku_live_context"):
+        rows = payload.get(key)
+        if isinstance(rows, list):
+            batch[key] = [row for row in rows if not isinstance(row, dict) or not row.get("sku")
+                          or str(row["sku"]).strip().casefold() in wanted]
+    if not include_remaining:
+        batch["remaining_skus_context"] = {}
+    return batch
+
+
+def _run_free_strategy(payload, client):
+    # The legacy 48k-character prompt alone exceeds free TPM. Pack exact
+    # historical rows, and partition SKU outputs only when necessary.
+    skus = list(dict.fromkeys(payload.get("focus_skus") or []))
+    def prepare(batch):
+        messages = packed_ai_messages(_FREE_STRATEGY_PROMPT, batch)
+        output = max(900, 900 * len(batch.get("focus_skus") or []) +
+                     (900 if batch.get("remaining_skus_context") else 0))
+        return messages, output
+    def fits(batch):
+        messages, output = prepare(batch)
+        return estimate_ai_tokens(messages) + output + 512 <= groq_request_token_budget() - 200
+    def call(batch):
+        messages, output = prepare(batch)
+        expected = {str(x) for x in batch.get("focus_skus", [])}
+        def validate_strategy(content):
+            parsed = json.loads(content)
+            actions = parsed.get("sku_actions") if isinstance(parsed, dict) else None
+            if (not isinstance(actions, dict) or set(actions) != expected or
+                    any(not isinstance(action, dict) or not isinstance(action.get("journey_summary"), list)
+                        or any(not isinstance(action.get(key), str) for key in
+                               ("recommendation", "ads_recommendation", "inventory_recommendation"))
+                        for action in actions.values())):
+                raise ChatbotAIUnavailable("Incomplete SKU strategy; use existing local recommendations.")
+            return parsed
+        # Validate before the shared provider stores any successful batch.
+        response = client.chat.completions.create(model="gpt-4.1", messages=messages,
+                     temperature=0.1, response_format={"type": "json_object"}, max_tokens=output,
+                     response_validator=validate_strategy)
+        try:
+            return validate_strategy(response.choices[0].message.content)
+        except ChatbotAIUnavailable:
+            if hasattr(client.chat.completions, "failed"):
+                client.chat.completions.failed = True
+            raise
+    if fits(payload):
+        return json.dumps(call(payload), separators=(",", ":"))
+    # Keep the portfolio and aggregated Remaining SKUs in the first request;
+    # every SKU is included in exactly one batch with its complete history.
+    batches = []
+    pending = []
+    include_remaining = True
+    for sku in skus:
+        proposed = _strategy_batch_payload(payload, pending + [sku], include_remaining)
+        if pending and not fits(proposed):
+            batches.append(_strategy_batch_payload(payload, pending, include_remaining))
+            include_remaining = False
+            pending = []
+        if not pending and include_remaining and not fits(_strategy_batch_payload(payload, [sku], True)) and payload.get("remaining_skus_context"):
+            batches.append(_strategy_batch_payload(payload, [], True))
+            include_remaining = False
+        pending.append(sku)
+    if pending or not batches:
+        batches.append(_strategy_batch_payload(payload, pending, include_remaining))
+    result = None
+    for batch in batches:
+        part = call(batch)
+        if result is None:
+            result = part
+        else:
+            result["sku_actions"].update(part["sku_actions"])
+    return json.dumps(result, separators=(",", ":"))
+
 
 def run_prompt_2_strategy(
     analysis_insights: dict,
@@ -2917,6 +3031,8 @@ def run_prompt_2_strategy(
     # 🔐 SANITIZE before json.dumps
     # -------------------------------------------------
     safe_payload = _make_json_safe(payload)
+    if groq_selected():
+        return _run_free_strategy(safe_payload, chatbot_client or openai_client)
 
     resp = (chatbot_client or openai_client).chat.completions.create(
         model="gpt-4.1",
@@ -5337,7 +5453,9 @@ def get_or_create_summary(
                     raise
                 ai_degraded = True
                 strategy_raw = "{}"
-                note = _local_portfolio_takeaway({})
+                # A successful analysis is still AI-generated even if strategy fails.
+                # Keep it and accurately label only the recommendations as degraded.
+                note = "AI recommendations are temporarily unavailable. Showing existing rule-based actions."
                 previous_takeaway = analysis_insights.get("executive_takeaway", "")
                 analysis_insights["executive_takeaway"] = " ".join(
                     part for part in (previous_takeaway, note) if isinstance(part, str) and part.strip()

@@ -6,7 +6,7 @@ from calendar import month_name,monthrange
 from datetime import date, datetime, timedelta
 import pandas as pd
 import numpy as np
-from app.ai_agent.chatbot_provider import create_backend_chat_client
+from app.ai_agent.chatbot_provider import create_backend_chat_client, packed_ai_messages, groq_selected
 import json
 from openai import OpenAIError
 from app.utils.monthwise_ai_summary_utils import get_or_create_summary, resolve_latest_available_month, get_or_create_global_summary
@@ -4002,12 +4002,31 @@ def pct_change_2(prev, curr):
 
 
 
+def _live_analysis_free_payload(payload: dict) -> dict:
+    """Keep portfolio totals and focus SKU diagnosis input; omit presentation-only duplicates."""
+    compact = dict(payload)
+    sku_tables = payload.get("sku_tables") or {}
+    if sku_tables.get("focus_skus") and not sku_tables.get("focus_sku_rows"):
+        return compact  # Do not omit evidence if focus rows are missing.
+    compact["sku_tables"] = {
+        key: sku_tables[key]
+        for key in ("focus_skus", "focus_sku_rows", "remaining_skus_aggregate")
+        if key in sku_tables
+    }
+    # Prompt 1 diagnoses focus SKUs, not the full per-SKU strategy. The
+    # original full payload remains available to the UI and strategy prompt.
+    compact.pop("product_action_context", None)
+    return compact
+
+
 def run_live_prompt_1_analysis(payload: dict, chatbot_client=None) -> dict:
+    free = chatbot_client is not None or groq_selected()
+    ai_payload = _live_analysis_free_payload(payload) if free else payload
     resp = (chatbot_client or oa_client).chat.completions.create(
         model="gpt-4o",
-        messages=[
+        messages=packed_ai_messages(LIVE_BI_PROMPT_1_ANALYSIS, ai_payload) if free else [
             {"role": "system", "content": LIVE_BI_PROMPT_1_ANALYSIS},
-            {"role": "user", "content": json.dumps(payload)},
+            {"role": "user", "content": json.dumps(ai_payload)},
         ],
         temperature=0,
         response_format={"type": "json_object"},
@@ -4031,7 +4050,7 @@ def run_live_prompt_1_5_summary(
     try:
         resp = (chatbot_client or oa_client).chat.completions.create(
             model="gpt-4o",
-            messages=[
+            messages=packed_ai_messages(LIVE_BI_PROMPT_1_5_SUMMARY, payload) if chatbot_client is not None or groq_selected() else [
                 {"role": "system", "content": LIVE_BI_PROMPT_1_5_SUMMARY},
                 {"role": "user", "content": json.dumps(payload, default=str)},
             ],

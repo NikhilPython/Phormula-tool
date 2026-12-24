@@ -6447,7 +6447,7 @@ def _generate_advice(state: AgentState) -> AgentState:
     }
     if advisor_llm:
         try:
-            resp = advisor_llm.invoke(ADVICE_PROMPT + "\n\n" + json.dumps(analysis, default=str))
+            resp = advisor_llm.invoke(ADVICE_PROMPT + "\n\n" + json.dumps(analysis, default=str, separators=(",", ":") if groq_selected() else None))
             lines = [line.strip("- ").strip() for line in resp.content.splitlines() if line.strip()]
             state["advice"] = [line for line in lines[:5]]
             return state
@@ -10330,7 +10330,7 @@ def _render_response(state: AgentState) -> AgentState:
                         "product_query": analysis.get("product_query"),
                         "business_context": analysis.get("context"),
                     },
-                    default=str,
+                    default=str, separators=(",", ":") if groq_selected() else None,
                 )
                 state["final_response"] = advisor_llm.invoke(prompt).content
                 return state
@@ -10523,7 +10523,7 @@ def _render_response(state: AgentState) -> AgentState:
                     "current_pack": analysis.get("current_pack"),
                     "history": analysis.get("history"),
                     "growth_driver": analysis.get("growth_driver"),
-                }, default=str)
+                }, default=str, separators=(",", ":") if groq_selected() else None)
                 state["final_response"] = advisor_llm.invoke(prompt).content
                 return state
             except Exception:
@@ -11457,7 +11457,7 @@ def _restore_memory_email(state: AgentState, plan: RequestPlan, history: List[Di
 
 def _compact_followup_prompt_value(value: Any, max_chars: int = 5000) -> Any:
     try:
-        encoded = json.dumps(value, default=str)
+        encoded = json.dumps(value, default=str, separators=(",", ":") if groq_selected() else None)
     except Exception:
         encoded = str(value)
 
@@ -11566,7 +11566,7 @@ def _resolve_followup_with_llm(
         result = resolver.invoke(
             FOLLOWUP_RESOLUTION_PROMPT
             + "\n\nInput:\n"
-            + json.dumps(payload, default=str)
+            + json.dumps(payload, default=str, separators=(",", ":") if groq_selected() else None)
         )
 
 
@@ -11849,7 +11849,7 @@ def _resolve_composite_with_llm(state: AgentState) -> Optional[CompositeResoluti
         result = resolver.invoke(
             COMPOSITE_RESOLUTION_PROMPT
             + "\n\nInput:\n"
-            + json.dumps(payload, default=str)
+            + json.dumps(payload, default=str, separators=(",", ":") if groq_selected() else None)
         )
 
 
