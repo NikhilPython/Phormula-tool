@@ -109,7 +109,15 @@ export default function CustomerReviewsScreen() {
       const response = await fetch(url.toString(), { headers: { Accept: "application/json", Authorization: `Bearer ${token}` } });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok || !payload?.success) throw new Error(payload?.error || "Failed to fetch Amazon customer review insights.");
-      if (requestId === feedbackRequestId.current) setFeedback(payload);
+      if (requestId === feedbackRequestId.current) {
+        setFeedback(payload);
+        const imageUrl = typeof payload.product?.main_image_url === "string" ? payload.product.main_image_url.trim() : "";
+        if (imageUrl) {
+          setProducts((current) => current.map((product) => product.asin.trim().toUpperCase() === cleanAsin
+            ? { ...product, main_image_url: imageUrl }
+            : product));
+        }
+      }
     } catch (reason) { if (requestId === feedbackRequestId.current) setError(reason instanceof Error ? reason.message : "Failed to fetch customer review insights."); }
     finally { if (requestId === feedbackRequestId.current) setFeedbackLoading(false); }
   }, [marketplaceId, token]);
@@ -174,7 +182,12 @@ export default function CustomerReviewsScreen() {
         return { product, index, rank };
       }).sort((a, b) => a.rank - b.rank || a.index - b.index).map(({ product }) => product);
       if (requestId !== productsRequestId.current) return;
-      setProducts(ordered);
+      setProducts((current) => {
+        const knownImages = new Map(current.filter((product) => !!product.main_image_url?.trim()).map((product) => [product.asin.trim().toUpperCase(), product.main_image_url]));
+        return ordered.map((product) => product.main_image_url?.trim()
+          ? product
+          : { ...product, main_image_url: knownImages.get(product.asin.trim().toUpperCase()) ?? product.main_image_url });
+      });
       if (selectFirst && ordered[0]) void fetchFeedback(ordered[0].asin);
     } catch (reason) { if (requestId === productsRequestId.current) { setProducts([]); setError(reason instanceof Error ? reason.message : "Failed to load products."); } }
     finally { if (requestId === productsRequestId.current) setProductsLoading(false); }

@@ -204,7 +204,7 @@ def _fetch_catalog_meta_by_asin(asins: list[str], marketplace_id: str):
 
     meta_by_asin = {}
     batch_size = 20
-    pending = clean_asins[:60]
+    pending = clean_asins
 
     while pending:
         chunk = pending[:batch_size]
@@ -218,6 +218,7 @@ def _fetch_catalog_meta_by_asin(asins: list[str], marketplace_id: str):
                 "identifiersType": "ASIN",
                 "marketplaceIds": [marketplace_id],
                 "includedData": "summaries,images,attributes",
+                "pageSize": batch_size,
             },
         )
 
@@ -225,13 +226,15 @@ def _fetch_catalog_meta_by_asin(asins: list[str], marketplace_id: str):
             continue
 
         items = response.get("items") or response.get("payload") or []
+        if isinstance(items, dict):
+            items = items.get("items") or []
         for catalog_item in items:
             if not isinstance(catalog_item, dict):
                 continue
 
             identifiers = catalog_item.get("identifiers") or {}
-            item_asin = _clean_text(catalog_item.get("asin") or identifiers.get("asin"))
-            if not item_asin:
+            item_asin = _clean_text(catalog_item.get("asin") or (identifiers.get("asin") if isinstance(identifiers, dict) else None))
+            if not item_asin or item_asin.upper() not in chunk:
                 continue
 
             meta_by_asin[item_asin.upper()] = {
@@ -242,6 +245,16 @@ def _fetch_catalog_meta_by_asin(asins: list[str], marketplace_id: str):
                 "source": "catalog-items-api",
             }
 
+        # A batch search may omit individual ASINs or their image metadata.
+        # Use the same single-ASIN lookup as the product detail route.
+        for asin in chunk:
+            existing = meta_by_asin.get(asin) or {}
+            if _clean_text(existing.get("main_image_url")):
+                continue
+            catalog_meta = _fetch_catalog_product_meta(asin, marketplace_id)
+            if catalog_meta and _clean_text(catalog_meta.get("main_image_url")):
+                meta_by_asin[asin] = {**existing, **{key: value for key, value in catalog_meta.items() if value}}
+
     return meta_by_asin
 
 
@@ -249,7 +262,7 @@ def _merge_catalog_meta(items: list[dict], marketplace_id: str):
     missing_asins = [
         item.get("asin")
         for item in items
-        if item and item.get("asin") and (not item.get("main_image_url") or not item.get("title"))
+        if item and item.get("asin") and (not _clean_text(item.get("main_image_url")) or not _clean_text(item.get("title")))
     ]
 
     catalog_by_asin = _fetch_catalog_meta_by_asin(missing_asins, marketplace_id)
