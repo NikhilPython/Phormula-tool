@@ -4,6 +4,11 @@ export type MtdView = "global" | "uk" | "us" | "ca";
 
 export type MtdDashboardApiResponse = {
   snapshotView?: MtdView;
+  mtdAdsSources?: {
+    promotionsStage: string;
+    actionTacos?: number;
+    savedAdsSpendTotal?: number;
+  };
   lastUpdatedAt?: string | null;
   transactions: Record<string, any>;
   liveBi: Record<string, any> | null;
@@ -122,6 +127,36 @@ async function fetchSavedSnapshot(
   const liveBi = payload.liveBiPayload && typeof payload.liveBiPayload === "object"
     ? payload.liveBiPayload
     : null;
+  // The web MTD cards use the shared P&L placement and DB-backed Action Items TACoS.
+  // Read only the supporting metrics; inventory_summary_only avoids resolving assignments.
+  let mtdAdsSources: MtdDashboardApiResponse["mtdAdsSources"];
+  if (view !== "global") {
+    const layoutUrl = new URL(`${API_BASE_URL}/pnl/column-layout`);
+    layoutUrl.searchParams.set("surface", "shared");
+    layoutUrl.searchParams.set("country", view);
+    const actionsUrl = new URL(`${API_BASE_URL}/dashboard/action-items`);
+    actionsUrl.search = new URLSearchParams({
+      country_key: view, month_name: period.monthName.toLowerCase(), year: String(period.year),
+      start_day: "1", end_day: String(period.day), inventory_summary_only: "true",
+    }).toString();
+    const [layout, actions] = await Promise.all([
+      getJson(layoutUrl, token, signal).catch(() => null),
+      getJson(actionsUrl, token, signal).catch(() => null),
+    ]);
+    if (signal?.aborted) throw new Error("Dashboard request cancelled.");
+    const optionalNumber = (value: unknown): number | undefined => {
+      if (value == null || value === "") return undefined;
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? parsed : undefined;
+    };
+    const actionTacos = actions?.source_status?.live_mtd_bi === false
+      ? undefined : optionalNumber(actions?.source_metrics?.tacos);
+    mtdAdsSources = {
+      promotionsStage: layout?.layout?.promotions?.stage ?? "in_net_sales",
+      actionTacos: actionTacos ?? optionalNumber(payload.dashboardActionSourceMetrics?.tacos),
+      savedAdsSpendTotal: optionalNumber(payload.adsSpendTotal),
+    };
+  }
   const targetSummary = payload.targetSummaries?.[view] ?? null;
   const refreshTimestamp = [
     // Match DashboardClient's timestamp precedence exactly.
@@ -145,6 +180,7 @@ async function fetchSavedSnapshot(
     updatedAt: refreshTimestamp,
     response: {
       snapshotView: view,
+      mtdAdsSources,
       lastUpdatedAt: refreshTimestamp,
       transactions,
       liveBi,
