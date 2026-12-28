@@ -4976,9 +4976,10 @@ export default function DashboardPage() {
                     return {
                         ...json,
 
-                        // keep existing Business Summary + AI recommendation data
-                        // ONLY for top-right data-only refresh
-                        overall_summary: prev.overall_summary,
+                        // Retain AI recommendations, but never retain stale numeric summary metrics.
+                        overall_summary: json.overall_summary_source === "dashboard_metrics"
+                            ? json.overall_summary
+                            : prev.overall_summary,
                         overall_actions: prev.overall_actions,
                         recommended_actions_mtd: prev.recommended_actions_mtd,
                         portfolio_recommendation: prev.portfolio_recommendation,

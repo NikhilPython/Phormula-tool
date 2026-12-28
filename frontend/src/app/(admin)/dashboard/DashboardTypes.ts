@@ -269,6 +269,7 @@ export type BiApiResponse = {
     insights?: Record<string, any>;
     ai_insights?: Record<string, any>;
     overall_summary?: string;
+    overall_summary_source?: "dashboard_metrics" | "ai";
     overall_actions?: string[];
     cm1_profit_pie?: Cm1ProfitPieApi;
 };

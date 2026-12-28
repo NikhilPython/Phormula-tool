@@ -2891,7 +2891,8 @@ def fetch_live_target_context(
     X = (current_day / total_days_in_month) * target_sales
     target_trend = (current_sales - X) / target_sales
 
-    If saved target is missing:
+    Use the latest saved target at or before the requested month, like the KPI card.
+    If no saved target exists:
     fallback target = previous month TOTAL row net_sales from skuwisemonthly table.
     """
 
@@ -2900,7 +2901,6 @@ def fetch_live_target_context(
     current_day = int(curr_end.day)
     total_days_in_month = monthrange(curr_end.year, curr_end.month)[1]
 
-    month_str = month_name[curr_end.month]
     year = curr_end.year
 
     current_net_sales = float(current_net_sales or 0.0)
@@ -2921,17 +2921,42 @@ def fetch_live_target_context(
                 updated_at
             FROM public.target_data
             WHERE user_id = :user_id
-            AND LOWER(TRIM(month)) = LOWER(TRIM(:month))
-            AND year = :year
             AND LOWER(TRIM(country)) = LOWER(TRIM(:country))
-            ORDER BY updated_at DESC
+            AND (year < :year OR (year = :year AND CASE LOWER(TRIM(month))
+                    WHEN 'january' THEN 1
+                    WHEN 'february' THEN 2
+                    WHEN 'march' THEN 3
+                    WHEN 'april' THEN 4
+                    WHEN 'may' THEN 5
+                    WHEN 'june' THEN 6
+                    WHEN 'july' THEN 7
+                    WHEN 'august' THEN 8
+                    WHEN 'september' THEN 9
+                    WHEN 'october' THEN 10
+                    WHEN 'november' THEN 11
+                    WHEN 'december' THEN 12
+                    ELSE 0 END <= :month_number))
+            ORDER BY year DESC, CASE LOWER(TRIM(month))
+                    WHEN 'january' THEN 1
+                    WHEN 'february' THEN 2
+                    WHEN 'march' THEN 3
+                    WHEN 'april' THEN 4
+                    WHEN 'may' THEN 5
+                    WHEN 'june' THEN 6
+                    WHEN 'july' THEN 7
+                    WHEN 'august' THEN 8
+                    WHEN 'september' THEN 9
+                    WHEN 'october' THEN 10
+                    WHEN 'november' THEN 11
+                    WHEN 'december' THEN 12
+                    ELSE 0 END DESC, updated_at DESC, id DESC
             LIMIT 1
         """)
 
         with engine_hist.connect() as conn:
             row = conn.execute(q, {
                 "user_id": user_id,
-                "month": month_str,
+                "month_number": curr_end.month,
                 "year": year,
                 "country": country_lower,
             }).fetchone()

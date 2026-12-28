@@ -2054,6 +2054,7 @@ def generate_live_ai_cache_hash(user_objective, prev_totals, curr_totals):
     This prevents stale Business Summary numbers from being reused.
     """
     cache_signature = {
+        "summary_version": 2,
         "objective": user_objective,
         "prev": {
             "quantity": round(float(prev_totals.get("quantity") or 0), 2),
@@ -2977,6 +2978,72 @@ def _live_ai_cache_is_empty(cached_ai):
     summary = cached_ai.get("summary") or {}
     return not (cached_ai.get("analysis") or cached_ai.get("strategy")
                 or summary.get("summary_text") or summary.get("metric_bullets"))
+
+
+def _live_summary_finance_totals(daily_totals, finance_totals):
+    """Use the previous-period finance KPI values, including genuine zeroes."""
+    totals = dict(daily_totals)
+    for source, dest in (("quantity", "quantity"), ("net_sales", "net_sales"),
+                         ("profit", "profit"), ("asp", "total_asp"),
+                         ("cm2_profit", "cm2_profit")):
+        try:
+            value = float(finance_totals[source])
+            if math.isfinite(value):
+                totals[dest] = value
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    qty = totals.get("quantity", 0)
+    totals["unit_wise_profitability"] = totals.get("profit", 0) / qty if qty else 0.0
+    return totals
+
+
+def _live_dashboard_metric_summary(payload, prev_totals, curr_totals, prev_fees, curr_fees):
+    """Render numeric narrative using KPI inputs rather than model-generated numbers."""
+    symbol = (payload.get("currency") or {}).get("symbol", "")
+
+    def money(value):
+        return f"{symbol}{value:,.2f}"
+
+    def compare(label, old, new, formatter, round_asp=False):
+        try:
+            old, new = float(old), float(new)
+            if not (math.isfinite(old) and math.isfinite(new)):
+                return ""
+        except (TypeError, ValueError, OverflowError):
+            return ""
+        if round_asp:
+            old, new = round(old, 2), round(new, 2)
+        change = f" ({(new - old) / abs(old) * 100:+.2f}%)" if old else ""
+        return f"{label}: {formatter(new)} vs {formatter(old)}{change}."
+
+    bullets = []
+    target = payload.get("target_context") or {}
+    if target.get("target_sales", 0) > 0:
+        remaining = target["target_remaining"]
+        trend = target["target_trend_pct"]
+        remainder_text = (f"{money(remaining)} remaining to meet the target." if remaining > 0
+                          else f"Target met; {money(abs(remaining))} above target.")
+        trend_text = (f"{abs(trend):.2f}% {'behind' if trend < 0 else 'ahead of'} the expected run-rate."
+                      if trend else "On the expected run-rate.")
+        bullets.append(f"Target Progress: {target['target_achievement_pct']:.2f}% of {money(target['target_sales'])} achieved; {remainder_text} {trend_text}")
+    metrics = [compare(label, prev_totals.get(key), curr_totals.get(key), formatter, key == "total_asp")
+               for label, key, formatter in (("Units", "quantity", lambda n: f"{n:,.0f}"),
+                   ("ASP", "total_asp", money), ("Net Sales", "net_sales", money), ("CM1 Profit", "profit", money))]
+    if any(metrics):
+        bullets.append(" ".join(filter(None, metrics)))
+    costs = [compare("Advertising costs", prev_fees.get("advertising"), curr_fees.get("advertising"), money),
+             compare("Platform Fees", prev_fees.get("platform_fee"), curr_fees.get("platform_fee"), money),
+             compare("CM2 Profit", prev_totals.get("cm2_profit"), curr_totals.get("cm2_profit"), money)]
+    if any(costs):
+        bullets.append(" ".join(filter(None, costs)))
+    if curr_totals.get("miscellaneous_spend") is not None:
+        bullets.append(f"Miscellaneous Spend: Current miscellaneous spend is {money(float(curr_totals['miscellaneous_spend']))}.")
+    coverage = payload.get("portfolio_coverage_context") or {}
+    statuses = {"overstock": "excess stock", "low_stock": "low stock", "understock": "low stock", "correct_stock": "appropriate stock"}
+    if coverage.get("inventory_coverage_status") in statuses:
+        status = statuses[coverage["inventory_coverage_status"]]
+        bullets.append(f"Inventory Coverage: Total coverage ratio is {coverage['avg_coverage_ratio_months']:.2f} months, required coverage is {coverage['required_coverage_months']:.2f} months, indicating {status}.")
+    return {"summary_text": " ".join(bullets), "metric_bullets": bullets}
 
 
 def _live_fallback_payload(payload, prev_totals, curr_totals):
@@ -5867,6 +5934,16 @@ def live_mtd_vs_previous(period_mode=None):
         # ✅ Current AI totals come from skuwisemonthly TOTAL row / monthly table
         curr_totals = curr_ai_totals
 
+        # MTD cards use finance totals, not the gross daily-series totals.
+        if period_mode != "last_30_days" and previous_card_totals_for_summary:
+            prev_totals = _live_summary_finance_totals(prev_totals, previous_card_totals_for_summary)
+            try:
+                previous_fee = float(previous_card_totals_for_summary["platform_fee"])
+                if math.isfinite(previous_fee):
+                    prev_fee_totals["platform_fee"] = previous_fee
+            except (KeyError, TypeError, ValueError, OverflowError):
+                pass
+
         # -------------------------------------------------
         # ✅ CM2 for Business Summary
         # Previous CM2 must match the card.
@@ -6144,6 +6221,9 @@ def live_mtd_vs_previous(period_mode=None):
         target_context=target_context,
         )
 
+        if period_mode != "last_30_days":
+            payload_ai = _live_fallback_payload(payload_ai, prev_totals, curr_totals)
+
         payload_ai["ads_mtd"] = {
         "previous": {
             "ads_spend": round(prev_ads_totals.get("ads_spend", 0.0), 2),
@@ -6308,55 +6388,56 @@ def live_mtd_vs_previous(period_mode=None):
                 # ---------------------------
                 # PROMPT-1.5 (EXECUTIVE SUMMARY)
                 # ---------------------------
-                cm2_previous_value = float(prev_totals.get("cm2_profit", 0.0) or 0.0)
-                cm2_current_value = float(curr_totals.get("cm2_profit", 0.0) or 0.0)
+                if period_mode == "last_30_days":
+                    cm2_previous_value = float(prev_totals.get("cm2_profit", 0.0) or 0.0)
+                    cm2_current_value = float(curr_totals.get("cm2_profit", 0.0) or 0.0)
 
-                cm2_pct_change_value = (
-                    round(((cm2_current_value - cm2_previous_value) / abs(cm2_previous_value)) * 100, 2)
-                    if cm2_previous_value
-                    else 0.0
-                )
+                    cm2_pct_change_value = (
+                        round(((cm2_current_value - cm2_previous_value) / abs(cm2_previous_value)) * 100, 2)
+                        if cm2_previous_value
+                        else 0.0
+                    )
 
-                cm2_absolute_change = cm2_current_value - cm2_previous_value
+                    cm2_absolute_change = cm2_current_value - cm2_previous_value
 
-                summary_numeric_context = {
-                    "periods": payload_ai["periods"],
-                    "pct_changes": payload_ai["pct_changes"],
-                    "selling_costs": payload_ai["selling_costs"],
-                    "roas": payload_ai["roas"],
-                    "movement_context": payload_ai["movement_context"],
-                    "currency": payload_ai["currency"],
-                    "miscellaneous_spend": payload_ai["periods"]["current"].get("miscellaneous_spend", 0.0),
-                    "portfolio_coverage_context": payload_ai.get("portfolio_coverage_context", {}),
-                    "target_context": payload_ai.get("target_context", {}),
+                    summary_numeric_context = {
+                        "periods": payload_ai["periods"],
+                        "pct_changes": payload_ai["pct_changes"],
+                        "selling_costs": payload_ai["selling_costs"],
+                        "roas": payload_ai["roas"],
+                        "movement_context": payload_ai["movement_context"],
+                        "currency": payload_ai["currency"],
+                        "miscellaneous_spend": payload_ai["periods"]["current"].get("miscellaneous_spend", 0.0),
+                        "portfolio_coverage_context": payload_ai.get("portfolio_coverage_context", {}),
+                        "target_context": payload_ai.get("target_context", {}),
 
-                    # ✅ CM2 source of truth for AI summary
-                    "cm2_profit": {
-                        "previous": round(cm2_previous_value, 2),
-                        "current": round(cm2_current_value, 2),
-                        "absolute_change": round(cm2_absolute_change, 2),
-                        "pct_change": cm2_pct_change_value,
+                        # ✅ CM2 source of truth for AI summary
+                        "cm2_profit": {
+                            "previous": round(cm2_previous_value, 2),
+                            "current": round(cm2_current_value, 2),
+                            "absolute_change": round(cm2_absolute_change, 2),
+                            "pct_change": cm2_pct_change_value,
 
-                        "current_value_label": f'{payload_ai["currency"]["symbol"]}{cm2_current_value:,.2f}',
-                        "previous_value_label": f'{payload_ai["currency"]["symbol"]}{cm2_previous_value:,.2f}',
-                        "absolute_change_label": f'{payload_ai["currency"]["symbol"]}{cm2_absolute_change:,.2f}',
+                            "current_value_label": f'{payload_ai["currency"]["symbol"]}{cm2_current_value:,.2f}',
+                            "previous_value_label": f'{payload_ai["currency"]["symbol"]}{cm2_previous_value:,.2f}',
+                            "absolute_change_label": f'{payload_ai["currency"]["symbol"]}{cm2_absolute_change:,.2f}',
 
-                        "source_of_truth": (
-                            "Use current_value_label as current CM2 Profit. "
-                            "Use previous_value_label as previous CM2 Profit. "
-                            "Do not use absolute_change_label as current CM2 Profit."
-                        ),
-                    },
-                }
+                            "source_of_truth": (
+                                "Use current_value_label as current CM2 Profit. "
+                                "Use previous_value_label as previous CM2 Profit. "
+                                "Do not use absolute_change_label as current CM2 Profit."
+                            ),
+                        },
+                    }
 
 
 
-                summary_out = run_live_prompt_1_5_summary(
-                    chatbot_client=live_ai_client,
-                    analysis_output=analysis,
-                    numeric_context=summary_numeric_context,
-                    user_objective=user_objective,
-                )
+                    summary_out = run_live_prompt_1_5_summary(
+                        chatbot_client=live_ai_client,
+                        analysis_output=analysis,
+                        numeric_context=summary_numeric_context,
+                        user_objective=user_objective,
+                    )
 
 
 
@@ -6372,7 +6453,10 @@ def live_mtd_vs_previous(period_mode=None):
         # ===========================
         # EXTRACT EXECUTIVE SUMMARY  ✅ (THIS IS STEP 3)
         # ===========================
-        summary_out = _live_free_summary_if_needed(summary_out, live_ai_client, _live_fallback_payload(payload_ai, prev_totals, curr_totals))
+        if period_mode != "last_30_days":
+            summary_out = _live_dashboard_metric_summary(payload_ai, prev_totals, curr_totals, prev_fee_totals, curr_fee_totals)
+        else:
+            summary_out = _live_free_summary_if_needed(summary_out, live_ai_client, _live_fallback_payload(payload_ai, prev_totals, curr_totals))
         overall_summary_text = summary_out.get("summary_text", "")
         overall_summary_bullets = summary_out.get("metric_bullets", [])
 
@@ -7516,6 +7600,7 @@ def live_mtd_vs_previous(period_mode=None):
             
             "ai_insights": insights,
             "overall_summary": overall_summary,
+            "overall_summary_source": "dashboard_metrics" if period_mode != "last_30_days" else "ai",
            "overall_actions": overall_actions,
             "portfolio_recommendation": portfolio_recommendation,
 
