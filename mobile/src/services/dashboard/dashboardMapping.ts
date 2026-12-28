@@ -177,6 +177,68 @@ function cardMetricsFor(view: MtdView, response: MtdDashboardApiResponse) {
   return payload?.dashboard_card_metrics ?? {};
 }
 
+function withMtdChartEndpoint(points: DailyPoint[], endDate: string): DailyPoint[] {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(endDate)) return points;
+  if (!points.some((point) => point.date === endDate)) {
+    return [...points, { date: endDate, net_sales: 0, quantity: 0 }];
+  }
+  return points.map((point) => point.date === endDate
+    ? { ...point, net_sales: point.net_sales ?? 0, quantity: point.quantity ?? 0 }
+    : point);
+}
+
+/** Mirror the web's standalone-marketplace MTD ad card sources. */
+function standaloneMtdAdMetrics(response: MtdDashboardApiResponse, view: MtdView, metrics: Record<string, any>) {
+  const data = response.transactions;
+  const row = skuwiseTotalRow(data?.skuwise_items ?? data?.[`skuwise_items_${view}`]);
+  const ads = metrics.cost_of_ads ?? {};
+  const tacos = metrics.tacos ?? {};
+  const source = response.mtdAdsSources;
+  const adsPlacement = source?.promotionsStage === "in_ads_spend";
+  const hasValue = (value: unknown) => value != null && value !== "" && Number.isFinite(Number(value));
+  const firstValue = (...values: unknown[]): number | undefined => {
+    const value = values.find(hasValue);
+    return value === undefined ? undefined : number(value);
+  };
+  // DashboardClient's Cost of Ads uses the Grand Total's total_ads, not total_advertising_cost.
+  const totalAds = firstValue(row?.total_ads, row?.advertising_total, row?.advertising_fees);
+  const fallbackParts = [row?.ads_spend ?? totalAds, row?.brand_spend ?? row?.display_brand ?? row?.sponsored_brand, row?.dealsvouchar_ads];
+  const fallbackAds = fallbackParts.some(hasValue)
+    ? Math.abs(number(fallbackParts[0]) + Math.abs(number(fallbackParts[1])) + Math.abs(number(fallbackParts[2])))
+    : undefined;
+  const currentAds = adsPlacement ? firstValue(ads.current) :
+    (totalAds ? Math.abs(totalAds) : fallbackAds ?? source?.savedAdsSpendTotal ?? firstValue(ads.current));
+  const previousAds = firstValue(data?.previous_period?.totals?.advertising_fees, ads.previous);
+  // TACoS intentionally comes from the DB-backed action source, as on the web.
+  // It is not recalculated from the visible Cost of Ads or Net Sales card.
+  const rowTacos = firstValue(row?.tacos_total_advertising_cost_of_sale);
+  const currentTacos = firstValue(
+    adsPlacement ? rowTacos : source?.actionTacos,
+    rowTacos, data?.derived_totals?.tacos_total_advertising_cost_of_sale,
+    data?.derived_totals?.tacos, data?.tacos_total_advertising_cost_of_sale, tacos.current,
+  );
+  const previousTacos = firstValue(tacos.previous);
+  const delta = (current: number, previous: number, whole = false) => {
+    const now = whole ? Math.round(current) : current;
+    const before = whole ? Math.round(previous) : previous;
+    return before ? ((now - before) / Math.abs(before)) * 100 : null;
+  };
+  return {
+    ...metrics,
+    cost_of_ads: {
+      ...ads,
+      ...(currentAds != null ? { current: currentAds } : {}),
+      ...(previousAds != null ? { previous: previousAds } : {}),
+      ...(currentAds != null && previousAds != null ? { change_percentage: delta(currentAds, previousAds, true) } : {}),
+    },
+    tacos: {
+      ...tacos,
+      ...(currentTacos != null ? { current: currentTacos } : {}),
+      ...(currentTacos != null && previousTacos != null ? { change_percentage: delta(currentTacos, previousTacos) } : {}),
+    },
+  };
+}
+
 export function mapMtdDashboard(
   view: MtdView,
   response: MtdDashboardApiResponse,
@@ -211,7 +273,10 @@ export function mapMtdDashboard(
   const chartAsOf = refreshDate?.slice(0, 7) === period.asOf.slice(0, 7)
     ? (refreshDate < period.asOf ? refreshDate : period.asOf)
     : period.asOf;
-  const metrics = cardMetricsFor(view, response);
+  const baseMetrics = cardMetricsFor(view, response);
+  const metrics = comparisonPeriod === "mtd" && view !== "global" && !globalSnapshot
+    ? standaloneMtdAdMetrics(response, view, baseMetrics)
+    : baseMetrics;
   const exactGlobalMtdMetrics = view === "global" && comparisonPeriod === "mtd";
   const aligned = response.liveBi?.[`aligned_totals_${view}`]
     ?? (globalSnapshot && view !== "global" ? {} : response.liveBi?.aligned_totals)
@@ -267,6 +332,11 @@ export function mapMtdDashboard(
   const previousPoints = pointsFor(view, response.liveBi, "previous", globalSnapshot)
     .filter((point) => !point.date || Number(point.date.slice(8, 10)) <= Number(chartAsOf.slice(8, 10)));
   const todayPoint = [...currentPoints].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
+  // Match the web Performance Trend: the final eligible MTD date is zero
+  // when its sales or units are missing, but do not fill future dates or gaps.
+  const chartCurrentPoints = comparisonPeriod === "mtd" && (currentPoints.length > 0 || previousPoints.length > 0)
+    ? withMtdChartEndpoint(currentPoints, chartAsOf)
+    : currentPoints;
   const currentTargetSummary = response.targetSummaries?.[view]
     ?? (view === "global" ? response.targetSummary?.data : null);
   const previousTargetSummary = response.prevTargetSummaries?.[view];
@@ -348,7 +418,7 @@ export function mapMtdDashboard(
       reimbursementCurrent,
       reimbursementPrevious,
     },
-    series: { current_mtd: currentPoints, previous: previousPoints },
+    series: { current_mtd: chartCurrentPoints, previous: previousPoints },
     currency: view === "us" || view === "global" || ukFromGlobalSnapshot ? "USD" : view === "ca" ? "CAD" : "GBP",
     monthLabel: `${period.monthName} '${String(period.year).slice(-2)}`,
     previousMonthLabel: new Intl.DateTimeFormat("en-US", { month: "short" }).format(previousDate) + `'${String(previousDate.getFullYear()).slice(-2)}`,
