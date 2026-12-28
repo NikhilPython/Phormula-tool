@@ -13,6 +13,7 @@ from openai import RateLimitError
 from app.ai_agent.chatbot_provider import create_backend_chat_client, ChatbotAIUnavailable
 from dotenv import load_dotenv
 from app.routes.business_intelligence import get_sku_monthly_history
+from app.routes.inventory_current_routes import to_number
 from app.utils.token_utils import get_effective_user_id_from_token
 from app.utils.monthwise_ai_summary_utils import (
     run_prompt_2_strategy,
@@ -732,6 +733,8 @@ PRODUCT_SUMMARY_MONTH_NAME_TO_NUM = {
 
 
 def get_monthly_inventory_units(
+    snapshot_conn,
+    all_tables,
     user_id,
     country,
     product_name,
@@ -741,12 +744,8 @@ def get_monthly_inventory_units(
     fallback_sku=None
 ):
     """
-    Returns inventory units from monthwise_inventory.
-
-    Matching logic:
-    1. Match by product_name when product_name exists in monthwise_inventory.
-    2. If monthwise_inventory.product_name is NULL/blank, fallback to matching:
-       monthwise_inventory.msku = SKU resolved from sku_{user_id}_data_table.
+    Prefer the selected month's Inventory Insights in-stock snapshot.
+    Older months without a snapshot retain the sellable ledger fallback.
     """
 
     sku_country = normalize_sku_country(country)
@@ -760,12 +759,50 @@ def get_monthly_inventory_units(
     if not marketplace_id or not location_code:
         return {}
 
-    month_numbers = [
-        int(month_mapping[month])
-        for month in months_to_fetch
-    ]
-
     inventory_map = {}
+    month_numbers = []
+    product_key = str(product_name or "").strip().lower()
+    sku_key = str(fallback_sku or "").strip().lower()
+
+    for month in months_to_fetch:
+        month_num = int(month_mapping[month])
+        table_name = f"currentinventory_{int(user_id)}_{sku_country}_{month}{int(year)}_table"
+        if table_name not in all_tables:
+            month_numbers.append(month_num)
+            continue
+
+        # Use exactly this month's snapshot, never a later/current month.
+        rows = snapshot_conn.execute(text(f'SELECT * FROM public."{table_name}"')).mappings()
+        inventory_units = 0.0
+        for row in rows:
+            row_sku = str(row.get("SKU") or row.get("sku") or "").strip().lower()
+            row_product = str(row.get("Product Name") or row.get("product_name") or "").strip().lower()
+            if not row_sku or row_sku in ("total", "grand total", "percentage") or row_product in ("total", "grand total", "% of total", "percentage"):
+                continue
+            if row_product != product_key and (not sku_key or row_sku != sku_key):
+                continue
+
+            # The stored total_stock is the same In Stock value displayed in
+            # Inventory Insights (FBA available + FC transfer + AWD on hand).
+            fba = to_number(row.get("available")) + to_number(row.get("fc-transfer"))
+            awd = to_number(row.get("total_onhand_quantity"))
+            if sku_country == "uk":
+                # AWD is US-only. Do not trust combined totals from older UK
+                # snapshots if they include stale AWD stock.
+                if row.get("available") is not None or row.get("fc-transfer") is not None:
+                    inventory_units += fba
+                elif row.get("Sellable Units") is not None:
+                    inventory_units += to_number(row.get("Sellable Units"))
+                else:
+                    inventory_units += max(0, to_number(row.get("total_stock")) - awd)
+            else:
+                inventory_units += to_number(row.get("total_stock")) or (fba + awd)
+
+        # A zero in an existing snapshot is authoritative, not missing data.
+        inventory_map[(int(year), month_num)] = inventory_units
+
+    if not month_numbers:
+        return inventory_map
 
     try:
         with db_connect(amazon_engine) as conn:
@@ -824,10 +861,11 @@ def get_monthly_inventory_units(
         return inventory_map
 
     except Exception as e:
-        return {}
+        return inventory_map
     
 def get_monthly_inventory_units_for_other_skus(
     conn,
+    all_tables,
     user_id,
     country,
     product_names,
@@ -878,6 +916,8 @@ def get_monthly_inventory_units_for_other_skus(
             )
 
             product_inventory_map = get_monthly_inventory_units(
+                snapshot_conn=conn,
+                all_tables=all_tables,
                 user_id=user_id,
                 country=inv_country,
                 product_name=product_name,
@@ -1323,6 +1363,8 @@ def productwise_performance():
                         )
 
                         inv_map = get_monthly_inventory_units(
+                            snapshot_conn=conn,
+                            all_tables=all_tables,
                             user_id=user_id,
                             country=inv_country,
                             product_name=product_name,
@@ -1345,6 +1387,8 @@ def productwise_performance():
                         )
 
                     inventory_units_map = get_monthly_inventory_units(
+                        snapshot_conn=conn,
+                        all_tables=all_tables,
                         user_id=user_id,
                         country=sku_country,
                         product_name=product_name,
@@ -1573,6 +1617,7 @@ def productwise_performance():
                         # For global this becomes UK + US inventory for all chip products.
                         other_skus_inventory_units_map = get_monthly_inventory_units_for_other_skus(
                             conn=conn,
+                            all_tables=all_tables,
                             user_id=user_id,
                             country=graph_country,
                             product_names=other_sku_product_names,
