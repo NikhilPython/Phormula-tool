@@ -146,6 +146,11 @@ export default function DailySalesChart({
     const yTicks = Array.from({ length: tickCount + 1 }, (_, index) => index * tickStep);
     const xForDay = (day: number) => padding.left + (maxDay <= 1 ? innerW / 2 : ((day - clampedStartDay) / Math.max(1, visibleDaySpan - 1)) * innerW);
     const yFor = (value: number) => padding.top + innerH - (Math.max(value, 0) / axisMax) * innerH;
+    const isVisibleDot = (point: DailyPoint) => {
+        const x = xForDay(dayFor(point));
+        // Allow for floating-point rounding at the left and right plot edges.
+        return x >= padding.left - 0.001 && x <= width - padding.right + 0.001;
+    };
     const pathFor = (points: DailyPoint[]) => {
         const plotted = points
             .map((point) => ({ x: xForDay(dayFor(point)), y: yFor(valueFor(point) ?? 0) }))
@@ -157,10 +162,15 @@ export default function DailySalesChart({
             const start = plotted[index];
             const end = plotted[index + 1];
             const after = plotted[Math.min(plotted.length - 1, index + 2)];
+            // Keep the smoothed curve inside the segment's actual Y range.
+            // This prevents a zero-value trough from dipping below the X-axis.
+            const minY = Math.min(start.y, end.y);
+            const maxY = Math.max(start.y, end.y);
+            const clampY = (y: number) => Math.max(minY, Math.min(maxY, y));
             const control1X = start.x + (end.x - before.x) / 6;
-            const control1Y = start.y + (end.y - before.y) / 6;
+            const control1Y = clampY(start.y + (end.y - before.y) / 6);
             const control2X = end.x - (after.x - start.x) / 6;
-            const control2Y = end.y - (after.y - start.y) / 6;
+            const control2Y = clampY(end.y - (after.y - start.y) / 6);
             path += ` C ${control1X} ${control1Y}, ${control2X} ${control2Y}, ${end.x} ${end.y}`;
         }
         return path;
@@ -326,8 +336,11 @@ export default function DailySalesChart({
                         ) : null}
 
                         {additionalPath ? <Path d={additionalPath} stroke="#97A95F" strokeWidth={2} fill="none" /> : null}
+                    </G>
 
-                        {showPrevious && previousPoints.map((point, index) => (
+                    {/* Keep point markers above the axes, while the lines remain clipped. */}
+                    <G>
+                        {showPrevious && previousPoints.filter(isVisibleDot).map((point, index) => (
                             <Circle
                                 key={`previous-dot-${index}`}
                                 cx={xForDay(dayFor(point))}
@@ -337,7 +350,7 @@ export default function DailySalesChart({
                             />
                         ))}
 
-                        {showCurrent && currentPoints.map((p, i) => (
+                        {showCurrent && currentPoints.filter(isVisibleDot).map((p, i) => (
                             <Circle
                                 key={`current-dot-${i}`}
                                 cx={xForDay(dayFor(p))}
@@ -346,7 +359,7 @@ export default function DailySalesChart({
                                 fill={COLORS.orange}
                             />
                         ))}
-                        {showAdditional && additionalPoints.map((point, index) => (
+                        {showAdditional && additionalPoints.filter(isVisibleDot).map((point, index) => (
                             <Circle key={`additional-dot-${index}`} cx={xForDay(dayFor(point))} cy={yFor(valueFor(point) ?? 0)} r={2.5} fill="#97A95F" />
                         ))}
                     </G>
