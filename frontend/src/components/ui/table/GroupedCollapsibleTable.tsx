@@ -78,6 +78,7 @@ type Props<RowT> = {
   scrollViewportHeight?: number;
   collapsedState?: Record<string, boolean>;
   onCollapsedChange?: (next: Record<string, boolean>) => void;
+  preserveColumnTogglePosition?: boolean;
   preserveColumnWidths?: boolean | "responsive";
   stickyLeftCols?: boolean;
   hideStickyLeftColsWhileScrolling?: boolean;
@@ -168,6 +169,7 @@ export default function GroupedCollapsibleTable<RowT>({
   initialCollapsed,
   collapsedState,
   onCollapsedChange,
+  preserveColumnTogglePosition = false,
   getValue,
   getRowClassName,
   onRowClick,
@@ -250,13 +252,6 @@ export default function GroupedCollapsibleTable<RowT>({
     }
 
     onCollapsedChange?.(next);
-  };
-
-  const toggleGroup = (id: string) => {
-    updateCollapsed((prev) => ({
-      ...prev,
-      [id]: !(prev[id] ?? true),
-    }));
   };
 
   const getDragSourceKey = (key: string) =>
@@ -981,6 +976,11 @@ export default function GroupedCollapsibleTable<RowT>({
   const headerScrollContainerRef = useRef<HTMLDivElement | null>(null);
   const tableRef = useRef<HTMLTableElement | null>(null);
   const bodyTableRef = useRef<HTMLTableElement | null>(null);
+  const columnToggleAnchorRef = useRef<{
+    groupId: string;
+    header: HTMLTableCellElement;
+    offset: number;
+  } | null>(null);
   const scrollStopTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastScrollLeftRef = useRef(0);
   const [summaryEndColumnWidth, setSummaryEndColumnWidth] = useState<number | null>(null);
@@ -990,6 +990,56 @@ export default function GroupedCollapsibleTable<RowT>({
     bodyTableRef,
     !useCombinedTable
   );
+
+  const toggleGroup = (groupId: string, control: Element) => {
+    if (preserveColumnTogglePosition) {
+      const header = control.closest("th");
+      const headerViewport = headerScrollContainerRef.current ?? scrollContainerRef.current;
+      if (header && headerViewport) {
+        columnToggleAnchorRef.current = {
+          groupId,
+          header,
+          offset: header.getBoundingClientRect().left - headerViewport.getBoundingClientRect().left,
+        };
+      }
+    }
+
+    updateCollapsed((prev) => ({
+      ...prev,
+      [groupId]: !(prev[groupId] ?? true),
+    }));
+  };
+
+  useLayoutEffect(() => {
+    const anchor = columnToggleAnchorRef.current;
+    if (!anchor) return;
+    columnToggleAnchorRef.current = null;
+
+    const viewport = scrollContainerRef.current;
+    const headerViewport = headerScrollContainerRef.current ?? viewport;
+    const headerRow = tableRef.current?.tHead?.rows[0];
+    if (!viewport || !headerViewport || !headerRow || !viewport.clientWidth) return;
+
+    const headerCells = Array.from(headerRow.cells);
+    const groupHeader = headerCells.find((cell) => cell.dataset.columnGroup === anchor.groupId);
+    const header = groupHeader ?? (headerRow.contains(anchor.header) ? anchor.header : null);
+    if (!header) return;
+
+    const viewportWidth = Math.min(viewport.clientWidth, headerViewport.clientWidth);
+    const stickyWidth = headerCells.slice(0, stickyLeftCount)
+      .reduce((width, cell) => width + cell.getBoundingClientRect().width, 0);
+    const visibleStart = stickyWidth < viewportWidth ? stickyWidth : 0;
+    const headerBounds = header.getBoundingClientRect();
+    const rightmostOffset = Math.max(visibleStart, viewportWidth - headerBounds.width);
+    // Keep the clicked column in place when possible, with room for its subcolumns.
+    const offset = Math.min(Math.max(anchor.offset, visibleStart), rightmostOffset);
+    const currentOffset = headerBounds.left - headerViewport.getBoundingClientRect().left;
+    viewport.scrollLeft = headerViewport.scrollLeft + currentOffset - offset;
+    lastScrollLeftRef.current = viewport.scrollLeft;
+    if (headerViewport !== viewport) {
+      headerViewport.scrollLeft = viewport.scrollLeft;
+    }
+  }, [collapsed, stickyLeftCount]);
 
   useLayoutEffect(() => {
     const viewport = scrollContainerRef.current;
@@ -1502,6 +1552,7 @@ export default function GroupedCollapsibleTable<RowT>({
             return (
               <th
                 key={g.id}
+                data-column-group={preserveColumnTogglePosition ? g.id : undefined}
                 data-drag-boundary={canDragColumn(g.id) ? "left right top" : undefined}
                 colSpan={cols.length}
                 rowSpan={groupRowSpan}
@@ -1539,25 +1590,13 @@ export default function GroupedCollapsibleTable<RowT>({
                       </button>
                     )}
 
-                    {/* <button
-                      type="button"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        toggleGroup(g.id);
-                      }}
-                      className={iconButtonClass}
-                      title="Click to expand/collapse"
-                    >
-                      {isCollapsed ? "+" : "−"}
-                    </button> */}
                     {g.expandable !== false && (
                       <button
                         type="button"
                         onClick={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
-                          toggleGroup(g.id);
+                          toggleGroup(g.id, e.currentTarget);
                         }}
                         className={iconButtonClass}
                         title="Click to expand/collapse"
@@ -1593,7 +1632,7 @@ export default function GroupedCollapsibleTable<RowT>({
                 isCollapsed: isTargetCollapsed,
                 onToggle: (e) => {
                   e.stopPropagation();
-                  if (targetGroupId) toggleGroup(targetGroupId);
+                  if (targetGroupId) toggleGroup(targetGroupId, e.currentTarget);
                 },
               })}
             </th>
