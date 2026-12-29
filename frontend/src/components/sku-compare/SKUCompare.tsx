@@ -14,8 +14,8 @@ type Comparison = {
   products: { id: string; label: string }[];
   selected_sku: string;
   rows: {
-    key: string; label: string; a: string; b: string;
-    breakdown?: { key: string; label: string; a: string; b: string }[];
+    key: string; label: string; a: string; b: string; delta?: { value: string; direction: "up" | "down" | "flat" } | null;
+    breakdown?: { key: string; label: string; a: string; b: string; delta?: { value: string; direction: "up" | "down" | "flat" } | null }[];
   }[];
 };
 const inputClass = "w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#5EA68E]";
@@ -29,15 +29,17 @@ type ComparisonTableRow = Row & {
   expanded?: boolean;
   signText?: string;
   signClassName?: string;
+  deltaValue?: string;
+  deltaDirection?: string;
 };
 
-function getMetricSign(key: string, countryName: string) {
+function getMetricSign(key: string) {
   const positiveKeys = new Set(["units", "units_sold", "net_units_sold", "sales", "gross_sales", "net_sales", "net_credits", "misc_transaction"]);
-  const negativeKeys = new Set(["returns", "refund_sales", "tax_and_credits", "promotions", "promotional_rebates", "promotions_pct", "cogs", "fees", "fees_pct", "selling_fees", "fba_fees", "net_taxes", "ads", "product_spend", "display_spend"]);
-  if (positiveKeys.has(key) || (key === "other" && ["us", "global"].includes(countryName.toLowerCase()))) {
+  const negativeKeys = new Set(["returns", "refund_sales", "tax_and_credits", "promotions", "promotional_rebates", "cogs", "fees", "fees_pct", "selling_fees", "fba_fees", "net_taxes", "ads", "product_spend", "display_spend"]);
+  if (positiveKeys.has(key)) {
     return { text: "(+)" as const, className: "text-green-700" };
   }
-  if (negativeKeys.has(key) || key === "other") {
+  if (negativeKeys.has(key)) {
     return { text: "(-)" as const, className: "text-[#ff5c5c]" };
   }
   return null;
@@ -177,17 +179,19 @@ export default function SKUCompare({ countryName, month, year, embedded = false,
     ? data.rows.flatMap((row) => {
       const canExpand = expandableMetrics.has(row.key) && Boolean(row.breakdown?.length);
       const expanded = expandedRows.has(row.key);
-      const parentSign = getMetricSign(row.key, countryName);
+      const parentSign = getMetricSign(row.key);
       const parent: ComparisonTableRow = {
         id: row.key, metric: row.label, a: row.a, b: row.b, canExpand, expanded,
         signText: parentSign?.text, signClassName: parentSign?.className,
+        deltaValue: row.delta?.value, deltaDirection: row.delta?.direction,
       };
       if (!canExpand || !expanded) return [parent];
       return [parent, ...(row.breakdown || []).map((detail) => ({
         id: `${row.key}:${detail.key}`, metric: detail.label, a: detail.a, b: detail.b,
         isBreakdown: true,
-        signText: getMetricSign(detail.key, countryName)?.text,
-        signClassName: getMetricSign(detail.key, countryName)?.className,
+        signText: getMetricSign(detail.key)?.text,
+        signClassName: getMetricSign(detail.key)?.className,
+        deltaValue: detail.delta?.value, deltaDirection: detail.delta?.direction,
       }))];
     })
     : [];
@@ -199,35 +203,35 @@ export default function SKUCompare({ countryName, month, year, embedded = false,
       width: "36%",
       headerClassName: "!text-left",
       cellClassName: "!text-left",
-      render: (row) => row.isBreakdown ? (
-        <span className="pl-8 text-gray-600">
-          {row.metric} {row.signText && <strong className={`ml-1 ${row.signClassName || ""}`}>{row.signText}</strong>}
-        </span>
-      ) : row.canExpand ? (
-        <button
-          type="button"
-          aria-expanded={Boolean(row.expanded)}
-          aria-label={`${row.expanded ? "Collapse" : "Expand"} ${row.metric} breakdown`}
-          className="inline-flex w-full items-center gap-2 text-left font-medium hover:text-[#4d947d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5EA68E]"
-          onClick={() => setExpandedRows((current) => {
-            const next = new Set(current);
-            if (next.has(row.id)) next.delete(row.id);
-            else next.add(row.id);
-            return next;
-          })}
-        >
-          <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded border border-gray-400 bg-white px-1 text-xs leading-none text-[#414042]">
-            {row.expanded ? "−" : "+"}
+      render: (row) => {
+        const delta = row.deltaValue ? (
+          <span className={`ml-auto shrink-0 pl-2 text-xs font-semibold tabular-nums ${row.deltaDirection === "down" ? "text-[#ff5c5c]" : row.deltaDirection === "up" ? "text-[#5EA68E]" : "text-gray-500"}`}>
+            {row.deltaDirection === "up" ? "▲" : row.deltaDirection === "down" ? "▼" : "•"} {row.deltaValue}
           </span>
-          <span>
-            {row.metric} {row.signText && <strong className={`ml-1 ${row.signClassName || ""}`}>{row.signText}</strong>}
-          </span>
-        </button>
-      ) : row.id === "cogs" && row.signText ? (
-        <span>
-          {row.metric} <strong className={`ml-1 ${row.signClassName || ""}`}>{row.signText}</strong>
-        </span>
-      ) : row.metric,
+        ) : null;
+        const metricLabel = <span className="min-w-0">{row.metric}{row.signText && <strong className={`ml-1 ${row.signClassName || ""}`}>{row.signText}</strong>}</span>;
+        if (row.isBreakdown) return <span className="flex w-full items-center pl-8 text-gray-600">{metricLabel}{delta}</span>;
+        if (row.canExpand) return (
+          <button
+            type="button"
+            aria-expanded={Boolean(row.expanded)}
+            aria-label={`${row.expanded ? "Collapse" : "Expand"} ${row.metric} breakdown`}
+            className="inline-flex w-full items-center gap-2 text-left font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5EA68E]"
+            onClick={() => setExpandedRows((current) => {
+              const next = new Set(current);
+              if (next.has(row.id)) next.delete(row.id);
+              else next.add(row.id);
+              return next;
+            })}
+          >
+            <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded border border-gray-400 bg-white px-1 text-xs leading-none text-[#414042]">
+              {row.expanded ? "−" : "+"}
+            </span>
+            {metricLabel}{delta}
+          </button>
+        );
+        return <span className="flex w-full items-center">{metricLabel}{delta}</span>;
+      },
     },
     {
       key: "a",

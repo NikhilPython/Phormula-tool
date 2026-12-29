@@ -237,7 +237,7 @@ def compare_period(period, snapshot, identity, global_market):
         "cm2": scaled("cm2"),
     }
     values.update({key: scaled(key) for key in (
-        "units_sold", "returns", "gross_sales", "refund_sales", "tax_and_credits", "selling_fees", "fba_fees",
+        "units_sold", "returns", "gross_sales", "refund_sales", "promotions", "tax_and_credits", "selling_fees", "fba_fees",
         "net_taxes", "net_credits", "misc_transaction", "product_spend", "display_spend",
     )})
     values.update({
@@ -271,6 +271,20 @@ def format_value(value, kind, metric, averaged):
     if not value:
         value = abs(value)
     return f"{value:,.{decimals}f}" + ("%" if kind == "percent" else "")
+
+
+def format_delta(current, previous):
+    """Return the percentage change from Period B to Period A."""
+    if current is None or previous is None:
+        return None
+    if previous == 0:
+        if current == 0:
+            return {"value": "0.00%", "direction": "flat"}
+        return None
+    change = (current - previous) / abs(previous) * Decimal(100)
+    rounded = change.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    direction = "up" if rounded > 0 else "down" if rounded < 0 else "flat"
+    return {"value": f"{abs(rounded):.2f}%", "direction": direction}
 
 
 def period_has_sku_ads_metrics(period, snapshot, global_market):
@@ -324,9 +338,7 @@ def build_comparison(period_a, period_b, snapshot, selected_sku, country, curren
     detail_definitions = {
         "units": [("units_sold", "Units Sold", "units"), ("returns", "Return", "units"), ("units", "Net Units Sold", "units")],
         "sales": [("gross_sales", "Gross Sales", "money"), ("refund_sales", "Sales - Refund", "money"),
-                  *(([("promotions", "Promotions", "money")] if country in {"us", "global"} and promotions_placement == "in_net_sales" else
-                    [("tax_and_credits", "Taxes and Credits", "money")] if country not in {"us", "global"} else [])),
-                  ("sales", "Net Sales", "money")],
+                  ("promotions", "Promotions", "money"), ("sales", "Net Sales", "money")],
         "fees": [("selling_fees", "Selling Fees", "money"), ("fba_fees", "FBA Fees", "money"), ("fees", "Total Fees", "money"), ("fees_pct", "Fees %", "percent")],
         "other": [("net_taxes", "Net Taxes", "money"), ("net_credits", "Net Credits", "money"), ("misc_transaction", "Misc. Transactions", "money"), ("other", "Total", "money")],
         "cm1": [("cm1_per_unit", "Per Unit", "decimal"), ("cm1_pct", "%", "percent"), ("cm1", "Total", "money")],
@@ -346,16 +358,19 @@ def build_comparison(period_a, period_b, snapshot, selected_sku, country, curren
             "key": key, "label": labels.get(key, label),
             "a": format_value(va, kind, key, period_a["type"].startswith("avg")),
             "b": format_value(vb, kind, key, period_b["type"].startswith("avg")),
+            "delta": format_delta(va, vb),
         }
         if key in detail_definitions:
-            item["breakdown"] = [
-                {
+            item["breakdown"] = []
+            for detail_key, detail_label, detail_kind in detail_definitions[key]:
+                detail_a = a.get(detail_key) if a else None
+                detail_b = b.get(detail_key) if b else None
+                item["breakdown"].append({
                     "key": detail_key, "label": detail_label,
-                    "a": format_value(a.get(detail_key) if a else None, detail_kind, detail_key, period_a["type"].startswith("avg")),
-                    "b": format_value(b.get(detail_key) if b else None, detail_kind, detail_key, period_b["type"].startswith("avg")),
-                }
-                for detail_key, detail_label, detail_kind in detail_definitions[key]
-            ]
+                    "a": format_value(detail_a, detail_kind, detail_key, period_a["type"].startswith("avg")),
+                    "b": format_value(detail_b, detail_kind, detail_key, period_b["type"].startswith("avg")),
+                    "delta": format_delta(detail_a, detail_b),
+                })
         rows.append(item)
     return {
         "period_a": {**period_a, **coverage_a}, "period_b": {**period_b, **coverage_b},
