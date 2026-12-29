@@ -27,6 +27,7 @@ interface Props {
   selectedRangeOption?: string;
   onRangeOptionChange?: (value: string) => void;
   disabled?: boolean;
+  stretch?: boolean;
 }
 
 const ALL_RANGES: Range[] = ["monthly", "quarterly", "yearly"];
@@ -82,6 +83,7 @@ const PeriodFiltersTable: React.FC<Props> = (props) => {
     selectedRangeOption,
     onRangeOptionChange,
     disabled = false,
+    stretch = false,
   } = props;
 
   const effectiveAllowedRanges = rangeOptions?.length
@@ -438,16 +440,18 @@ const PeriodFiltersTable: React.FC<Props> = (props) => {
   const wrapCls =
     "relative inline-flex items-center rounded-md sm:rounded-lg border border-gray-300 bg-white " +
     "px-2 2xl:px-3 text-[10px] sm:text-xs lg:text-sm 2xl:text-sm shadow-sm " +
-    (compact ? "h-8 sm:h-[34px] 2xl:h-9" : "py-1 2xl:py-1.5");
+    (compact ? "h-8 sm:h-[34px] 2xl:h-9" : "py-1 2xl:py-1.5") +
+    (stretch ? " min-w-0 flex-1 justify-between" : "");
 
   const selectCls =
     "appearance-none bg-transparent text-center text-[#414042] focus:outline-none cursor-pointer " +
     "px-1 pr-5 sm:px-1.5 sm:pr-7 2xl:px-2 2xl:pr-6 text-[10px] sm:text-xs 2xl:text-sm " +
-    (compact ? "h-full py-0 leading-none" : "py-0.5 sm:py-1");
+    (compact ? "h-full py-0 leading-none" : "py-0.5 sm:py-1") +
+    (stretch ? " w-full min-w-0" : "");
 
 
   return (
-    <div className="flex items-center gap-1.5 sm:gap-3">
+    <div className={stretch ? "flex w-full min-w-0 items-center gap-1.5 sm:gap-3" : "flex items-center gap-1.5 sm:gap-3"}>
       {/* Period */}
       <div className={wrapCls}>
         <select
