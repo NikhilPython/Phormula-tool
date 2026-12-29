@@ -8,6 +8,7 @@ import { FaAngleDown } from "react-icons/fa";
 export type Range = "monthly" | "quarterly" | "yearly" | "last12months";
 export type RangeValue = Range | "";
 export type AvailablePeriods = Record<string, string[]>;
+export type PeriodRangeOption = { value: string; label: string; range: Range };
 
 interface Props {
   range: RangeValue | undefined;
@@ -22,6 +23,10 @@ interface Props {
   allowedRanges?: Range[];
   compact?: boolean;
   availablePeriods?: AvailablePeriods | null;
+  rangeOptions?: PeriodRangeOption[];
+  selectedRangeOption?: string;
+  onRangeOptionChange?: (value: string) => void;
+  disabled?: boolean;
 }
 
 const ALL_RANGES: Range[] = ["monthly", "quarterly", "yearly"];
@@ -73,14 +78,21 @@ const PeriodFiltersTable: React.FC<Props> = (props) => {
     allowedRanges = ALL_RANGES,
     compact = false,
     availablePeriods,
+    rangeOptions,
+    selectedRangeOption,
+    onRangeOptionChange,
+    disabled = false,
   } = props;
 
+  const effectiveAllowedRanges = rangeOptions?.length
+    ? Array.from(new Set(rangeOptions.map((option) => option.range)))
+    : allowedRanges;
   const safeRange: Range | "" =
-    range && allowedRanges.includes(range)
+    range && effectiveAllowedRanges.includes(range)
       ? range
-      : allowedRanges.includes("yearly")
+      : effectiveAllowedRanges.includes("yearly")
         ? "yearly"
-        : allowedRanges[0] ?? "";
+        : effectiveAllowedRanges[0] ?? "";
 
   // Current date (client)
   const now = new Date();
@@ -261,7 +273,7 @@ const PeriodFiltersTable: React.FC<Props> = (props) => {
   };
 
   const isRangeDisabled = (r: Range) => {
-    if (!allowedRanges.includes(r)) return true;
+    if (!effectiveAllowedRanges.includes(r)) return true;
 
     if (r === "monthly") return !hasSelectableMonthlyPeriod();
     if (r === "quarterly") return !hasSelectableQuarterlyPeriod();
@@ -439,33 +451,42 @@ const PeriodFiltersTable: React.FC<Props> = (props) => {
       {/* Period */}
       <div className={wrapCls}>
         <select
-          value={safeRange}
-          onChange={(e) => handleRangeChange(e.target.value as Range)}
+          disabled={disabled}
+          value={rangeOptions?.length ? selectedRangeOption ?? "" : safeRange}
+          onChange={(e) => rangeOptions?.length
+            ? onRangeOptionChange?.(e.target.value)
+            : handleRangeChange(e.target.value as Range)}
           className={selectCls}
         >
           <option value="" disabled>
             Period
           </option>
-          {allowedRanges.includes("monthly") && (
-            <option value="monthly" disabled={isRangeDisabled("monthly")}>
-              Monthly
+          {rangeOptions?.length ? rangeOptions.map((option) => (
+            <option key={option.value} value={option.value} disabled={isRangeDisabled(option.range)}>
+              {option.label}
             </option>
-          )}
-          {allowedRanges.includes("quarterly") && (
-            <option value="quarterly" disabled={isRangeDisabled("quarterly")}>
-              Quarterly
-            </option>
-          )}
-          {allowedRanges.includes("yearly") && (
-            <option value="yearly" disabled={isRangeDisabled("yearly")}>
-              Yearly
-            </option>
-          )}
-          {allowedRanges.includes("last12months") && (
-            <option value="last12months" disabled={isRangeDisabled("last12months")}>
-              Last 12 Months
-            </option>
-          )}
+          )) : <>
+            {effectiveAllowedRanges.includes("monthly") && (
+              <option value="monthly" disabled={isRangeDisabled("monthly")}>
+                Monthly
+              </option>
+            )}
+            {effectiveAllowedRanges.includes("quarterly") && (
+              <option value="quarterly" disabled={isRangeDisabled("quarterly")}>
+                Quarterly
+              </option>
+            )}
+            {effectiveAllowedRanges.includes("yearly") && (
+              <option value="yearly" disabled={isRangeDisabled("yearly")}>
+                Yearly
+              </option>
+            )}
+            {effectiveAllowedRanges.includes("last12months") && (
+              <option value="last12months" disabled={isRangeDisabled("last12months")}>
+                Last 12 Months
+              </option>
+            )}
+          </>}
         </select>
         <span className="pointer-events-none absolute inset-y-0 right-3 sm:right-5 flex items-center text-[9px] sm:text-[10px]">
           <FaAngleDown />
@@ -476,6 +497,7 @@ const PeriodFiltersTable: React.FC<Props> = (props) => {
       {(safeRange === "monthly" || safeRange === "quarterly") && (
         <div className={wrapCls}>
           <select
+            disabled={disabled}
             value={safeRange === "monthly" ? selectedMonth : selectedQuarter}
             onChange={(e) =>
               safeRange === "monthly"
@@ -511,6 +533,7 @@ const PeriodFiltersTable: React.FC<Props> = (props) => {
       {safeRange !== "last12months" && (
         <div className={wrapCls}>
           <select
+            disabled={disabled}
             value={selectedYear ? String(selectedYear) : ""}
             onChange={(e) => onYearChange(e.target.value)}
             className={selectCls}
