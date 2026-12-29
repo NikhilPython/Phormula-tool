@@ -477,24 +477,22 @@ export default function SkuRecommendationDrawer({
                         >
                           <div className="flex items-center justify-between">
                             <span className="text-[10px] 2xl:text-xs font-medium text-charcoal-500">
-                              {adsRate
-                                ? `TACoS ${adsRate}`
-                                : comparisonPeriod === "last30" && metricLabel === "units"
-                                  ? "Net Units Sold"
-                                  : formatMetricTitle(m.label)}
+                              {comparisonPeriod === "last30" && metricLabel === "units"
+                                ? "Net Units Sold"
+                                : formatMetricTitle(m.label)}
                             </span>
                           </div>
 
                           <div className={`mt-1 flex items-baseline justify-between leading-tight tabular-nums ${adsRate ? "flex-wrap gap-x-2 gap-y-0.5" : "gap-3"}`}>
                             <span className="inline-flex min-w-0 items-baseline gap-1">
-                              {adsRate && (
-                                <span className="shrink-0 text-[10px] font-medium text-charcoal-500 2xl:text-xs">
-                                  Ads
-                                </span>
-                              )}
                               <span className="truncate text-sm font-semibold text-charcoal-500 2xl:text-lg">
                                 {displayMain}
                               </span>
+                              {adsRate && (
+                                <span className="shrink-0 whitespace-nowrap text-[9px] text-charcoal-500 2xl:text-[11px]">
+                                  ({adsRate})
+                                </span>
+                              )}
                             </span>
 
                             {delta ? (
