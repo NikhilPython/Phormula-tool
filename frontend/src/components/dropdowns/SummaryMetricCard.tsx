@@ -17,6 +17,7 @@ type SummaryMetricCardProps = {
   titleClassName?: string;
   valueClassName?: string;
   comparisons?: ComparisonRow[];
+  truncateComparisonValues?: boolean;
 };
 
 const SummaryMetricCard: React.FC<SummaryMetricCardProps> = ({
@@ -26,6 +27,7 @@ const SummaryMetricCard: React.FC<SummaryMetricCardProps> = ({
   titleClassName = "",
   valueClassName = "",
   comparisons = [],
+  truncateComparisonValues = false,
 }) => {
   return (
     <div
@@ -83,7 +85,12 @@ const SummaryMetricCard: React.FC<SummaryMetricCardProps> = ({
                   {row.label}:
                 </span>
 
-                <span className="min-w-0 break-words font-medium 2xl:whitespace-nowrap">
+                <span
+                  className={truncateComparisonValues
+                    ? "block min-w-0 max-w-full truncate font-medium"
+                    : "min-w-0 break-words font-medium 2xl:whitespace-nowrap"}
+                  title={truncateComparisonValues ? row.valueText : undefined}
+                >
                   {row.valueText}
                 </span>
               </div>

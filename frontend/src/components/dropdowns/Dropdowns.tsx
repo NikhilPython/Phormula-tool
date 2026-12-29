@@ -12577,6 +12577,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
                             value={c.value}
                             className={c.className}
                             comparisons={c.comparisons}
+                            truncateComparisonValues
                           />
                         ))}
                       </div>
