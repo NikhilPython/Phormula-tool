@@ -221,6 +221,26 @@ def format_value(value, kind, metric, averaged):
     return f"{value:,.{decimals}f}" + ("%" if kind == "percent" else "")
 
 
+def period_has_sku_ads_metrics(period, snapshot, global_market):
+    """Match SKUtable's monthly rule for showing Ads, ACoS, and CM2."""
+    if period.get("type") != "month":
+        return False
+    for month_key in period["months"]:
+        if not snapshot.get(month_key, {}).get("available"):
+            return False
+        for row in snapshot[month_key].get("rows", []):
+            if not sku_identity(row, global_market):
+                continue
+            values = extract(row)
+            ads = values.get("ads") or Decimal(0)
+            acos = values.get("acos") or Decimal(0)
+            cm1 = values.get("cm1") or Decimal(0)
+            cm2 = values.get("cm2") or Decimal(0)
+            if ads != 0 or acos != 0 or abs(cm2 - cm1) > Decimal("0.01"):
+                return True
+    return False
+
+
 def build_comparison(period_a, period_b, snapshot, selected_sku, country, currency, maximum, promotions_placement="in_net_sales"):
     global_market = country == "global"
     choices = {}
@@ -234,6 +254,10 @@ def build_comparison(period_a, period_b, snapshot, selected_sku, country, curren
     selected = selected_sku if selected_sku in choices else products[0]["id"] if products else ""
     a, coverage_a = compare_period(period_a, snapshot, selected, global_market)
     b, coverage_b = compare_period(period_b, snapshot, selected, global_market)
+    show_ads_metrics = (
+        period_has_sku_ads_metrics(period_a, snapshot, global_market)
+        and period_has_sku_ads_metrics(period_b, snapshot, global_market)
+    )
     labels = {"units": "Net Units Sold", "sales": "Net Sales", "fees": "Marketplace Fees"} if country not in {"us", "uk", "global"} else {}
     detail_definitions = {
         "units": [("units_sold", "Units Sold", "units"), ("returns", "Return", "units"), ("units", "Net Units Sold", "units")],
@@ -250,7 +274,10 @@ def build_comparison(period_a, period_b, snapshot, selected_sku, country, curren
         "cm2": [("cm2_per_unit", "Per Unit", "decimal"), ("cm2_pct", "%", "percent"), ("cm2", "Total", "money")],
     }
     rows = []
-    for key, label, kind in METRICS:
+    visible_metrics = METRICS if show_ads_metrics else tuple(
+        metric for metric in METRICS if metric[0] not in {"ads", "acos", "cm2"}
+    )
+    for key, label, kind in visible_metrics:
         va = a.get(key) if a else None
         vb = b.get(key) if b else None
         item = {
