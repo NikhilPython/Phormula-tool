@@ -2594,6 +2594,7 @@ export default function DashboardProductwisePnlSection({
 
                             }
 
+                            preserveColumnTogglePosition
                             preserveColumnWidths="responsive"
 
                             stickyLeftBorderMode="shadow-only"

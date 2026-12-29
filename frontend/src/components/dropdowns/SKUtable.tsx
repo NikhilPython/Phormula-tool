@@ -4215,6 +4215,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
                 }}
                 bodyMaxHeight={shouldScrollProductTable ? productTableMaxHeight : undefined}
                 scrollViewportHeight={scrollViewportHeight}
+                preserveColumnTogglePosition
                 preserveColumnWidths="responsive"
                 stickyLeftBorderMode="shadow-only"
                 stickyLeftDividerMode="leading"
