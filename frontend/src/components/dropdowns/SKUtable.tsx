@@ -50,7 +50,7 @@ const TERM_DEFINITIONS: Record<string, string> = {
   selling_fees: "Selling Fees = Amazon referral/commission and selling-related fees.",
   fba_fees: "FBA Fees = fulfillment, storage, and FBA service fees.",
   other_charges:
-  "Other Charges include Shipping Charges, Storage Fees, Inventory Charges & Reimbursement, Other Fees.",
+  "Other Charges include Shipping Charges, Storage Fees, Inventory Charges & Reimbursement, and Other Fees. Download Excel and open the Month-wise sheet for the line-item breakdown.",
 
   other_transactions: "Other Transactions = marketplace adjustments, taxes, credits, misc. charges, and other transaction-level fees.",
 
@@ -78,6 +78,39 @@ export type AmazonFeesPlacement = {
 type SKUColumnLayoutItem =
   | { type: "group"; id: string }
   | { type: "single"; key: string };
+
+const MONTHWISE_EXCEL_CHARGE_DETAILS = [
+  {
+    group: "Shipping Charges",
+    columns: [
+      { key: "placement_fee", label: "Placement Fees", fields: ["placement_fee"] },
+      { key: "shipment_fees", label: "Shipping Charges", fields: ["shipment_fees", "shipment_charges"] },
+      { key: "customs_fee", label: "Customs Fees", fields: ["customs_fee"] },
+    ],
+  },
+  {
+    group: "Storage Fees",
+    columns: [
+      { key: "short_term_storage_fee", label: "Short Term Storage", fields: ["short_term_storage_fee", "short_term_storage"] },
+      { key: "long_term_storage_fee", label: "Long Term Storage", fields: ["long_term_storage_fee", "long_term_storage"] },
+      { key: "awd_storage_fee", label: "AWD Storage", fields: ["awd_storage_fee"] },
+    ],
+  },
+  {
+    group: "Inventory Charges and Reimbursement",
+    columns: [
+      { key: "inventory_charges", label: "Inventory Charges", fields: ["inventory_charges", "inventory_charge", "inventory_fees", "inventory_fee", "fba_disposal"] },
+      { key: "reimbursement_lost_inventory_amount", label: "Reimbursement for Lost Inventory", fields: ["reimbursement_lost_inventory_amount", "lost_inventory_reimbursement", "lost_total"] },
+    ],
+  },
+  {
+    group: "Other Fees",
+    columns: [
+      { key: "platform_management_fees", label: "Platform Management Fees", fields: ["platform_management_fees", "platform_management_fee", "platformfeenew"] },
+      { key: "other_adjustment", label: "Others", fields: ["other_adjustment", "other"] },
+    ],
+  },
+];
 
 type SKUtableProps = {
   range: RangeType;
@@ -401,6 +434,11 @@ const getOptionalNumber = (source: unknown, keys: string[]) => {
 
   return null;
 };
+
+const getMonthwiseExcelChargeDetails = (source: unknown) =>
+  Object.fromEntries(MONTHWISE_EXCEL_CHARGE_DETAILS.flatMap(({ columns }) =>
+    columns.map(({ key, fields }) => [key, getOptionalNumber(source, fields) ?? undefined])
+  ));
 
 const nonZeroOrNull = (value: unknown) => {
   const n = toNumber(value);
@@ -2359,7 +2397,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
     [isUsCountry]
   );
 
-  const buildSheetColumns = useCallback((monthWise: boolean, showCm2: boolean) => {
+  const buildSheetColumns = useCallback((monthWise: boolean, showCm2: boolean, includeChargeDetails = false) => {
     const placement = getPromotionsPlacement(
       showCm2 && (range === "monthly" || monthWise),
       range === "monthly" || (monthWise && showCm2)
@@ -2392,6 +2430,11 @@ const SKUtable: React.FC<SKUtableProps> = ({
       if (monthWise) {
         // Include totals that appear only when a Month-wise group is collapsed.
         group.collapsedCols.forEach((column) => addColumn(column, label));
+        if (includeChargeDetails && group.id === "month_other_charges") {
+          MONTHWISE_EXCEL_CHARGE_DETAILS.forEach(({ group, columns }) => {
+            columns.forEach((column) => addColumn(column, group));
+          });
+        }
       }
     });
 
@@ -3331,6 +3374,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
         inventory_charges_and_reimbursement: resolveInventoryCharges(sourceRow),
         other_fees_total: resolveOtherFees(sourceRow),
         other_charges_total: resolveOtherChargesTotal(sourceRow),
+        ...getMonthwiseExcelChargeDetails(sourceRow),
         net_reimbursement: toNumber(sourceRow.rembursement_fee ?? sourceRow.net_reimbursement ?? sourceRow.net_reimbursement_total),
         debt_payment: toNumber(sourceRow.debt_payment),
         disbursement: toNumber(sourceRow.disbursement),
@@ -3404,6 +3448,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
       inventory_charges_and_reimbursement: resolveInventoryCharges(yearlyMonthTotal),
       other_fees_total: resolveOtherFees(yearlyMonthTotal),
       other_charges_total: resolveOtherChargesTotal(yearlyMonthTotal),
+      ...getMonthwiseExcelChargeDetails(yearlyTotalRow ?? rawTotalRow),
       net_reimbursement: toNumber(yearlyMonthTotal.rembursement_fee),
       brand_spend: toNumber(yearlyMonthTotal.visible_ads),
       visible_ads: toNumber(yearlyMonthTotal.visible_ads),
@@ -3423,9 +3468,18 @@ const SKUtable: React.FC<SKUtableProps> = ({
       columns: monthColumnKeysOrdered,
       headerRow: monthHeaderRow,
       headerGroups: monthHeaderGroups,
-    } = buildSheetColumns(true, true);
+    } = buildSheetColumns(true, true, true);
+    const hasOtherCredits = monthRowsForExport.some(({ other_adjustment }) => (other_adjustment ?? 0) > 0);
+    const hasOtherDeductions = monthRowsForExport.some(({ other_adjustment }) => (other_adjustment ?? 0) < 0);
     const monthSignRow: Record<string, string> = {};
     monthColumnKeysOrdered.forEach((key) => {
+      if (key === "other_adjustment") {
+        // Keep the signed cell values when months contain both credits and deductions.
+        if (hasOtherCredits !== hasOtherDeductions) {
+          monthSignRow[key] = hasOtherCredits ? "(+)" : "(-)";
+        }
+        return;
+      }
       const sign = getSignForCol(key);
       if (sign?.text) monthSignRow[key] = sign.text;
     });

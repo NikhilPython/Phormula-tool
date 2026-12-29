@@ -1840,6 +1840,7 @@ export default function DashboardPage() {
         label: string;
         value: string;
         color?: string;
+        adsRate?: string;
     };
 
     type SelectedRec = {
@@ -1852,8 +1853,10 @@ export default function DashboardPage() {
         showChart?: boolean;
     } | null;
 
-    const [recDrawerOpen, setRecDrawerOpen] = useState(false);
-    const [selectedRec, setSelectedRec] = useState<SelectedRec>(null);
+    const [drawerSelection, setDrawerSelection] = useState<{
+        row: MonthlySkuwiseTableRow;
+        period: "mtd" | "last30";
+    } | null>(null);
 
     const normalizePieName = (name: any) =>
         normalizeProductDisplayName(String(name || "Unknown"))
@@ -2868,7 +2871,6 @@ export default function DashboardPage() {
     const [liveBiPayload, setLiveBiPayload] = useState<any>(null);
     const [biAlignedTotals, setBiAlignedTotals] = useState<BiAlignedTotals | null>(null);
     const [comparisonPeriod, setComparisonPeriod] = useState<"mtd" | "last30">("mtd");
-    const [comparisonPeriodNotice, setComparisonPeriodNotice] = useState<string | null>(null);
     const comparisonPeriodRef = useRef(comparisonPeriod);
     comparisonPeriodRef.current = comparisonPeriod;
     const biSelectedRangeTotals = useMemo(() => {
@@ -2959,7 +2961,7 @@ export default function DashboardPage() {
     const mtdPayloadCacheRef = useRef<{
         payload: any;
         totals: BiAlignedTotals | null;
-        dailySeries?: GraphDailySeries | null;
+        dailySeries?: ApiDailySeries | null;
         periods?: BiApiResponse["periods"] | null;
     } | null>(null);
     const last30PayloadCacheRef = useRef<{ payload: any; totals: BiAlignedTotals | null } | null>(null);
@@ -2968,6 +2970,7 @@ export default function DashboardPage() {
         totals: BiAlignedTotals | null;
         dailySeriesHome: GraphDailySeries | null;
     } | null>(null);
+    const cachedMtdForRolling = comparisonPeriod === "last30" ? mtdPayloadCacheRef.current : null;
 
     const fetchLast30Payload = useCallback(async (signal?: AbortSignal) => {
         const token = typeof window !== "undefined" ? localStorage.getItem("jwtToken") : null;
@@ -3922,6 +3925,13 @@ export default function DashboardPage() {
             : convertToDisplayCurrency(Number(v) || 0, biSourceCurrency);
     }, [liveBiPayload, convertToDisplayCurrency, biSourceCurrency, platform]);
 
+    const mtdPrevFullMonthNetSalesDisp = comparisonPeriod === "last30"
+        ? convertToDisplayCurrency(
+            cachedMtdForRolling?.payload?.aligned_totals?.total_previous_net_sales_full_month ??
+                cachedMtdForRolling?.totals?.total_previous_net_sales_full_month,
+            platform === "global" ? "USD" : biSourceCurrency
+        )
+        : prevFullMonthNetSalesDisp;
 
     /* ===================== INTEGRATION FLAGS ===================== */
     const shopifyDeriv = useMemo(() => {
@@ -3940,10 +3950,10 @@ export default function DashboardPage() {
     }, [shopifyPrevRows]);
 
     const globalPrevFullMonthNetSalesDisp = useMemo(() => {
-        const amazonFull = prevFullMonthNetSalesDisp; // already in display currency
+        const amazonFull = mtdPrevFullMonthNetSalesDisp;
         const shopifyFull = convertToDisplayCurrency(shopifyPrevDeriv?.netSales ?? 0, "INR");
         return amazonFull + shopifyFull;
-    }, [prevFullMonthNetSalesDisp, shopifyPrevDeriv?.netSales, convertToDisplayCurrency]);
+    }, [mtdPrevFullMonthNetSalesDisp, shopifyPrevDeriv?.netSales, convertToDisplayCurrency]);
 
 
     const formatDisplayAmount = useCallback(
@@ -4123,11 +4133,13 @@ export default function DashboardPage() {
 
         const sign = Number(growthPct) > 0 ? "+" : "";
         const growthText = `${sign}${Number(growthPct || 0).toFixed(2)}%`;
+        const tableAcos = Number(row?.acos ?? Number.NaN);
 
         return {
             label: "Ads",
-            value: `${formatDisplayAmount(adsSpend)} (${growthText})`,
+            value: `${formatDisplayAmountNoDecimals(adsSpend)} (${growthText})`,
             color: "#414042",
+            adsRate: Number.isFinite(tableAcos) ? `${formatAdsNumber(tableAcos)}%` : undefined,
         };
     };
 
@@ -4227,7 +4239,7 @@ export default function DashboardPage() {
         ]
     );
 
-    const biDailySeriesHome = useMemo<GraphDailySeries | null>(() => {
+    const convertBiDailySeriesToHome = useCallback((biDailySeries: ApiDailySeries | null): GraphDailySeries | null => {
         if (!biDailySeries) return null;
 
         const fromCurrency: CurrencyCode =
@@ -4354,13 +4366,16 @@ export default function DashboardPage() {
             current_mtd: currentSource.map(blankFutureCurrentPoint),
         };
     }, [
-        biDailySeries,
         convertToDisplayCurrency,
         biDataCurrency,
         platform,
         selectedMarketplace,
         isCurrentPointAllowed,
     ]);
+    const biDailySeriesHome = useMemo(
+        () => convertBiDailySeriesToHome(biDailySeries),
+        [biDailySeries, convertBiDailySeriesToHome]
+    );
 
     /* ===================== AMAZON FETCH ===================== */
     const fetchAmazon = useCallback(async (strict = false, placementOnly = false, draft?: DashboardCachePayload, signal?: AbortSignal) => {
@@ -5045,25 +5060,24 @@ export default function DashboardPage() {
     );
 
     const switchComparisonPeriod = useCallback((period: "mtd" | "last30") => {
-        if (period === comparisonPeriod) {
-            setComparisonPeriodNotice(null);
-            return;
-        }
+        if (period === comparisonPeriod) return;
         if (shouldShowDummyUi) {
             setComparisonPeriod(period);
             return;
         }
 
-        if (comparisonPeriod === "mtd" && selectedStartDay != null && selectedEndDay != null) {
-            mtdPayloadCacheRef.current = { payload: liveBiPayload, totals: biAlignedTotals };
-        }
-
         const cached = period === "last30"
             ? last30PayloadCacheRef.current
             : mtdPayloadCacheRef.current;
-        if (!cached && period === "last30") {
-            setComparisonPeriodNotice("No saved Last 30 Days data. Use Refresh to load it.");
-            return;
+        if (!cached && period === "last30") return;
+
+        if (comparisonPeriod === "mtd" && (liveBiPayload || biDailySeries || biAlignedTotals)) {
+            mtdPayloadCacheRef.current = {
+                payload: liveBiPayload,
+                totals: biAlignedTotals,
+                dailySeries: biDailySeries,
+                periods: biPeriods,
+            };
         }
 
         const mtd = period === "mtd" ? mtdPayloadCacheRef.current : null;
@@ -5071,10 +5085,9 @@ export default function DashboardPage() {
         setBiAlignedTotals(cached?.totals ?? null);
         setBiDailySeries(mtd?.dailySeries ?? cached?.payload?.daily_series ?? null);
         setBiPeriods(mtd?.periods ?? cached?.payload?.periods ?? null);
-        setComparisonPeriodNotice(null);
         setBiError(null);
         setComparisonPeriod(period);
-    }, [comparisonPeriod, shouldShowDummyUi, selectedStartDay, selectedEndDay, liveBiPayload, biAlignedTotals]);
+    }, [comparisonPeriod, shouldShowDummyUi, liveBiPayload, biAlignedTotals, biDailySeries, biPeriods]);
 
     // One tracked manual refresh per dashboard cache key. The old cache remains
     // published until all required steps finish and the final snapshot is saved.
@@ -5493,7 +5506,6 @@ export default function DashboardPage() {
         setBiPeriods(last30 ? last30.payload.periods ?? null : mtd.periods ?? mtd.payload?.periods ?? null);
         setBiDailySeries(last30 ? last30.payload.daily_series ?? null : mtd.dailySeries ?? mtd.payload?.daily_series ?? null);
         setBiAlignedTotals(last30 ? last30.totals : mtd.totals);
-        setComparisonPeriodNotice(null);
 
         setInvRows(parsed?.invRows ?? []);
         setInventoryAlerts(parsed?.inventoryAlerts ?? {});
@@ -6504,10 +6516,17 @@ export default function DashboardPage() {
 
     /* ===================== ✅ RANGE KPIs FOR CARDS (FROM SAME BI DATA AS GRAPH) ===================== */
     const todaySalesRaw = useMemo(() => {
-        const hasSelectedRange = comparisonPeriod === "mtd" && selectedStartDay != null && selectedEndDay != null;
-        const cachedMtd = hasSelectedRange ? fullMtdBiPayloadCacheRef.current : null;
-        const points = (cachedMtd?.dailySeriesHome?.current_mtd ?? biDailySeriesHome?.current_mtd ?? [])
-            .filter(isCurrentPointAllowed);
+        const hasSelectedRange = selectedStartDay != null && selectedEndDay != null;
+        const fullMtd = hasSelectedRange ? fullMtdBiPayloadCacheRef.current : null;
+        const dailySeriesHome = comparisonPeriod === "last30"
+            ? convertBiDailySeriesToHome(
+                fullMtd?.payload?.daily_series ??
+                    cachedMtdForRolling?.dailySeries ??
+                    cachedMtdForRolling?.payload?.daily_series ??
+                    null
+            )
+            : fullMtd?.dailySeriesHome ?? biDailySeriesHome;
+        const points = (dailySeriesHome?.current_mtd ?? []).filter(isCurrentPointAllowed);
         // "Today" follows the latest date present in the displayed cache, which
         // can differ from the browser's current date near a marketplace midnight.
         const today = points.find((point) => point.date === salesChartEndISO);
@@ -6520,11 +6539,13 @@ export default function DashboardPage() {
         // Some MTD responses omit today's daily row even though the cached MTD
         // total includes it. Reconcile the current-day remainder instead of
         // displaying yesterday's sales as today's value.
-        const cachedPayload = cachedMtd?.payload;
+        const cachedPayload = fullMtd?.payload;
         const alignedCountryTotals = platform === "global" && selectedMarketplace
             ? cachedPayload?.[`aligned_totals_${selectedMarketplace}`]
             : null;
-        const mtdTotals = cachedMtd?.totals ?? biAlignedTotals;
+        const mtdTotals = fullMtd?.totals ?? (comparisonPeriod === "last30"
+            ? cachedMtdForRolling?.totals
+            : biAlignedTotals);
         const selectedCountryCardMtd = platform === "global" && selectedMarketplace && !hasSelectedRange
             ? data?.dashboard_card_metrics_by_country?.[selectedMarketplace]?.net_sales?.current
             : null;
@@ -6545,6 +6566,8 @@ export default function DashboardPage() {
         return mtdNetSalesDisplay - priorDaySales;
     }, [
         biDailySeriesHome,
+        cachedMtdForRolling,
+        convertBiDailySeriesToHome,
         isCurrentPointAllowed,
         salesChartEndISO,
         comparisonPeriod,
@@ -6874,8 +6897,9 @@ export default function DashboardPage() {
                 targetSummaryCountry as keyof typeof targetSummaries
             ]?.target_sales ?? 0
         );
+        const monthlyBiPayload = comparisonPeriod === "last30" ? cachedMtdForRolling?.payload : liveBiPayload;
         const backendGlobalUkTargetUsd = toNumberSafe(
-            liveBiPayload?.target_context?.country_split?.uk?.target_sales_usd ?? 0
+            monthlyBiPayload?.target_context?.country_split?.uk?.target_sales_usd ?? 0
         );
         const globalUkTargetUsd = backendGlobalUkTargetUsd > 0
             ? backendGlobalUkTargetUsd
@@ -6917,8 +6941,8 @@ export default function DashboardPage() {
         const ukPrevFullMonthSales =
             prevTargetSummaryNetSalesDisp > 0
                 ? prevTargetSummaryNetSalesDisp
-                : prevFullMonthNetSalesDisp > 0
-                    ? prevFullMonthNetSalesDisp
+                : mtdPrevFullMonthNetSalesDisp > 0
+                    ? mtdPrevFullMonthNetSalesDisp
                     : amazonPrevNetDisp;
 
         const ukTarget =
@@ -6963,10 +6987,12 @@ export default function DashboardPage() {
         globalPrevNetDisp,
         amazonCurrNetDisp,
         amazonPrevNetDisp,
-        prevFullMonthNetSalesDisp,
+        mtdPrevFullMonthNetSalesDisp,
         globalPrevFullMonthNetSalesDisp,
         targetSummaries,
         liveBiPayload,
+        comparisonPeriod,
+        cachedMtdForRolling,
         platform,
         prevTargetSummaries,
         gbpToUsd,
@@ -7189,8 +7215,9 @@ export default function DashboardPage() {
             const previousCm2PerUnit = useComparisonRows
                 ? previousRow?.cm2_profit_per_unit ?? previousRow?.cm2_profit_unit
                 : r.cm2_profit_per_unit_prev ?? cm2ActionRow?.cm2_profit_per_unit_prev;
+            const previousNetQuantity = previousRow?.total_quantity ?? previousRow?.net_quantity;
             const previousUnits = useComparisonRows
-                ? previousRow?.total_quantity ?? previousRow?.net_quantity ?? previousRow?.quantity
+                ? previousNetQuantity ?? previousRow?.quantity
                 : r.quantity_prev ?? cm2ActionRow?.quantity_prev;
             const resolvedProductName = [
                 r.product_name,
@@ -7247,10 +7274,12 @@ export default function DashboardPage() {
                         Number(r.return_quantity ?? r.returns_quantity ?? r.return_qty ?? 0)
                     )
                 ),
+                previous_net_quantity: previousNetQuantity == null ? undefined : Number(previousNetQuantity),
                 current_net_reimbursement: Number(r.current_net_reimbursement ?? 0),
                 debt_payment: Number(r.debt_payment ?? 0),
                 disbursement: Number(r.disbursement ?? 0),
                 asp: Number(r.asp ?? 0),
+                previous_asp: previousRow?.asp == null ? undefined : Number(previousRow.asp),
                 gross_sales: Number(r.gross_sales ?? 0),
                 refund_sales: Number(r.refund_sales ?? 0),
                 net_sales_tax_and_credits: Number(r.tax_and_credits ?? 0),
@@ -9118,8 +9147,12 @@ export default function DashboardPage() {
             grandTotalPlatformFee: toNumber(globalTotal ? globalTotal.platform_fee : grandTotalRowDisplay?.platform_fee),
             shipmentCharges: toNumber(globalTotal ? globalSummary?.shipment_fees ?? globalTotal.shipment_fees : plSummaryTotals?.shipment_charges),
 
-            biDailySeries: comparisonPeriod === "last30" ? mtdPayloadCacheRef.current?.payload?.daily_series ?? null : biDailySeries,
-            biPeriods: comparisonPeriod === "last30" ? mtdPayloadCacheRef.current?.payload?.periods ?? null : biPeriods,
+            biDailySeries: comparisonPeriod === "last30"
+                ? mtdPayloadCacheRef.current?.dailySeries ?? mtdPayloadCacheRef.current?.payload?.daily_series ?? null
+                : biDailySeries,
+            biPeriods: comparisonPeriod === "last30"
+                ? mtdPayloadCacheRef.current?.periods ?? mtdPayloadCacheRef.current?.payload?.periods ?? null
+                : biPeriods,
             liveBiPayload: comparisonPeriod === "last30" ? mtdPayloadCacheRef.current?.payload ?? null : liveBiPayload,
             biAlignedTotals: comparisonPeriod === "last30" ? mtdPayloadCacheRef.current?.totals ?? null : biAlignedTotals,
             last30BiPayload: last30PayloadCacheRef.current?.payload ?? null,
@@ -12257,9 +12290,23 @@ export default function DashboardPage() {
         ? dummySalesTargetStats.mtdHome
         : targets_mtdHome;
 
+    const salesMetricsMtdRegion = regions[isCountryMode ? forcedRegion : targetRegion];
     const finalStatsTargetHome = shouldShowDummyUi
         ? dummySalesTargetStats.targetHome
-        : stickyTargetHome;
+        : comparisonPeriod === "last30"
+            ? [
+                salesMetricsMtdRegion.targetUSD,
+                userMonthlyTargetHome,
+                salesMetricsMtdRegion.lastMonthTotalUSD,
+                mtdPrevFullMonthNetSalesDisp,
+                amazonPrevNetDisp,
+                platform === "global"
+                    ? globalTargetCardTotals.previousNetSalesFullMonth
+                    : selectedStartDay != null && selectedEndDay != null
+                        ? cachedMtdForRolling?.payload?.last_month_total_home
+                        : undefined,
+            ].map(toNumber).find((value) => value > 0) ?? 0
+            : stickyTargetHome;
 
     const finalTargetsLastMonthTotalHome = shouldShowDummyUi
         ? dummySalesTargetStats.lastMonthTotalHome
@@ -12278,8 +12325,8 @@ export default function DashboardPage() {
     const finalStatsTargetTrendPct = shouldShowDummyUi
         ? dummySalesTargetStats.targetTrendPct
         : comparisonPeriod === "last30"
-            ? stickyTargetHome > 0
-                ? ((biCardKpis.curr.netSales / stickyTargetHome) * 100) - rangeCompletedPct
+            ? finalStatsTargetHome > 0
+                ? ((biCardKpis.curr.netSales / finalStatsTargetHome) * 100) - rangeCompletedPct
                 : 0
             : backendCardDeltas.sales_metrics_target_trend ?? 0;
 
@@ -12394,6 +12441,9 @@ export default function DashboardPage() {
         return `${sign}${value.toFixed(2)}%`;
     };
 
+    const formatDrawerValueWithGrowth = (mainValue: string, growthValue: number | null) =>
+        growthValue == null ? mainValue : `${mainValue} (${formatDrawerGrowth(growthValue)})`;
+
     const formatDrawerMetricValue = (
         actualValue: number,
         growthValue: number | null,
@@ -12413,7 +12463,7 @@ export default function DashboardPage() {
                     ? formatDisplayAmountNoDecimals(convertedValue)
                     : formatDisplayAmount(convertedValue);
 
-        return growthValue == null ? mainValue : `${mainValue} (${formatDrawerGrowth(growthValue)})`;
+        return formatDrawerValueWithGrowth(mainValue, growthValue);
     };
 
     const getLiveBiProductRows = useCallback(() => {
@@ -12506,8 +12556,10 @@ export default function DashboardPage() {
                 ...(liveRow || {}),
             };
 
-            const units =
-                Number(
+            const isLast30Days = comparisonPeriod === "last30";
+            const units = isLast30Days
+                ? pnlRow.total_quantity ?? null
+                : Number(
                     source?.quantity_curr ??
                     source?.quantity_month2 ??
                     source?.total_quantity ??
@@ -12523,8 +12575,9 @@ export default function DashboardPage() {
                     0
                 ) || 0;
 
-            const asp =
-                Number(source?.asp_curr ?? source?.asp_month2 ?? source?.asp ?? 0) || 0;
+            const asp = isLast30Days
+                ? pnlRow.asp ?? null
+                : Number(source?.asp_curr ?? source?.asp_month2 ?? source?.asp ?? 0) || 0;
 
             const cm1Profit =
                 Number(
@@ -12553,7 +12606,7 @@ export default function DashboardPage() {
                     0
                 ) || 0;
 
-            const useComparisonRows = comparisonPeriod === "last30" || Boolean(pnlMarketplace);
+            const useComparisonRows = isLast30Days || Boolean(pnlMarketplace);
             const cm2ProfitPerUnit = Number(
                 (!useComparisonRows ? source?.cm2_profit_per_unit_curr : undefined) ??
                 pnlRow?.cm2_profit_per_unit ?? 0
@@ -12570,14 +12623,20 @@ export default function DashboardPage() {
                 source?.cm2_profit_total !== undefined ||
                 source?.cm2_profit !== undefined;
 
-            const unitGrowth = getDrawerGrowth(source, "Unit Growth", "Unit Growth (%)");
+            const unitGrowth = isLast30Days
+                ? units == null ? null : safeDeltaPct(units, pnlRow.previous_net_quantity ?? 0)
+                : getDrawerGrowth(source, "Unit Growth", "Unit Growth (%)");
             const salesGrowth = getDrawerGrowth(
                 source,
                 "Sales Growth",
                 "Net Sales Growth",
                 "Net Sales Growth (%)"
             );
-            const aspGrowth = getDrawerGrowth(source, "ASP Growth", "ASP Growth (%)");
+            const aspGrowth = asp == null
+                ? null
+                : isLast30Days
+                    ? safeDeltaPct(asp, pnlRow.previous_asp ?? 0)
+                    : getDrawerGrowth(source, "ASP Growth", "ASP Growth (%)");
             const cm1ProfitGrowth = getDrawerGrowth(
                 source,
                 "CM1 Profit Impact",
@@ -12596,6 +12655,11 @@ export default function DashboardPage() {
                     : 0;
 
             const valueCurrency = pnlMarketplace ? displayCurrency : biSourceCurrency;
+            const aspValue = asp == null
+                ? "—"
+                : isLast30Days
+                    ? formatDrawerValueWithGrowth(formatDisplayAmount(asp), aspGrowth)
+                    : formatDrawerMetricValue(asp, aspGrowth, "money", valueCurrency);
             const hasPreviousCm2ProfitPerUnit = previousCm2ProfitPerUnit != null &&
                 Number.isFinite(Number(previousCm2ProfitPerUnit));
             const cm2ProfitPerUnitGrowth = hasPreviousCm2ProfitPerUnit
@@ -12605,8 +12669,8 @@ export default function DashboardPage() {
             return [
                 {
                     label: "Units",
-                    value: formatDrawerMetricValue(units, unitGrowth, "number", valueCurrency),
-                    color: unitGrowth < 0 ? "#FF5C5C" : "#5EA68E",
+                    value: units == null ? "—" : formatDrawerMetricValue(units, unitGrowth, "number", valueCurrency),
+                    color: (unitGrowth ?? 0) < 0 ? "#FF5C5C" : "#5EA68E",
                 },
                 {
                     label: "Net sales",
@@ -12621,8 +12685,8 @@ export default function DashboardPage() {
                 },
                 {
                     label: "ASP",
-                    value: formatDrawerMetricValue(asp, aspGrowth, "money", valueCurrency),
-                    color: aspGrowth < 0 ? "#FF5C5C" : "#5EA68E",
+                    value: aspValue,
+                    color: (aspGrowth ?? 0) < 0 ? "#FF5C5C" : "#5EA68E",
                 },
                 ...(hasCm2
                     ? [
@@ -12801,6 +12865,13 @@ export default function DashboardPage() {
                 return;
             }
 
+            setDrawerSelection({ row, period: comparisonPeriod });
+        },
+        [comparisonPeriod]
+    );
+
+    const buildPnlSkuDrawer = useCallback(
+        (row: MonthlySkuwiseTableRow): NonNullable<SelectedRec> => {
             const liveRow = pnlMarketplace ? null : findLiveBiRowForPnlRow(row);
             const insight = findLiveBiInsightForPnlRow(row, liveRow);
             const productName =
@@ -12896,13 +12967,14 @@ export default function DashboardPage() {
             const rowAny = row as any;
             const liveRowAny = liveRow as any;
 
-            setSelectedRec({
+            return {
                 productName,
                 metrics: buildDrawerMetricsWithAds(
                     buildDrawerMetricsForPnlRow(row, liveRow),
                     {
                         ...liveRowAny,
                         ...rowAny,
+                        acos: row.acos,
                         ads_spend:
                             rowAny?.ads_spend ??
                             rowAny?.total_ads ??
@@ -12922,9 +12994,7 @@ export default function DashboardPage() {
                 advertisingPoints,
                 inventoryPoints,
                 showChart: true,
-            });
-
-            setRecDrawerOpen(true);
+            };
         },
         [
             platform,
@@ -12936,6 +13006,44 @@ export default function DashboardPage() {
             buildDrawerMetricsForPnlRow,
         ]
     );
+
+    const selectedRec = useMemo<SelectedRec>(() => {
+        if (!drawerSelection) return null;
+
+        const { row, period } = drawerSelection;
+        if (period === comparisonPeriod && (period !== "last30" || row.total_quantity != null)) {
+            return buildPnlSkuDrawer(row);
+        }
+
+        const sku = normalizeDrawerKey(row.sku);
+        const productName = getSkuwiseDisplayProductName(row);
+        const name = normalizeDrawerKey(productName);
+        const periodRows = shouldShowDummyUi ? dummyMonthlySkuwiseRowsForTable : monthlySkuwiseRowsDisplay;
+        const productRows = periodRows.filter((item) => !item.isTotal && !item.isOthers);
+        const matchingRow = (sku && productRows.find((item) => normalizeDrawerKey(item.sku) === sku)) ||
+            productRows.find((item) =>
+                (!sku || !normalizeDrawerKey(item.sku)) &&
+                normalizeDrawerKey(item.product_name) === name
+            );
+
+        if (matchingRow) return buildPnlSkuDrawer(matchingRow);
+        if (period === comparisonPeriod) return buildPnlSkuDrawer(row);
+
+        return {
+            productName,
+            metrics: [],
+            journeyPoints: [],
+            recommendationPoints: [],
+            showChart: true,
+        };
+    }, [
+        drawerSelection,
+        comparisonPeriod,
+        shouldShowDummyUi,
+        dummyMonthlySkuwiseRowsForTable,
+        monthlySkuwiseRowsDisplay,
+        buildPnlSkuDrawer,
+    ]);
 
     const handleHeatmapProductClick = useCallback(
         (heatmapRow: AgeingRiskHeatmapRow) => {
@@ -16172,14 +16280,15 @@ export default function DashboardPage() {
             </PreviewLockedSection>
 
             <SkuRecommendationDrawer
-                open={recDrawerOpen}
-                onClose={() => setRecDrawerOpen(false)}
+                open={drawerSelection !== null}
+                onClose={() => setDrawerSelection(null)}
                 selectedRec={selectedRec}
                 objectiveContext={(finalLiveBiPayload as any)?.objective_context || null}
                 countryName={countryName}
                 sourceCountryName={countryName}
                 displayCurrency={displayCurrency}
                 formattedMonthYear={formattedMonthYear}
+                comparisonPeriod={comparisonPeriod}
             />
         </div >
 

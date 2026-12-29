@@ -1,12 +1,14 @@
 "use client";
 
 import ProductBestPerformance, { type ProductBestPerformanceResponse } from "@/components/productwise/ProductBestPerformance";
+import ProductDrawerSectionHeading from "@/components/productwise/ProductDrawerSectionHeading";
 import React, { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import Productinfoinpopup from "@/components/businessInsight/Productinfoinpopup";
 import PageBreadcrumb from "../common/PageBreadCrumb";
 
 type CurrencyCode = "USD" | "GBP" | "INR" | "CAD";
+type ComparisonPeriod = "mtd" | "last30";
 
 type ObjectiveContext = {
   growth_intent?: string;
@@ -18,6 +20,7 @@ type MetricItem = {
   label: string;
   value: string;
   color?: string;
+  adsRate?: string;
 };
 
 type SelectedRec = {
@@ -71,7 +74,8 @@ type Props = {
   countryName: string;
   sourceCountryName?: string;
   displayCurrency?: CurrencyCode;
-  formattedMonthYear?: string; // ✅ add this
+  formattedMonthYear?: string;
+  comparisonPeriod?: ComparisonPeriod;
 };
 
 const metricColors = [
@@ -136,7 +140,7 @@ const formatMoneyTwoDecimal = (value: any, currency?: CurrencyCode | string) => 
   })}`;
 };
 
-const splitMetricValue = (value: string) => {
+const splitMetricValue = (value: string, lowerIsBetter = false) => {
   const v = String(value || "").trim();
 
   // Supports:
@@ -155,16 +159,16 @@ const splitMetricValue = (value: string) => {
 
   const main = match[1].trim();
   const delta = match[2].trim();
-  const sign = match[3];
+  const sign = lowerIsBetter && Number.parseFloat(delta.slice(1)) === 0 ? "" : match[3];
 
   return {
     main,
     delta,
     deltaColor:
       sign === "+"
-        ? "text-emerald-600"
+        ? (lowerIsBetter ? "text-red-600" : "text-emerald-600")
         : sign === "-"
-          ? "text-red-600"
+          ? (lowerIsBetter ? "text-emerald-600" : "text-red-600")
           : "text-charcoal-500",
   };
 };
@@ -264,7 +268,8 @@ export default function SkuRecommendationDrawer({
   countryName,
   sourceCountryName,
   displayCurrency,
-  formattedMonthYear, // ✅ add this
+  formattedMonthYear,
+  comparisonPeriod,
 }: Props) {
   const [bestPerformanceLoading, setBestPerformanceLoading] = useState(false);
   const [bestPerformanceError, setBestPerformanceError] = useState<string | null>(null);
@@ -415,55 +420,51 @@ export default function SkuRecommendationDrawer({
             transition={{ type: "tween", duration: 0.25 }}
           >
             <div className="flex flex-col gap-4 h-full">
-              <div className="shrink-0 border-b border-slate-200 p-3 flex items-center justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-1 flex-wrap">
-                    <PageBreadcrumb
-                      pageTitle="Detailed View - "
-                      variant="page"
-                      textSize="2xl"
-                    />
+              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 p-3">
+                <div className="flex min-w-0 flex-wrap items-center gap-1">
+                  <PageBreadcrumb
+                    pageTitle="Detailed View - "
+                    variant="page"
+                    textSize="2xl"
+                  />
 
-                    <span className="text-base sm:text-xl lg:text-lg 2xl:text-2xl font-bold text-green-500">
-                      {selectedRec?.productName || "Details"}
-                    </span>
-
-                    {formattedMonthYear && (
-                      <span className="text-base sm:text-xl lg:text-lg 2xl:text-2xl font-bold text-green-500">
-                        ( {formattedMonthYear} )
-                      </span>
-                    )}
-                  </div>
+                  <span className="break-words text-base font-bold text-green-500 sm:text-xl lg:text-lg 2xl:text-2xl">
+                    {selectedRec?.productName || "Details"}
+                  </span>
                 </div>
 
                 <button
                   onClick={onClose}
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50"
+                  className="shrink-0 rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50"
                 >
                   ✕
                 </button>
               </div>
 
               <div className="flex-1 overflow-y-auto space-y-6 px-3">
-                <div>
-                  <PageBreadcrumb
-                    pageTitle="Metrics"
-                    variant="page"
-                    align="left"
-                    textSize="xl"
-                    className="mb-2"
+                <div className="space-y-2">
+                  <ProductDrawerSectionHeading
+                    title="Metrics"
+                    label={comparisonPeriod === "last30" ? "Last 30 days" : formattedMonthYear}
                   />
+
+                  {comparisonPeriod && !sortedMetrics.length && (
+                    <p role="status" className="text-xs text-slate-600 2xl:text-sm">
+                      No metrics available for this product in the selected period.
+                    </p>
+                  )}
 
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4 min-[1700px]:grid-cols-4">
                     {sortedMetrics.map((m, i) => {
-                      const { main, delta, deltaColor } = splitMetricValue(m.value);
+                      const metricLabel = m.label.trim().toLowerCase();
+                      const isAdsMetric = metricLabel === "ads";
+                      const { main, delta, deltaColor } = splitMetricValue(m.value, isAdsMetric);
+                      const adsRate = isAdsMetric ? m.adsRate : undefined;
 
                       const displayMain = formatRecommendationCardMainValue(
                         m.label,
                         main
                       );
-
-                      const isAdsMetric = m.label.trim().toLowerCase() === "ads";
 
                       return (
                         <div
@@ -474,22 +475,33 @@ export default function SkuRecommendationDrawer({
                             getMetricBorderColorByLabel(m.label, i),
                           ].join(" ")}
                         >
-                          <div className="flex justify-between items-center">
+                          <div className="flex items-center justify-between">
                             <span className="text-[10px] 2xl:text-xs font-medium text-charcoal-500">
-                              {formatMetricTitle(m.label)}
+                              {adsRate
+                                ? `TACoS ${adsRate}`
+                                : comparisonPeriod === "last30" && metricLabel === "units"
+                                  ? "Net Units Sold"
+                                  : formatMetricTitle(m.label)}
                             </span>
                           </div>
 
-                          <div className="mt-1 flex items-baseline justify-between gap-3 leading-tight tabular-nums">
-                            <span className="text-sm 2xl:text-lg font-semibold text-charcoal-500 truncate">
-                              {displayMain}
+                          <div className={`mt-1 flex items-baseline justify-between leading-tight tabular-nums ${adsRate ? "flex-wrap gap-x-2 gap-y-0.5" : "gap-3"}`}>
+                            <span className="inline-flex min-w-0 items-baseline gap-1">
+                              {adsRate && (
+                                <span className="shrink-0 text-[10px] font-medium text-charcoal-500 2xl:text-xs">
+                                  Ads
+                                </span>
+                              )}
+                              <span className="truncate text-sm font-semibold text-charcoal-500 2xl:text-lg">
+                                {displayMain}
+                              </span>
                             </span>
 
                             {delta ? (
                               <span
                                 className={[
-                                  "text-[10px] 2xl:text-xs font-semibold whitespace-nowrap text-right",
-                                  isAdsMetric ? "text-charcoal-500" : deltaColor,
+                                  "ml-auto text-[10px] 2xl:text-xs font-semibold whitespace-nowrap text-right",
+                                  deltaColor,
                                 ].join(" ")}
                               >
                                 {formatMetricDelta(delta)}
@@ -501,47 +513,6 @@ export default function SkuRecommendationDrawer({
                     })}
                   </div>
                 </div>
-
-                {isSkuGroupDrawer &&
-                  (selectedRec?.otherSkuProductNames || []).length > 0 && (
-                    <div>
-                      <PageBreadcrumb
-                        pageTitle="Other SKUs include these SKUs"
-                        variant="page"
-                        align="left"
-                        textSize="xl"
-                        className="mb-2"
-                      />
-
-                      <div className="flex flex-wrap gap-2">
-                        {(selectedRec?.otherSkuProductNames || []).map(
-                          (productName, index) => (
-                            <div
-                              key={`${productName}-${index}`}
-                              title={productName}
-                              className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[11px] text-slate-700 2xl:text-xs"
-                            >
-                              <span className="font-semibold text-slate-800">
-                                {productName}
-                              </span>
-                            </div>
-                          )
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                {!isSkuGroupDrawer && (
-                  <ProductBestPerformance
-                    key={selectedRec?.productName}
-                    data={bestPerformanceData}
-                    loading={bestPerformanceLoading}
-                    error={bestPerformanceError}
-                    formatAmount={(value, decimals) =>
-                      decimals === 0 ? formatMoneyNoDecimal(value, displayCurrency) : formatMoneyTwoDecimal(value, displayCurrency)
-                    }
-                  />
-                )}
 
                 <div>
                   <PageBreadcrumb
@@ -594,10 +565,52 @@ export default function SkuRecommendationDrawer({
                   ) : null}
                 </div>
 
+                {!isSkuGroupDrawer && (
+                  <ProductBestPerformance
+                    key={selectedRec?.productName}
+                    data={bestPerformanceData}
+                    loading={bestPerformanceLoading}
+                    error={bestPerformanceError}
+                    formatAmount={(value, decimals) =>
+                      decimals === 0 ? formatMoneyNoDecimal(value, displayCurrency) : formatMoneyTwoDecimal(value, displayCurrency)
+                    }
+                  />
+                )}
+
+                {isSkuGroupDrawer &&
+                  (selectedRec?.otherSkuProductNames || []).length > 0 && (
+                    <div>
+                      <PageBreadcrumb
+                        pageTitle="Other SKUs include these SKUs"
+                        variant="page"
+                        align="left"
+                        textSize="xl"
+                        className="mb-2"
+                      />
+
+                      <div className="flex flex-wrap gap-2">
+                        {(selectedRec?.otherSkuProductNames || []).map(
+                          (productName, index) => (
+                            <div
+                              key={`${productName}-${index}`}
+                              title={productName}
+                              className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[11px] text-slate-700 2xl:text-xs"
+                            >
+                              <span className="font-semibold text-slate-800">
+                                {productName}
+                              </span>
+                            </div>
+                          )
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                 {selectedRec?.showChart && selectedRec?.productName && (
                   <div className="w-full">
                     <Productinfoinpopup
                       productname={selectedRec.productName}
+                      showHistoricalLabel
                       countryName={countryName}
                       sourceCountryName={sourceCountryName}
                       displayCurrency={displayCurrency}

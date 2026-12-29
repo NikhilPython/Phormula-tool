@@ -134,13 +134,16 @@ export default function SalesTargetStatsCard({
   //   ? biAlignedTotals.total_previous_net_sales_full_month
   //   : lastMonthTotalHome;
 
-  const currMtd =
-    biEnabled && biAlignedTotals
+  const useRollingPeriod = comparisonPeriod === "last30";
+  const currMtd = useRollingPeriod
+    ? mtdHome
+    : biEnabled && biAlignedTotals
       ? biAlignedTotals.total_current_net_sales
       : mtdHome || active?.mtdUSD || 0;
 
-  const prevMtd =
-    biEnabled && biAlignedTotals
+  const prevMtd = useRollingPeriod
+    ? lastMonthToDateHome ?? 0
+    : biEnabled && biAlignedTotals
       ? biAlignedTotals.total_previous_net_sales
       : lastMonthToDateHome || active?.lastMonthToDateUSD || 0;
 
@@ -149,8 +152,9 @@ export default function SalesTargetStatsCard({
       ? biAlignedTotals.total_previous_net_sales_full_month
       : lastMonthTotalHome || active?.lastMonthTotalUSD || 0;
 
-  const targetToUse =
-    Number(targetHome) > 0
+  const targetToUse = useRollingPeriod
+    ? targetHome
+    : Number(targetHome) > 0
       ? Number(targetHome)
       : Number(active?.targetUSD) > 0
         ? Number(active?.targetUSD)

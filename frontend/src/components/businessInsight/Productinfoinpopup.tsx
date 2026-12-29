@@ -17,7 +17,7 @@ import {
 import zoomPlugin from "chartjs-plugin-zoom";
 import Loader from "@/components/loader/Loader";
 import SegmentedToggle from "../ui/SegmentedToggle";
-import PageBreadcrumb from "../common/PageBreadCrumb";
+import ProductDrawerSectionHeading from "@/components/productwise/ProductDrawerSectionHeading";
 
 ChartJS.register(
   CategoryScale,
@@ -84,6 +84,7 @@ interface ProductinfoinpopupProps {
   countryName?: string;
   sourceCountryName?: string;
   displayCurrency?: CurrencyCode;
+  showHistoricalLabel?: boolean;
   onClose?: () => void;
   isOtherSkus?: boolean;
 
@@ -96,6 +97,7 @@ const Productinfoinpopup: React.FC<ProductinfoinpopupProps> = ({
   countryName = "global",
   sourceCountryName,
   displayCurrency,
+  showHistoricalLabel,
   isOtherSkus = false,
   otherSkuProductNames = [],
 }) => {
@@ -1138,26 +1140,10 @@ const Productinfoinpopup: React.FC<ProductinfoinpopupProps> = ({
             <div className="mb-4 w-full">
               <div className="flex flex-col gap-3 ">
                 <div className="min-w-0 flex-1">
-                  <div className="flex flex-col items-start">
-                    {/* <div className="flex items-center gap-1 flex-wrap">
-                      <PageBreadcrumb
-                        pageTitle="Performance Journey"
-                        variant="page"
-                        textSize="lg"
-                      />
-                    </div>
-
-                    <p className="mt-1 text-[11px] sm:text-xs lg:text-xs text-charcoal-500">
-                      Drag horizontally to navigate months.
-                    </p> */}
-
-                    <PageBreadcrumb
-                      pageTitle="Performance Journey"
-                      variant="page"
-                      align="left"
-                      textSize="xl"
-                    />
-                  </div>
+                  <ProductDrawerSectionHeading
+                    title="Performance Journey"
+                    label={showHistoricalLabel ? "Historical" : undefined}
+                  />
                 </div>
 
                 <div className="w-full overflow-x-auto overscroll-x-contain pb-2 [scrollbar-width:thin] lg:max-2xl:overflow-visible lg:max-2xl:pb-0 2xl:w-auto 2xl:overflow-visible">

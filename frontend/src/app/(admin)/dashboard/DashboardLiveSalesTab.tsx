@@ -122,6 +122,22 @@ export default function DashboardLiveSalesTab({
     const RangePicker = DashboardRangePicker;
     const useSelectedPeriodCards = comparisonPeriod === "last30";
     const selectedPeriodPreviousLabel = useSelectedPeriodCards ? "Previous 30 days" : prevLabel;
+    const useBiNetSales = platform === "global" ? useSelectedPeriodCards : useBiForAmazonCards;
+    const netSalesCurrent = shouldShowDummyUi
+        ? dummyStatData.netSales.current
+        : useBiNetSales
+            ? biCardKpis.curr.netSales
+            : platform === "global"
+                ? globalMtdCardData.netSales
+                : productwiseCardTotals?.netSales ?? convertToDisplayCurrency(uk.netSalesGBP ?? 0, amazonDataCurrency);
+    const netSalesPrevious = shouldShowDummyUi
+        ? dummyStatData.netSales.previous
+        : useBiNetSales
+            ? biCardKpis.prev.netSales
+            : platform === "global"
+                ? globalMtdCardData.prevNetSales
+                : convertToDisplayCurrency(prev.netSales, amazonDataCurrency);
+    const useMarketplaceSales = platform === "global" && globalMtdView !== "global" && !shouldShowDummyUi;
     const clearSelectedMtdRange = async () => {
         const hadSelectedRange = selectedStartDay != null || selectedEndDay != null;
         if (!hadSelectedRange) return;
@@ -328,12 +344,8 @@ export default function DashboardLiveSalesTab({
 
                                         <AmazonStatCard
                                             label="Net Sales"
-                                            current={shouldShowDummyUi
-                                                ? dummyStatData.netSales.current
-                                                : useSelectedPeriodCards ? biCardKpis.curr.netSales : globalMtdCardData.netSales}
-                                            previous={shouldShowDummyUi
-                                                ? dummyStatData.netSales.previous
-                                                : useSelectedPeriodCards ? biCardKpis.prev.netSales : globalMtdCardData.prevNetSales}
+                                            current={netSalesCurrent}
+                                            previous={netSalesPrevious}
                                             deltaPct={
                                                 shouldShowDummyUi
                                                     ? dummyStatData.netSales.deltaPct
@@ -588,22 +600,8 @@ export default function DashboardLiveSalesTab({
 
                                     <AmazonStatCard
                                         label="Net Sales"
-                                        current={
-                                            shouldShowDummyUi
-                                                ? dummyStatData.netSales.current
-                                                : useBiForAmazonCards
-                                                    ? biCardKpis.curr.netSales
-                                                    : platform !== "global" && productwiseCardTotals
-                                                        ? productwiseCardTotals.netSales
-                                                        : convertToDisplayCurrency(uk.netSalesGBP ?? 0, amazonDataCurrency)
-                                        }
-                                        previous={
-                                            shouldShowDummyUi
-                                                ? dummyStatData.netSales.previous
-                                                : useBiForAmazonCards
-                                                    ? biCardKpis.prev.netSales
-                                                    : convertToDisplayCurrency(prev.netSales, amazonDataCurrency)
-                                        }
+                                        current={netSalesCurrent}
+                                        previous={netSalesPrevious}
                                         deltaPct={
                                             shouldShowDummyUi
                                                 ? dummyStatData.netSales.deltaPct
@@ -885,10 +883,10 @@ export default function DashboardLiveSalesTab({
                                 return `${formatDisplayAmount(compactValue)}k`;
                             }}
                             todayHome={finalTargetsTodayHome}
-                            mtdHome={finalTargetsMtdHome}
+                            mtdHome={useSelectedPeriodCards && !useMarketplaceSales ? netSalesCurrent : finalTargetsMtdHome}
                             targetHome={finalStatsTargetHome}
                             lastMonthTotalHome={finalTargetsLastMonthTotalHome}
-                            lastMonthToDateHome={finalTargetsLastMonthToDateHome}
+                            lastMonthToDateHome={useSelectedPeriodCards && !useMarketplaceSales ? netSalesPrevious : finalTargetsLastMonthToDateHome}
                             salesTrendPct={finalStatsSalesTrendPct}
                             targetTrendPct={finalStatsTargetTrendPct}
                             currentReimbursement={finalTargetsReimbursement.current}

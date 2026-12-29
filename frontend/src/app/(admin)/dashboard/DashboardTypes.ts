@@ -44,7 +44,9 @@ export type MonthlySkuwiseRow = {
     quantity: number;
     return_quantity?: number;
     total_quantity?: number;
+    previous_net_quantity?: number;
     asp: number;
+    previous_asp?: number;
     net_sales: number;
     gross_sales?: number;
     refund_sales?: number;

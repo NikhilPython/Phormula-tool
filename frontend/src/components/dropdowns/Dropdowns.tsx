@@ -1,6 +1,7 @@
 "use client";
 
 import ProductBestPerformance, { type ProductBestPerformanceResponse } from "@/components/productwise/ProductBestPerformance";
+import ProductDrawerSectionHeading from "@/components/productwise/ProductDrawerSectionHeading";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Bargraph from "./BarGraph";
 import GraphPage from "./GraphPage";
@@ -811,7 +812,7 @@ const getPrevYearLabel = (selectedYear: number) => {
   return String(selectedYear - 1); // 2024
 };
 
-const splitMetricValue = (value: string) => {
+const splitMetricValue = (value: string, lowerIsBetter = false) => {
   const v = String(value || "").trim();
 
   // Supports:
@@ -830,16 +831,16 @@ const splitMetricValue = (value: string) => {
 
   const main = match[1].trim();
   const delta = match[2].trim();
-  const sign = match[3];
+  const sign = lowerIsBetter && Number.parseFloat(delta.slice(1)) === 0 ? "" : match[3];
 
   return {
     main,
     delta,
     deltaColor:
       sign === "+"
-        ? "text-emerald-600"
+        ? (lowerIsBetter ? "text-red-600" : "text-emerald-600")
         : sign === "-"
-          ? "text-red-600"
+          ? (lowerIsBetter ? "text-emerald-600" : "text-red-600")
           : "text-charcoal-500",
   };
 };
@@ -2206,6 +2207,27 @@ const getPeriodBadge = (range: RangeType, year: string, month?: string, quarter?
   return "";
 };
 
+type ProductDrawerTableRow = Pick<TableRow, "sku" | "product_name" | "acos"> & {
+  tacos_total_advertising_cost_of_sale?: number;
+};
+
+const getMonthlyDrawerAdsRate = (
+  block: ProductInsightBlock | null,
+  rows?: readonly ProductDrawerTableRow[]
+) => {
+  if (!block || block.isOtherSkus || !rows?.length) return undefined;
+
+  const sku = String(block.skuKey || "").trim().toLowerCase();
+  const name = normalizeKey(block.name);
+  const row = (sku ? rows.find((item) => String(item.sku || "").trim().toLowerCase() === sku) : undefined)
+    ?? rows.find((item) => normalizeKey(item.product_name || "") === name);
+  const rate = Number(row?.acos ?? row?.tacos_total_advertising_cost_of_sale ?? Number.NaN);
+
+  return Number.isFinite(rate)
+    ? `${Math.abs(rate).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`
+    : undefined;
+};
+
 type RightProductDrawerProps = {
   open: boolean;
   onClose: () => void;
@@ -2218,6 +2240,7 @@ type RightProductDrawerProps = {
   range: RangeType;
   quarter?: string;
   drawerPeriodText?: string;
+  skuRows?: readonly ProductDrawerTableRow[];
 
   // ✅ ADD THIS
   currencySymbol?: string;
@@ -2281,6 +2304,7 @@ const RightProductDrawer: React.FC<RightProductDrawerProps> = ({
   range,
   quarter,
   drawerPeriodText,
+  skuRows,
   currencySymbol,
   displayCurrency,
   perfLoading = false,
@@ -2298,6 +2322,7 @@ const RightProductDrawer: React.FC<RightProductDrawerProps> = ({
   const inventoryRecoBullets = toBullets(inventoryText);
   const adsRecoBullets = toBullets(recObj?.ads_recommendation);
   const periodBadge = getPeriodBadge(range, year, month, quarter);
+  const monthlyAdsRate = isMonthlyRange(range) ? getMonthlyDrawerAdsRate(block, skuRows) : undefined;
 
   const drawerCurrencySymbol =
     currencySymbol || getCurrencySymbol(countryName || "");
@@ -2470,16 +2495,6 @@ const RightProductDrawer: React.FC<RightProductDrawerProps> = ({
                       <span className="text-base sm:text-xl lg:text-lg 2xl:text-2xl font-bold text-green-500">
                         {block.name || "Details"}
                       </span>
-
-                      {drawerPeriodText ? (
-                        <span className="text-base sm:text-xl lg:text-lg 2xl:text-2xl font-bold text-green-500">
-                          {drawerPeriodText}
-                        </span>
-                      ) : periodBadge ? (
-                        <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-700">
-                          {periodBadge}
-                        </span>
-                      ) : null}
                     </div>
 
                   </div>
@@ -2495,25 +2510,23 @@ const RightProductDrawer: React.FC<RightProductDrawerProps> = ({
               </div>
 
               <div className="flex-1 space-y-6 overflow-y-auto px-3 pb-4">
-                <div>
-                  <PageBreadcrumb
-                    pageTitle="Metrics"
-                    variant="page"
-                    align="left"
-                    textSize="xl"
-                    className="mb-2"
+                <div className="space-y-2">
+                  <ProductDrawerSectionHeading
+                    title="Metrics"
+                    label={drawerPeriodText || periodBadge || undefined}
                   />
 
                   <div className={metricsGridClass}>
                     {sortedMetrics.map((m, i) => {
-                      const { main, delta, deltaColor } = splitMetricValue(m.value);
+                      const metricLabel = m.label.trim().toLowerCase();
+                      const isAdsMetric = metricLabel === "ads" || metricLabel === "productwise ads spend";
+                      const { main, delta, deltaColor } = splitMetricValue(m.value, isAdsMetric);
+                      const adsRate = isAdsMetric ? monthlyAdsRate : undefined;
 
                       const displayMain =
-                        m.label.trim().toLowerCase() === "ads"
+                        isAdsMetric
                           ? formatMoneyStringNoDecimal(main, drawerCurrencySymbol)
                           : formatRecommendationCardMainValue(m.label, main);
-
-                      const isAdsMetric = m.label.trim().toLowerCase() === "ads";
 
                       return (
                         <div
@@ -2526,20 +2539,27 @@ const RightProductDrawer: React.FC<RightProductDrawerProps> = ({
                         >
                           <div className="flex justify-between items-center">
                             <span className="text-[10px] 2xl:text-xs font-medium text-charcoal-500">
-                              {formatDisplayMetricLabel(m.label)}
+                              {adsRate ? `TACoS ${adsRate}` : formatDisplayMetricLabel(m.label)}
                             </span>
                           </div>
 
-                          <div className="mt-1 flex items-baseline justify-between gap-3 leading-tight tabular-nums">
-                            <span className="text-sm 2xl:text-lg font-semibold text-charcoal-500 truncate">
-                              {displayMain}
+                          <div className={`mt-1 flex items-baseline justify-between leading-tight tabular-nums ${adsRate ? "flex-wrap gap-x-2 gap-y-0.5" : "gap-3"}`}>
+                            <span className="inline-flex min-w-0 items-baseline gap-1">
+                              {adsRate && (
+                                <span className="shrink-0 text-[10px] font-medium text-charcoal-500 2xl:text-xs">
+                                  Ads
+                                </span>
+                              )}
+                              <span className="truncate text-sm font-semibold text-charcoal-500 2xl:text-lg">
+                                {displayMain}
+                              </span>
                             </span>
 
                             {delta ? (
                               <span
                                 className={[
-                                  "text-[10px] 2xl:text-xs font-semibold whitespace-nowrap text-right",
-                                  isAdsMetric ? "text-charcoal-500" : deltaColor,
+                                  "ml-auto text-[10px] 2xl:text-xs font-semibold whitespace-nowrap text-right",
+                                  deltaColor,
                                 ].join(" ")}
                               >
                                 {formatMetricDelta(delta)}
@@ -2550,7 +2570,7 @@ const RightProductDrawer: React.FC<RightProductDrawerProps> = ({
                                 "cm1 profit per unit",
                                 "cm2 profit",
                                 "cm2 profit per unit",
-                              ].includes(m.label.trim().toLowerCase()) && (
+                              ].includes(metricLabel) && (
                                 <span className="text-[10px] 2xl:text-xs font-semibold whitespace-nowrap text-right text-charcoal-400">
                                   -
                                 </span>
@@ -2562,60 +2582,6 @@ const RightProductDrawer: React.FC<RightProductDrawerProps> = ({
                     })}
                   </div>
                 </div>
-
-                {!isOtherSkusBlock && (
-                  <ProductBestPerformance
-                    key={block?.name}
-                    data={bestPerformanceData}
-                    loading={bestPerformanceLoading}
-                    error={bestPerformanceError}
-                    formatAmount={(value, decimals) =>
-                      decimals === 0 ? formatMoneyNoDecimal(value, drawerCurrencySymbol) : formatMoney(value, drawerCurrencySymbol)
-                    }
-                  />
-                )}
-
-                {/* {block.isOtherSkus && block.includedSkus?.length ? (
-                  <div>
-                    <div className="mb-2 text-xs font-semibold text-charcoal-500 sm:text-sm 2xl:text-lg">
-                      Other SKUs include these products
-                    </div>
-
-                    <div className="">
-                      <ul className="grid grid-cols-1 sm:grid-cols-3 gap-x-8 gap-y-2 list-disc pl-5 text-xs text-charcoal-500 2xl:text-sm">
-                        {block.includedSkus.map((item, index) => (
-                          <li key={`${item.product_name}-${index}`} className="leading-relaxed">
-                            {item.product_name}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  </div>
-                ) : null} */}
-
-                {block.isOtherSkus && block.includedSkus?.length ? (
-                  <div>
-                    <div className="mb-2 text-xs font-semibold text-charcoal-500 sm:text-sm 2xl:text-lg">
-                      Other SKUs include these SKUs
-                    </div>
-
-                    <div className="">
-                      <div className="flex flex-wrap gap-2">
-                        {block.includedSkus.map((item) => (
-                          <div
-                            key={item.sku}
-                            className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[11px] text-slate-700 2xl:text-xs"
-                            title={item.product_name}
-                          >
-                            <span className="font-semibold text-slate-800">
-                              {item.product_name}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                ) : null}
 
                 {showCurrentPeriodRecommendations && (
                   <div>
@@ -2681,8 +2647,63 @@ const RightProductDrawer: React.FC<RightProductDrawerProps> = ({
                   </div>
                 )}
 
+                {!isOtherSkusBlock && (
+                  <ProductBestPerformance
+                    key={block?.name}
+                    data={bestPerformanceData}
+                    loading={bestPerformanceLoading}
+                    error={bestPerformanceError}
+                    formatAmount={(value, decimals) =>
+                      decimals === 0 ? formatMoneyNoDecimal(value, drawerCurrencySymbol) : formatMoney(value, drawerCurrencySymbol)
+                    }
+                  />
+                )}
+
+                {/* {block.isOtherSkus && block.includedSkus?.length ? (
+                  <div>
+                    <div className="mb-2 text-xs font-semibold text-charcoal-500 sm:text-sm 2xl:text-lg">
+                      Other SKUs include these products
+                    </div>
+
+                    <div className="">
+                      <ul className="grid grid-cols-1 sm:grid-cols-3 gap-x-8 gap-y-2 list-disc pl-5 text-xs text-charcoal-500 2xl:text-sm">
+                        {block.includedSkus.map((item, index) => (
+                          <li key={`${item.product_name}-${index}`} className="leading-relaxed">
+                            {item.product_name}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                ) : null} */}
+
+                {block.isOtherSkus && block.includedSkus?.length ? (
+                  <div>
+                    <div className="mb-2 text-xs font-semibold text-charcoal-500 sm:text-sm 2xl:text-lg">
+                      Other SKUs include these SKUs
+                    </div>
+
+                    <div className="">
+                      <div className="flex flex-wrap gap-2">
+                        {block.includedSkus.map((item) => (
+                          <div
+                            key={item.sku}
+                            className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[11px] text-slate-700 2xl:text-xs"
+                            title={item.product_name}
+                          >
+                            <span className="font-semibold text-slate-800">
+                              {item.product_name}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+
                 <div className="w-full">
                   <Productinfoinpopup
+                    showHistoricalLabel
                     productname={
                       block.isOtherSkus
                         ? block.includedSkus?.[0]?.product_name || block.name
@@ -2832,6 +2853,7 @@ const ProductInsightsSection = ({
   drawerPeriodText,
   selectedMonth,
   otherSkuIncludedProducts,
+  skuRows,
 }: {
   blocks: ProductInsightBlock[];
   objective?: ObjectivePayload;
@@ -2846,6 +2868,7 @@ const ProductInsightsSection = ({
   countryName: string;
   currencySymbol?: string;
   otherSkuIncludedProducts?: OtherSkuItem[];
+  skuRows?: readonly ProductDrawerTableRow[];
 }) => {
   const [selectedBlock, setSelectedBlock] = useState<ProductInsightBlock | null>(null);
   const [selectedRecObj, setSelectedRecObj] = useState<any>(null);
@@ -3470,6 +3493,7 @@ const ProductInsightsSection = ({
         month={range === "monthly" ? (selectedMonth ?? "") : ""}
         quarter={range === "quarterly" ? selectedQuarter : ""}
         drawerPeriodText={drawerPeriodText}
+        skuRows={skuRows}
         currencySymbol={resolvedCurrencySymbol}
         perfLoading={perfLoading}
         perfError={perfError}
@@ -3662,6 +3686,7 @@ type AiSingleInsightCardProps = {
 
   currencySymbol?: string;
   otherSkuIncludedProducts?: OtherSkuItem[];
+  skuRows?: readonly ProductDrawerTableRow[];
 };
 
 const formatSummaryPeriod = (text?: string) => {
@@ -3740,6 +3765,7 @@ const AiSingleInsightCard: React.FC<AiSingleInsightCardProps> = ({
   targetSummary,
   currencySymbol = "$",
   otherSkuIncludedProducts,
+  skuRows,
 }) => {
   const router = useRouter();
 
@@ -3874,6 +3900,7 @@ const AiSingleInsightCard: React.FC<AiSingleInsightCardProps> = ({
                 currencySymbol={currencySymbol}
                 drawerPeriodText={drawerPeriodText}
                 otherSkuIncludedProducts={otherSkuIncludedProducts}
+                skuRows={skuRows}
               />
             </div>
           </div>
@@ -13029,6 +13056,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
                         targetSummary={targetSummary}
                         currencySymbol={currencySymbol}
                         otherSkuIncludedProducts={aiPanel?.otherSkuIncludedProducts}
+                        skuRows={displaySkuRows}
                       />
                     </>
                   )}
@@ -13396,6 +13424,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
             : ""
         }
         currencySymbol={currencySymbol}
+        skuRows={displaySkuRows}
         displayCurrency={ukCurrencyOverride ? "USD" : undefined}
         bestPerformanceLoading={aiBestPerformanceLoading}
         bestPerformanceError={aiBestPerformanceError}
