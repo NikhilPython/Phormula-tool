@@ -77,7 +77,7 @@ function PeriodPicker({ label, period, types, max, disabled, onChange }: {
   );
 
   return (
-    <div className="min-w-0 flex-1 rounded-xl border border-gray-200 p-4">
+    <div className="min-w-0 flex-1 py-1">
       <label className="mb-2 block text-xs font-semibold uppercase tracking-wide text-gray-500">{label}</label>
       <PeriodFiltersTable
         range={periodTypeToFilterRange(period.type)}
@@ -90,6 +90,7 @@ function PeriodPicker({ label, period, types, max, disabled, onChange }: {
         selectedRangeOption={period.type}
         compact
         disabled={disabled}
+        stretch
         onRangeChange={() => undefined}
         onRangeOptionChange={(nextType) => {
           const nextAnchor = ["last6", "last12", "avg6", "avg12"].includes(nextType) ? max : period.anchor;
@@ -108,7 +109,7 @@ function PeriodPicker({ label, period, types, max, disabled, onChange }: {
           onChange(period.type, `${year}-${String(month).padStart(2, "0")}`);
         }}
       />
-      <p className="mt-2 text-xs text-gray-500">{period.hint} · {period.label}</p>
+
     </div>
   );
 }
@@ -252,8 +253,8 @@ export default function SKUCompare({ countryName, month, year, embedded = false,
       </div>}
       {preview ? <div className="rounded-xl bg-white p-6 text-sm text-gray-600">Connect your marketplace and upload financial data to compare SKUs.</div> : (
         <>
-          <div className="overflow-hidden rounded-xl border-x border-gray-200 bg-white">
-            <div className="flex flex-wrap items-center justify-between gap-2 p-4">
+          <div className="overflow-hidden bg-white">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 pb-1">
               <PageBreadcrumb
                 pageTitle="Product Journey"
                 variant="page"
@@ -262,7 +263,7 @@ export default function SKUCompare({ countryName, month, year, embedded = false,
                 className="mb-2"
               />
             </div>
-            {data && <div className="space-y-4 p-4 sm:p-5">
+            {data && <div className="space-y-2 px-4 pt-2 pb-3 sm:px-5">
               {!embedded && <div className="max-w-lg">
                 <label htmlFor="sku-compare-product" className="mb-2 block text-sm font-medium">{data.global_market ? "Product" : "SKU / Product"}</label>
                 <select id="sku-compare-product" className={inputClass} disabled={loading || !data.products.length} value={data.selected_sku} onChange={(e) => change({ sku: e.target.value })}>
@@ -272,11 +273,11 @@ export default function SKUCompare({ countryName, month, year, embedded = false,
               </div>}
               <div className="flex flex-col items-stretch gap-3 lg:flex-row lg:items-center">
                 <PeriodPicker label="Period A" period={data.period_a} types={data.period_types} max={data.max_month} disabled={loading} onChange={(type, anchor) => change({ type_a: type, anchor_a: anchor })} />
-                <button type="button" title="Swap periods" aria-label="Swap periods" disabled={loading} className="self-center rounded-full border border-gray-200 p-2.5 text-[#5EA68E] hover:bg-gray-50 disabled:opacity-50" onClick={() => change({ type_a: data.period_b.type, anchor_a: data.period_b.anchor, type_b: data.period_a.type, anchor_b: data.period_a.anchor })}><ArrowLeftRight size={18} /></button>
+                <button type="button" title="Swap periods" aria-label="Swap periods" disabled={loading} className="self-center lg:self-end rounded-full border border-gray-200 p-2.5 text-[#5EA68E] hover:bg-gray-50 disabled:opacity-50" onClick={() => change({ type_a: data.period_b.type, anchor_a: data.period_b.anchor, type_b: data.period_a.type, anchor_b: data.period_a.anchor })}><ArrowLeftRight size={18} /></button>
                 <PeriodPicker label="Period B" period={data.period_b} types={data.period_types} max={data.max_month} disabled={loading} onChange={(type, anchor) => change({ type_b: type, anchor_b: anchor })} />
               </div>
             </div>}
-            <div className="p-4 sm:p-5">
+            <div className="px-4 pt-2 pb-4 sm:px-5">
               {error ? (
                 <div role="alert" className="p-5 text-sm text-red-600">{error} <button className="ml-2 underline" onClick={() => setRetry((n) => n + 1)}>Retry</button></div>
               ) : (
