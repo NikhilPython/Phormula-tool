@@ -2684,15 +2684,17 @@ _PROMOTIONS_PLACEMENTS = {
 }
 
 
-def _read_promotions_placement(allow_after_cm1=True):
-    placement = (request.args.get("promotionsPlacement") or "in_net_sales").strip().lower()
+def _read_promotions_placement(allow_after_cm1=True, *, args=None):
+    args = request.args if args is None else args
+    placement = (args.get("promotionsPlacement") or "in_net_sales").strip().lower()
     if placement not in _PROMOTIONS_PLACEMENTS:
         return None
     return placement
 
 
-def _read_amazon_fees_placement(allow_after_cm1=True):
-    placement = (request.args.get("amazonFeesPlacement") or "before_cm1").strip().lower()
+def _read_amazon_fees_placement(allow_after_cm1=True, *, args=None):
+    args = request.args if args is None else args
+    placement = (args.get("amazonFeesPlacement") or "before_cm1").strip().lower()
     if placement not in {"before_cm1", "in_net_sales"}:
         return None
     return placement
@@ -4252,17 +4254,20 @@ def _get_dealsvouchar_ads(row):
 
 @product_bp.route('/skutableprofit', methods=['GET'])
 def skutableprofit():
-    promotions_placement = _read_promotions_placement()
+    return _sku_profit_response(request.args, request.headers.get('Authorization'))
+
+
+def _sku_profit_response(args, auth_header, *, table_names=None):
+    promotions_placement = _read_promotions_placement(args=args)
     if promotions_placement is None:
         return jsonify({"error": "Invalid promotionsPlacement"}), 400
-    amazon_fees_placement = _read_amazon_fees_placement()
+    amazon_fees_placement = _read_amazon_fees_placement(args=args)
     if amazon_fees_placement is None:
         return jsonify({"error": "Invalid amazonFeesPlacement"}), 400
     allow_after_cm1 = (
-        request.args.get("allowAfterCm1", "").strip().lower() == "true"
+        args.get("allowAfterCm1", "").strip().lower() == "true"
     )
 
-    auth_header = request.headers.get('Authorization')
     if not auth_header or not auth_header.startswith('Bearer '):
         return jsonify({'error': 'Authorization token is missing or invalid'}), 401
 
@@ -4278,18 +4283,18 @@ def skutableprofit():
     try:
         engine = user_engine
 
-        country_param = request.args.get('country', '')
-        currency_param = (request.args.get('homeCurrency') or '').lower()
+        country_param = args.get('country', '')
+        currency_param = (args.get('homeCurrency') or '').lower()
 
         country = resolve_country(country_param, currency_param)
-        month = (request.args.get('month') or '').strip().lower()
-        year = (request.args.get('year') or '').strip()
+        month = (args.get('month') or '').strip().lower()
+        year = (args.get('year') or '').strip()
         convert_uk = country == "uk_usd"
         if convert_uk:
             country = "uk"
-        benchmark_only = (request.args.get('benchmarkOnly') or '').strip().lower() in {'1', 'true', 'yes'}
-        tacos_only = request.args.get("tacosOnly", "").lower() == "true"
-        recap_only = request.args.get("recapOnly", "").lower() == "true"
+        benchmark_only = (args.get('benchmarkOnly') or '').strip().lower() in {'1', 'true', 'yes'}
+        tacos_only = args.get("tacosOnly", "").lower() == "true"
+        recap_only = args.get("recapOnly", "").lower() == "true"
         read_only = tacos_only or recap_only
 
         if not country or not month or not year:
@@ -4310,8 +4315,7 @@ def skutableprofit():
             else f"skuwisemonthly_{user_id}_{country}_{month}{year}".lower()
         )
 
-        inspector = inspect(engine)
-        existing_tables = set(inspector.get_table_names(schema="public"))
+        existing_tables = table_names if table_names is not None else set(inspect(engine).get_table_names(schema="public"))
 
         # The frontend can request every month in the selected year.
         # Future or not-yet-generated monthly tables are valid "no data" cases,
@@ -4895,6 +4899,110 @@ def skutableprofit():
             'message': str(e)
         }), 500
     
+
+
+@product_bp.route('/sku-period-comparison', methods=['GET'])
+def sku_period_comparison():
+    """Compare identical SKUs using read-only monthly SKU profit calculations."""
+    from app.models.user_models import Member, User, UserPnlColumnLayout
+    from app.utils.sku_period_comparison import (
+        build_comparison, default_anchor, latest_completed_month, make_period, shift_month,
+    )
+
+    authorization = request.headers.get("Authorization", "")
+    if not authorization.startswith("Bearer "):
+        return jsonify({"error": "Authorization token is missing or invalid"}), 401
+    try:
+        payload, user_id, member_id = get_effective_user_id_from_token(authorization.split(" ", 1)[1])
+    except (jwt.InvalidTokenError, ValueError, TypeError):
+        return jsonify({"error": "Invalid or expired token"}), 401
+
+    country = (request.args.get("country") or "").strip().lower()
+    currencies = {"us": "USD", "uk": "GBP", "ca": "CAD", "de": "EUR", "in": "INR"}
+    if country not in {*currencies, "global"}:
+        return jsonify({"error": "Invalid country"}), 400
+
+    maximum = latest_completed_month()
+    default = default_anchor(request.args.get("month"), request.args.get("year"), maximum)
+    try:
+        period_a = make_period(request.args.get("type_a", "month"), request.args.get("anchor_a", default), maximum)
+        period_b = make_period(request.args.get("type_b", "month"), request.args.get("anchor_b", shift_month(default, -1)), maximum)
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+
+    try:
+        if payload.get("is_member") or member_id is not None:
+            member = Member.query.filter_by(id=member_id, owner_user_id=user_id, is_verified=True).one_or_none()
+            if member is None:
+                return jsonify({"error": "Member access denied"}), 403
+            access = member.country_access
+            if not isinstance(access, dict) or not access:
+                access = {str(c): member.modules for c in (member.countries or [])}
+            allowed = next((mods for c, mods in access.items() if str(c).strip().lower() == country), [])
+            if country == "global" or not isinstance(allowed, list) or "FINANCE_DASHBOARDS" not in allowed:
+                return jsonify({"error": "Financial Metrics access denied for this marketplace"}), 403
+
+        owner = User.query.filter_by(id=user_id).one_or_none()
+        if owner is None:
+            return jsonify({"error": "Account not found"}), 404
+        currency = currencies.get(country)
+        if country == "global":
+            currency = str(owner.homeCurrency or "USD").upper()
+            if currency not in {"USD", "GBP", "CAD", "INR"}:
+                currency = "USD"
+
+        # Read the same shared P&L placement preference; do not migrate/write layouts here.
+        canonical = UserPnlColumnLayout.query.filter_by(user_id=user_id, surface="shared", country=country).one_or_none()
+        if canonical is None:
+            legacy = UserPnlColumnLayout.query.filter(
+                UserPnlColumnLayout.user_id == user_id,
+                UserPnlColumnLayout.country == country,
+                UserPnlColumnLayout.surface.in_(["live_dashboard", "historic_pnl"]),
+            ).all()
+            canonical = max(legacy, key=lambda item: item.updated_at.timestamp() if item.updated_at else float("-inf"), default=None)
+        layout = canonical.layout if canonical and isinstance(canonical.layout, dict) else {}
+        promotions = (layout.get("promotions") or {}).get("stage", "in_net_sales")
+        fees = (layout.get("amazonFees") or {}).get("stage", "before_cm1")
+        if promotions not in _PROMOTIONS_PLACEMENTS:
+            promotions = "in_net_sales"
+        if fees not in {"before_cm1", "in_net_sales"}:
+            fees = "before_cm1"
+
+        # Load each distinct month once, with the same implementation used by /skutableprofit.
+        # benchmarkOnly skips historical comparison reads; recapOnly disables persistence.
+        months = sorted(set(period_a["months"] + period_b["months"]))
+        table_names = set(inspect(user_engine).get_table_names(schema="public"))
+        snapshot = {}
+        for key in months:
+            if key > maximum:
+                snapshot[key] = {"available": False, "rows": []}
+                continue
+            y, m = key.split("-")
+            args = {
+                "country": country, "month": MONTHS[int(m) - 1], "year": y,
+                "promotionsPlacement": promotions, "amazonFeesPlacement": fees,
+                "benchmarkOnly": "true", "recapOnly": "true",
+            }
+            if country == "global":
+                args["homeCurrency"] = currency.lower()
+            response, status = _sku_profit_response(args, authorization, table_names=table_names)
+            if status != 200:
+                return jsonify({"error": f"Unable to load SKU data for {key}"}), status
+            data = response.get_json()
+            rows = data.get("current_data")
+            if not isinstance(rows, list):
+                return jsonify({"error": f"Invalid SKU response for {key}"}), 502
+            snapshot[key] = {"available": data.get("available") is not False and bool(rows), "rows": rows}
+
+        return jsonify(build_comparison(
+            period_a, period_b, snapshot, request.args.get("sku"), country, currency, maximum,
+            promotions_placement=promotions,
+        )), 200
+    except Exception:
+        from flask import current_app
+        current_app.logger.exception("SKU period comparison failed")
+        return jsonify({"error": "Unable to calculate SKU period comparison"}), 500
+
 
 
 @product_bp.route('/get_table_data/<string:file_name>', methods=['GET'])

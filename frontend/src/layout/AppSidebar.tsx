@@ -516,6 +516,7 @@ const AppSidebar: React.FC = () => {
         redirectPath = `/pnl-dashboard/${ranged}/${firstAllowedCountry}/${month}/${year}`;
         break;
 
+
       case "live-business-insight":
         redirectPath = `/live-business-insight/${ranged}/${firstAllowedCountry}/${month}/${year}`;
         break;
@@ -927,6 +928,7 @@ const AppSidebar: React.FC = () => {
           newPath = `/pnl-dashboard/${ranged}/${newCountryName}/${month}/${year}`;
           break;
 
+
         case "live-business-insight":
           newPath = `/live-business-insight/${ranged}/${newCountryName}/${month}/${year}`;
           break;
@@ -1097,6 +1099,7 @@ const AppSidebar: React.FC = () => {
               month
             )}/${encodeURIComponent(year)}#skuwise-profit`,
         },
+
         {
           name: "Inventory Insights",
           path: ({ ranged, countryName, month, year }) =>
@@ -1121,10 +1124,10 @@ const AppSidebar: React.FC = () => {
         />
       ),
       subItems: [
-        // {
-        //   name: "AI Insights",
-        //   path: `/ai-insight/${currentParams.ranged}/${currentParams.countryName}/${currentParams.month}/${currentParams.year}`,
-        // },
+        {
+          name: "AI Insights",
+          path: `/ai-insight/${currentParams.ranged}/${currentParams.countryName}/${currentParams.month}/${currentParams.year}`,
+        },
         {
           name: "Inventory Forecast",
           path: ({ countryName, month, year }) =>

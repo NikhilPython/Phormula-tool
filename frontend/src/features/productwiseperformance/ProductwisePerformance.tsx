@@ -35,6 +35,7 @@ import ProductJourneyInlineGraph from "@/components/businessInsight/ProductJourn
 import type { ProductSearchProduct } from "@/components/products/ProductSearchDropdown";
 import PageBreadcrumb from "@/components/common/PageBreadCrumb";
 import SegmentedToggle from "@/components/ui/SegmentedToggle";
+import SKUCompare from "@/components/sku-compare/SKUCompare";
 
 type PeriodSkuMetricKey =
   | "units"
@@ -238,7 +239,8 @@ type SharedInsightData = {
 type SkuJourneySectionTab =
   | "overall"
   | "performanceJourney"
-  | "productJourney";
+  | "productJourney"
+  | "periodComparison";
 
 const SKU_JOURNEY_SECTION_OPTIONS: {
   value: SkuJourneySectionTab;
@@ -247,6 +249,7 @@ const SKU_JOURNEY_SECTION_OPTIONS: {
     { value: "overall", label: "Performance Summary" },
     { value: "performanceJourney", label: "Performance Journey" },
     { value: "productJourney", label: "Product Journey" },
+    { value: "periodComparison", label: "Period Comparison" },
   ];
 
 type ProductImageMeta = Pick<
@@ -1966,6 +1969,14 @@ const ProductwisePerformance: React.FC<ProductwisePerformanceProps> = ({
       cleanProductLabel(selectedCatalogItem?.skuKey) ||
       cleanProductLabel(selectedCatalogItem?.imageMeta?.sku) ||
       "-";
+    const comparisonSkuIdentity =
+      countryNameProp?.toLowerCase() === "global"
+        ? insightData.product_name
+          ? `product:${insightData.product_name}`
+          : ""
+        : displaySku !== "-"
+          ? `sku:${displaySku}`
+          : "";
 
     const activeCatalogKeys = [
       displaySku,
@@ -2334,6 +2345,19 @@ const ProductwisePerformance: React.FC<ProductwisePerformanceProps> = ({
                 <div className="text-xs text-charcoal-500 2xl:text-sm">-</div>
               )}
             </section>
+          )}
+
+          {activeJourneyTab === "periodComparison" && (
+            <SKUCompare
+              embedded
+              selectedSkuIdentity={comparisonSkuIdentity}
+              countryName={String(countryName || platformCountryName || "global")}
+              month={
+                selectedMonth ||
+                (selectedQuarter === "Q1" ? "Mar" : selectedQuarter === "Q2" ? "Jun" : selectedQuarter === "Q3" ? "Sep" : "Dec")
+              }
+              year={String(selectedYear || "NA")}
+            />
           )}
         </main>
       </div>
