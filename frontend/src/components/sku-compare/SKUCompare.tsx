@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { ArrowLeftRight } from "lucide-react";
 import DataTable, { type ColumnDef, type Row } from "@/components/ui/table/DataTable";
+import PeriodFiltersTable, { type PeriodRangeOption, type Range as FilterRange } from "@/components/filters/PeriodFiltersTable";
+import PageBreadcrumb from "@/components/common/PageBreadCrumb";
 
 type Period = { type: string; anchor: string; label: string; hint: string; coverage: string };
 type Filters = { type_a?: string; anchor_a?: string; type_b?: string; anchor_b?: string; sku?: string };
@@ -25,12 +27,11 @@ type ComparisonTableRow = Row & {
   isBreakdown?: boolean;
   canExpand?: boolean;
   expanded?: boolean;
-  sign?: { text: "(+)" | "(-)"; className: string } | null;
+  signText?: string;
+  signClassName?: string;
 };
 
-function getMetricSign(key: string, a: string, b: string, countryName: string) {
-  if (key.startsWith("cm1_")) key = "cm1";
-  if (key.startsWith("cm2_")) key = "cm2";
+function getMetricSign(key: string, countryName: string) {
   const positiveKeys = new Set(["units", "units_sold", "net_units_sold", "sales", "gross_sales", "net_sales", "net_credits", "misc_transaction"]);
   const negativeKeys = new Set(["returns", "refund_sales", "tax_and_credits", "promotions", "promotional_rebates", "promotions_pct", "cogs", "fees", "fees_pct", "selling_fees", "fba_fees", "net_taxes", "ads", "product_spend", "display_spend"]);
   if (positiveKeys.has(key) || (key === "other" && ["us", "global"].includes(countryName.toLowerCase()))) {
@@ -39,30 +40,74 @@ function getMetricSign(key: string, a: string, b: string, countryName: string) {
   if (negativeKeys.has(key) || key === "other") {
     return { text: "(-)" as const, className: "text-[#ff5c5c]" };
   }
-  if (["cm1", "cm2"].includes(key)) {
-    const values = [a, b]
-      .filter((value) => value !== "—")
-      .map((value) => Number(value.replace(/[^0-9.-]/g, "")))
-      .filter(Number.isFinite);
-    if (values.some((value) => value < 0)) return { text: "(-)" as const, className: "text-[#ff5c5c]" };
-    if (values.length) return { text: "(+)" as const, className: "text-green-700" };
-  }
   return null;
 }
+
+const PERIOD_FILTER_OPTIONS: PeriodRangeOption[] = [
+  { value: "month", label: "Monthly", range: "monthly" },
+  { value: "quarter", label: "Quarterly", range: "quarterly" },
+  { value: "year", label: "Yearly", range: "yearly" },
+  { value: "last6", label: "Last 6 Months", range: "last12months" },
+  { value: "last12", label: "Last 12 Months", range: "last12months" },
+  { value: "avg6", label: "Last 6 Months Avg.", range: "last12months" },
+  { value: "avg12", label: "Last 12 Months Avg.", range: "last12months" },
+];
+
+const MONTH_NAMES = [
+  "january", "february", "march", "april", "may", "june",
+  "july", "august", "september", "october", "november", "december",
+];
+
+const periodTypeToFilterRange = (type: string): FilterRange => {
+  if (type === "quarter") return "quarterly";
+  if (type === "year") return "yearly";
+  if (["last6", "last12", "avg6", "avg12"].includes(type)) return "last12months";
+  return "monthly";
+};
 
 function PeriodPicker({ label, period, types, max, disabled, onChange }: {
   label: string; period: Period; types: Comparison["period_types"]; max: string;
   disabled: boolean; onChange: (type: string, anchor: string) => void;
 }) {
+  const [anchorYear, anchorMonth] = period.anchor.split("-");
+  const numericMonth = Number(anchorMonth) || 1;
+  const selectedQuarter = `Q${Math.floor((numericMonth - 1) / 3) + 1}`;
+  const rangeOptions = PERIOD_FILTER_OPTIONS.filter((option) =>
+    types.some((type) => type.value === option.value)
+  );
+
   return (
     <div className="min-w-0 flex-1 rounded-xl border border-gray-200 p-4">
-      <label htmlFor={label + "-type"} className="mb-2 block text-xs font-semibold uppercase tracking-wide text-gray-500">{label}</label>
-      <div className="grid gap-2 sm:grid-cols-2">
-        <select id={label + "-type"} className={inputClass} value={period.type} disabled={disabled} onChange={(e) => onChange(e.target.value, period.anchor)}>
-          {types.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}
-        </select>
-        <input aria-label={label + " month or period anchor"} type="month" min="1901-01" max={max} className={inputClass} disabled={disabled} value={period.anchor} onChange={(e) => { if (e.target.value) onChange(period.type, e.target.value); }} />
-      </div>
+      <label className="mb-2 block text-xs font-semibold uppercase tracking-wide text-gray-500">{label}</label>
+      <PeriodFiltersTable
+        range={periodTypeToFilterRange(period.type)}
+        selectedMonth={MONTH_NAMES[numericMonth - 1] || MONTH_NAMES[0]}
+        selectedQuarter={selectedQuarter}
+        selectedYear={anchorYear}
+        yearOptions={[anchorYear]}
+        allowedRanges={["monthly", "quarterly", "yearly", "last12months"]}
+        rangeOptions={rangeOptions}
+        selectedRangeOption={period.type}
+        compact
+        disabled={disabled}
+        onRangeChange={() => undefined}
+        onRangeOptionChange={(nextType) => {
+          const nextAnchor = ["last6", "last12", "avg6", "avg12"].includes(nextType) ? max : period.anchor;
+          onChange(nextType, nextAnchor);
+        }}
+        onMonthChange={(monthName) => {
+          const month = MONTH_NAMES.indexOf(monthName.toLowerCase()) + 1;
+          if (month > 0) onChange("month", `${anchorYear}-${String(month).padStart(2, "0")}`);
+        }}
+        onQuarterChange={(quarter) => {
+          const month = (Number(quarter.replace("Q", "")) - 1) * 3 + 1;
+          onChange("quarter", `${anchorYear}-${String(month).padStart(2, "0")}`);
+        }}
+        onYearChange={(year) => {
+          const month = period.type === "year" ? 1 : period.type === "quarter" ? Math.floor((numericMonth - 1) / 3) * 3 + 1 : numericMonth;
+          onChange(period.type, `${year}-${String(month).padStart(2, "0")}`);
+        }}
+      />
       <p className="mt-2 text-xs text-gray-500">{period.hint} · {period.label}</p>
     </div>
   );
@@ -129,18 +174,21 @@ export default function SKUCompare({ countryName, month, year, embedded = false,
   const expandableMetrics = new Set(["units", "sales", "fees", "other", "cm1", "ads", "cm2"]);
   const tableRows: ComparisonTableRow[] = data
     ? data.rows.flatMap((row) => {
-        const canExpand = expandableMetrics.has(row.key) && Boolean(row.breakdown?.length);
-        const expanded = expandedRows.has(row.key);
-        const parent: ComparisonTableRow = {
-          id: row.key, metric: row.label, a: row.a, b: row.b, canExpand, expanded,
-          sign: getMetricSign(row.key, row.a, row.b, countryName),
-        };
-        if (!canExpand || !expanded) return [parent];
-        return [parent, ...(row.breakdown || []).map((detail) => ({
-          id: `${row.key}:${detail.key}`, metric: detail.label, a: detail.a, b: detail.b,
-          isBreakdown: true, sign: getMetricSign(detail.key, row.a, row.b, countryName),
-        }))];
-      })
+      const canExpand = expandableMetrics.has(row.key) && Boolean(row.breakdown?.length);
+      const expanded = expandedRows.has(row.key);
+      const parentSign = getMetricSign(row.key, countryName);
+      const parent: ComparisonTableRow = {
+        id: row.key, metric: row.label, a: row.a, b: row.b, canExpand, expanded,
+        signText: parentSign?.text, signClassName: parentSign?.className,
+      };
+      if (!canExpand || !expanded) return [parent];
+      return [parent, ...(row.breakdown || []).map((detail) => ({
+        id: `${row.key}:${detail.key}`, metric: detail.label, a: detail.a, b: detail.b,
+        isBreakdown: true,
+        signText: getMetricSign(detail.key, countryName)?.text,
+        signClassName: getMetricSign(detail.key, countryName)?.className,
+      }))];
+    })
     : [];
 
   const columns: ColumnDef<ComparisonTableRow>[] = [
@@ -152,7 +200,7 @@ export default function SKUCompare({ countryName, month, year, embedded = false,
       cellClassName: "!text-left",
       render: (row) => row.isBreakdown ? (
         <span className="pl-8 text-gray-600">
-          {row.metric} {row.sign && <strong className={`ml-1 ${row.sign.className}`}>{row.sign.text}</strong>}
+          {row.metric} {row.signText && <strong className={`ml-1 ${row.signClassName || ""}`}>{row.signText}</strong>}
         </span>
       ) : row.canExpand ? (
         <button
@@ -171,9 +219,13 @@ export default function SKUCompare({ countryName, month, year, embedded = false,
             {row.expanded ? "−" : "+"}
           </span>
           <span>
-            {row.metric} {row.sign && <strong className={`ml-1 ${row.sign.className}`}>{row.sign.text}</strong>}
+            {row.metric} {row.signText && <strong className={`ml-1 ${row.signClassName || ""}`}>{row.signText}</strong>}
           </span>
         </button>
+      ) : row.id === "cogs" && row.signText ? (
+        <span>
+          {row.metric} <strong className={`ml-1 ${row.signClassName || ""}`}>{row.signText}</strong>
+        </span>
       ) : row.metric,
     },
     {
@@ -200,12 +252,17 @@ export default function SKUCompare({ countryName, month, year, embedded = false,
       </div>}
       {preview ? <div className="rounded-xl bg-white p-6 text-sm text-gray-600">Connect your marketplace and upload financial data to compare SKUs.</div> : (
         <>
-          <div className="overflow-hidden rounded-xl border border-gray-200 bg-white">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 p-4">
-              <h2 className="font-semibold">Period Comparison</h2>
-              {data && <span className="text-sm text-gray-500">{data.currency}</span>}
+          <div className="overflow-hidden rounded-xl border-x border-gray-200 bg-white">
+            <div className="flex flex-wrap items-center justify-between gap-2 p-4">
+              <PageBreadcrumb
+                pageTitle="Product Journey"
+                variant="page"
+                align="left"
+                textSize="xl"
+                className="mb-2"
+              />
             </div>
-            {data && <div className="space-y-4 border-b border-gray-200 p-4 sm:p-5">
+            {data && <div className="space-y-4 p-4 sm:p-5">
               {!embedded && <div className="max-w-lg">
                 <label htmlFor="sku-compare-product" className="mb-2 block text-sm font-medium">{data.global_market ? "Product" : "SKU / Product"}</label>
                 <select id="sku-compare-product" className={inputClass} disabled={loading || !data.products.length} value={data.selected_sku} onChange={(e) => change({ sku: e.target.value })}>

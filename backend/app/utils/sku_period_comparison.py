@@ -51,25 +51,80 @@ def default_anchor(month, year, maximum):
 def make_period(kind, anchor, maximum):
     if kind not in PERIOD_TYPES:
         raise ValueError("Invalid period type")
-    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", anchor or "") or not "1901-01" <= anchor <= maximum:
+
+    if kind in {"last6", "last12", "avg6", "avg12"}:
+        anchor = maximum
+
+    if (
+        not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", anchor or "")
+        or not "1901-01" <= anchor <= maximum
+    ):
         raise ValueError("Select a valid completed month")
+
     year, month = map(int, anchor.split("-"))
+    max_year, max_month = map(int, maximum.split("-"))
+
     if kind == "quarter":
         start = (month - 1) // 3 * 3 + 1
-        months = [f"{year:04d}-{m:02d}" for m in range(start, start + 3)]
+        end = start + 2
+
+        # Exclude future months from the current incomplete quarter.
+        if year == max_year:
+            end = min(end, max_month)
+
+        months = [
+            f"{year:04d}-{m:02d}"
+            for m in range(start, end + 1)
+        ]
+
         label = f"Q{(month - 1) // 3 + 1} {year}"
         hint = "Calendar quarter containing selected month"
+
     elif kind == "year":
-        months = [f"{year:04d}-{m:02d}" for m in range(1, 13)]
+        # Include only completed months in the current year.
+        end = max_month if year == max_year else 12
+
+        months = [
+            f"{year:04d}-{m:02d}"
+            for m in range(1, end + 1)
+        ]
+
         label = str(year)
         hint = "Calendar year containing selected month"
-    else:
-        count = 6 if kind in {"last6", "avg6"} else 12 if kind in {"last12", "avg12"} else 1
-        months = [shift_month(anchor, i - count + 1) for i in range(count)]
-        label = short_month(anchor) if count == 1 else f"{'Avg. ' if kind.startswith('avg') else ''}{short_month(months[0])} – {short_month(months[-1])}"
-        hint = "Selected month" if count == 1 else "Ending in selected month"
-    return {"type": kind, "anchor": anchor, "label": label, "hint": hint, "months": months}
 
+    else:
+        count = (
+            6 if kind in {"last6", "avg6"}
+            else 12 if kind in {"last12", "avg12"}
+            else 1
+        )
+
+        months = [
+            shift_month(anchor, i - count + 1)
+            for i in range(count)
+        ]
+
+        label = (
+            short_month(anchor)
+            if count == 1
+            else f"{'Avg. ' if kind.startswith('avg') else ''}"
+                 f"{short_month(months[0])} – {short_month(months[-1])}"
+        )
+
+        hint = (
+            "Selected month" if count == 1
+            else "Latest completed months"
+            if kind in {"last6", "last12", "avg6", "avg12"}
+            else "Ending in selected month"
+        )
+
+    return {
+        "type": kind,
+        "anchor": anchor,
+        "label": label,
+        "hint": hint,
+        "months": months,
+    }
 
 def sku_identity(row, global_market):
     product = str(row.get("product_name") or "").strip()
@@ -210,36 +265,43 @@ def format_value(value, kind, metric, averaged):
         return "—"
     if metric not in _SIGNED:
         value = abs(value)
-    decimals = 2 if kind in {"decimal", "percent"} or averaged else 0
+    decimals = 2 if kind in {"decimal", "percent"} else 0
     # Match SKUtable's rounded amount display, preserve signed CM1/CM2/other.
-    if kind == "units" and not averaged:
-        value = Decimal(int(value))
-    else:
-        value = value.quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP)
+    value = value.quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP)
     if not value:
         value = abs(value)
     return f"{value:,.{decimals}f}" + ("%" if kind == "percent" else "")
 
 
 def period_has_sku_ads_metrics(period, snapshot, global_market):
-    """Match SKUtable's monthly rule for showing Ads, ACoS, and CM2."""
+    """Check whether a monthly period contains SKU Ads/ACoS/CM2 metrics."""
+
     if period.get("type") != "month":
         return False
+
     for month_key in period["months"]:
         if not snapshot.get(month_key, {}).get("available"):
             return False
+
         for row in snapshot[month_key].get("rows", []):
             if not sku_identity(row, global_market):
                 continue
+
             values = extract(row)
+
             ads = values.get("ads") or Decimal(0)
             acos = values.get("acos") or Decimal(0)
             cm1 = values.get("cm1") or Decimal(0)
             cm2 = values.get("cm2") or Decimal(0)
-            if ads != 0 or acos != 0 or abs(cm2 - cm1) > Decimal("0.01"):
-                return True
-    return False
 
+            if (
+                ads != 0
+                or acos != 0
+                or abs(cm2 - cm1) > Decimal("0.01")
+            ):
+                return True
+
+    return False
 
 def build_comparison(period_a, period_b, snapshot, selected_sku, country, currency, maximum, promotions_placement="in_net_sales"):
     global_market = country == "global"
