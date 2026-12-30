@@ -5,12 +5,38 @@ and preserves the last published snapshot until every required step succeeds.
 """
 import copy
 import json
+import logging
 import os
 from datetime import date, datetime, timezone
 from urllib.parse import urlencode
 
 import requests
 from sqlalchemy import text
+
+logger = logging.getLogger(__name__)
+
+
+def sync_dashboard_inventory_report(base, headers, endpoint, query, country, warnings):
+    """Inventory report failures must not block an otherwise valid sales refresh."""
+    label = "Aged" if endpoint.endswith("/aged") else "AWD"
+    try:
+        response = requests.get(base + endpoint, params=query, headers=headers, timeout=900)
+        # A failed Phormula authentication is not an optional Amazon report error.
+        if response.status_code == 401:
+            raise PermissionError(f"Inventory sync {endpoint}: HTTP 401")
+        value = response.json()
+        if response.ok and isinstance(value, dict) and value.get("success") is True:
+            return True
+        denied = response.status_code == 403 or (
+            isinstance(value, dict) and "403" in str(value.get("error", ""))
+        )
+        reason = ("Amazon denied access; check the Amazon connection and report permissions."
+                  if denied else f"The report could not be refreshed (HTTP {response.status_code}).")
+    except (requests.RequestException, ValueError):
+        reason = "The report could not be refreshed."
+    warnings.append(f"{country.upper()}: {label} inventory: {reason} Saved inventory will be used where available.")
+    logger.warning("Dashboard inventory report unavailable: %s %s", country, endpoint)
+    return False
 
 
 def fetch_dashboard_action_snapshot(base_url, headers, country, today, start_day, end_day):
@@ -145,35 +171,62 @@ def register_background_dashboard_refresh(celery_app, flask_app):
                 mtd = call("mtd_transactions", "GET", "/amazon_api/finances/mtd_transactions",
                     {"country":country,"marketplace_id":marketplace,"store_in_db":"true","format":"json"}, timeout=900)
                 update("inventory_current", "running")
+                month_name = today.strftime("%B").lower()
+                inventory_key = f"{country}:{month_name}:{year}:rolling-sales-v2-transit"
+                inventory_warnings = []
                 inventory_snapshot = {
-                    "inventoryInsightsRequestKey": f"{country}:{today.strftime('%B').lower()}:{year}",
+                    "inventoryInsightsRequestKey": inventory_key,
                     "inventoryInsightResponses": [],
                     "inventoryAgeSummaryResponses": [],
                     "inventoryInsightsData": None,
                     "inventoryInsightsError": None,
                     "inventoryUnavailableNotice": None,
+                    "inventorySyncWarnings": inventory_warnings,
                 }
+                aged_ok = sync_dashboard_inventory_report(base, headers, "/amazon_api/inventory/aged",
+                    {"marketplace_id": marketplace}, country, inventory_warnings)
+                if country == "us":  # Amazon AWD is not supported in UK.
+                    sync_dashboard_inventory_report(base, headers, "/amazon_api/inventory/awd",
+                        {"marketplace_id": marketplace, "store_in_db": "true"}, country, inventory_warnings)
+
+                # Rebuild the current inventory table from the newly synced data,
+                # but do not overwrite the saved table when the aged report failed.
+                if aged_ok:
+                    generated = requests.post(base + "/current_inventory", headers=headers,
+                        json={"country": country, "month": month_name, "year": year}, timeout=900)
+                    generated.raise_for_status()
+                    value = generated.json()
+                    if not isinstance(value, dict) or value.get("error") or value.get("success") is False:
+                        raise RuntimeError("Current inventory generation failed")
+                    inventory_warnings.extend(value.get("warnings") or [])
+                    if isinstance(value.get("skuwise_items"), list):
+                        inventory_snapshot["invRows"] = value["skuwise_items"]
+                        inventory_snapshot["inventoryAlerts"] = value.get("inventory_alerts") or {}
+
                 for endpoint, query in (
-                    ("/amazon_api/inventory/aged", {"marketplace_id": marketplace}),
-                    ("/amazon_api/inventory/awd", {"marketplace_id": marketplace, "store_in_db": "true"}),
-                    ("/inventory_current", {"country_key": country, "month_name": today.strftime("%B").lower(), "year": year}),
-                    ("/inventory_current_age_summary", {"country_key": country, "month_name": today.strftime("%B").lower(), "year": year}),
+                    ("/inventory_current", {"country_key": country, "month_name": month_name, "year": year, "sales_window": "last30days"}),
+                    ("/inventory_current_age_summary", {"country_key": country, "month_name": month_name, "year": year}),
                 ):
                     rr = requests.get(base + endpoint + "?" + urlencode(query), headers=headers, timeout=900)
-                    if not rr.ok:
-                        raise RuntimeError(f"Inventory sync {endpoint}: HTTP {rr.status_code}")
                     try:
                         value = rr.json()
                     except ValueError:
                         raise RuntimeError(f"Inventory sync {endpoint}: invalid JSON")
-                    if isinstance(value, dict) and (value.get("success") is False or value.get("error")):
-                        raise RuntimeError(f"Inventory sync {endpoint}: {value.get('error')}")
-                    if endpoint in ("/inventory_current", "/inventory_current_age_summary"):
-                        if not isinstance(value, dict) or value.get("success") is not True:
-                            raise RuntimeError(f"Inventory sync {endpoint}: invalid response")
-                        field = ("inventoryInsightResponses" if endpoint == "/inventory_current"
-                                 else "inventoryAgeSummaryResponses")
-                        inventory_snapshot[field] = [value]
+                    if rr.status_code == 404 and isinstance(value, dict) and value.get("success") is False and "tried_sources" in value:
+                        inventory_warnings.append(f"{country.upper()}: Saved inventory data is unavailable for {month_name.title()} {year} ({endpoint}).")
+                        if endpoint == "/inventory_current":
+                            inventory_snapshot["inventoryUnavailableNotice"] = {
+                                "key": inventory_key, "country": country.upper(), "month": month_name,
+                                "year": str(year), "message": value.get("message") or "Inventory data is unavailable",
+                                "triedSources": value.get("tried_sources") or [],
+                            }
+                        continue
+                    if not rr.ok or not isinstance(value, dict) or value.get("success") is not True or value.get("error"):
+                        raise RuntimeError(f"Inventory read {endpoint}: HTTP {rr.status_code}: "
+                                           f"{value.get('error') or value.get('message') if isinstance(value, dict) else 'invalid response'}")
+                    field = ("inventoryInsightResponses" if endpoint == "/inventory_current"
+                             else "inventoryAgeSummaryResponses")
+                    inventory_snapshot[field] = [value]
                 update("inventory_current", "completed")
                 # Stage 1: compute/publish useful sales and inventory figures BEFORE
                 # the long-running Amazon Ads reports. The run stays RUNNING.

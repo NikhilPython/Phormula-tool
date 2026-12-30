@@ -496,12 +496,12 @@ function markDone(key: string) {
   window.localStorage.setItem(key, "1");
 }
 
-/** ✅ NEW: hit /amazon_api/inventory/aged with NO params, once per country */
-async function syncInventoryAgedOnce(country: string) {
+/** Sync aged inventory once per country, using its seller marketplace. */
+async function syncInventoryAgedOnce(country: string, marketplaceId: string) {
   const key = lsKeyInventoryAged(country);
   if (wasDone(key)) return;
 
-  await apiJson(`/amazon_api/inventory/aged`, { method: "GET" });
+  await apiJson(`/amazon_api/inventory/aged?${new URLSearchParams({ marketplace_id: marketplaceId })}`, { method: "GET" });
 
   markDone(key);
 }
@@ -560,7 +560,7 @@ async function fetchProductInformation(params: {
 /**
  * Ensure we hit:
  * 1) /amazon_api/fees/sync_and_upload   (one-time per country)
- * 2) /amazon_api/inventory/aged         (one-time per country)   ✅ NEW (no params)
+ * 2) /amazon_api/inventory/aged         (one-time per country)
  * 3) /fetch_fees                       (one-time per country+year+month)
  */
 async function ensureFeesPrimedOnce(params: {
@@ -583,9 +583,8 @@ async function ensureFeesPrimedOnce(params: {
       }),
     });
 
-    // ✅ NEW: Immediately after fees sync/upload, call inventory aged with NO params
-    // (run-once per country; does not affect existing flow)
-    await syncInventoryAgedOnce(country);
+    // Run once for the same marketplace as the fees sync.
+    await syncInventoryAgedOnce(country, marketplaceId);
 
     markDone(uploadKey);
   }
@@ -2050,7 +2049,7 @@ const AmazonFinancialDashboard: React.FC<Props> = ({
             dashboardCountry,
             params.marketplaceId
           ),
-          () => syncInventoryAgedOnce(params.country)
+          () => syncInventoryAgedOnce(params.country, params.marketplaceId)
         );
 
         await runIfNotHit(
@@ -2340,7 +2339,7 @@ const AmazonFinancialDashboard: React.FC<Props> = ({
       setStep(6, "Inventory", 35, "Syncing aged inventory data...");
 
       await runEtaUnit("inventoryAged", async () => {
-        await syncInventoryAgedOnce(countryUsed);
+        await syncInventoryAgedOnce(countryUsed, marketplaceIdUsed);
 
         alreadyHitApiKeys.add(
           liveDataApiKey(
@@ -2782,7 +2781,7 @@ const AmazonFinancialDashboard: React.FC<Props> = ({
           "inventoryAged",
           async () => {
             await syncInventoryAgedOnce(
-              countryUsed
+              countryUsed, marketplaceIdUsed
             );
 
             alreadyHitApiKeys.add(

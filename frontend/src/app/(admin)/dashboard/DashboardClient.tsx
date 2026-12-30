@@ -45,7 +45,7 @@ import {
     exportGlobalAgeingRiskHeatmapExcel,
 } from "@/lib/excel/exportCurrentInventoryExcel";
 import * as XLSX from "xlsx-js-style";
-import { fetchCurrentInventoryData, InventoryRow } from "@/lib/inventory/fetchCurrentInventoryData";
+import { fetchCurrentInventoryData, normalizeCurrentInventoryResponse, InventoryRow } from "@/lib/inventory/fetchCurrentInventoryData";
 import Alert from "@/components/ui/alert/Alert";
 import DashboardStickyKpis from "./DashboardStickyKpis";
 import { buildSkuwiseTableColumns } from "./DashboardSkuwiseColumns";
@@ -5546,8 +5546,17 @@ export default function DashboardPage() {
         setBiDailySeries(last30 ? last30.payload.daily_series ?? null : mtd.dailySeries ?? mtd.payload?.daily_series ?? null);
         setBiAlignedTotals(last30 ? last30.totals : mtd.totals);
 
-        setInvRows(parsed?.invRows ?? []);
-        setInventoryAlerts(parsed?.inventoryAlerts ?? {});
+        if (parsed?.source === "celery_refresh_dashboard_background" && liveDashboardCountry !== "global") {
+            const inventory = normalizeCurrentInventoryResponse({
+                skuwise_items: parsed?.invRows ?? [],
+                inventory_alerts: parsed?.inventoryAlerts ?? {},
+            }, liveDashboardCountry);
+            setInvRows(inventory.rows);
+            setInventoryAlerts(inventory.alerts);
+        } else {
+            setInvRows(parsed?.invRows ?? []);
+            setInventoryAlerts(parsed?.inventoryAlerts ?? {});
+        }
         setInventorySyncWarnings(Array.isArray(parsed?.inventorySyncWarnings) ? parsed.inventorySyncWarnings : []);
         const inventoryMatches = parsed?.inventoryInsightsRequestKey === inventoryInsightsRequestKey;
         const inventoryResponses = inventoryMatches ? parsed?.inventoryInsightResponses ?? [] : [];
@@ -5621,7 +5630,7 @@ export default function DashboardPage() {
         setBiLoading(false);
         setSummaryLoading(false);
         setBiError(null);
-    }, [actionItemsCacheKey, inventoryInsightsRequestKey, normalizeRefreshTimestamp, inventoryCountry,
+    }, [actionItemsCacheKey, inventoryInsightsRequestKey, normalizeRefreshTimestamp, inventoryCountry, liveDashboardCountry,
         profileHomeCurrency, selectedGlobalInventoryCountry, biCountryName, rollingAsOfISO]);
 
 

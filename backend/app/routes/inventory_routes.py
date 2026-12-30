@@ -10,9 +10,9 @@ from sqlalchemy.dialects.postgresql import insert, insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 from app import db
 from sqlalchemy import delete, text
-from app.models.user_models import Inventory, CountryProfile, MonthwiseInventory , InventoryAged, InventoryAWD, InventoryAgedHistory
+from app.models.user_models import Inventory, CountryProfile, MonthwiseInventory , InventoryAged, InventoryAWD, InventoryAgedHistory, amazon_user
 from app.utils.token_utils import get_effective_user_id_from_token
-from app.utils.amazon_utils import amazon_client, _apply_region_and_marketplace_from_request
+from app.utils.amazon_utils import AmazonSPAPIClient, amazon_client, _apply_region_and_marketplace_from_request
 from app.utils.live_bi_utils import generate_inventory_alerts_for_all_skus
 from config import Config
 from contextlib import contextmanager
@@ -252,14 +252,18 @@ def backfill_inventory_product_names(mp: str) -> int:
 
 # ---------------------------- Inventory health report ------------------------
 
-def _request_inventory_age_report(mp: str, retry_count: int = 0) -> Optional[str]:
+class InventoryReportPermissionError(RuntimeError):
+    pass
+
+
+def _request_inventory_age_report(mp: str, retry_count: int = 0, *, client=amazon_client) -> Optional[str]:
     body = {
         "reportType": "GET_FBA_INVENTORY_PLANNING_DATA",
         "marketplaceIds": [mp],
     }
 
     try:
-        res = amazon_client.make_api_call(
+        res = client.make_api_call(
             "/reports/2021-06-30/reports",
             "POST",
             {},
@@ -270,12 +274,14 @@ def _request_inventory_age_report(mp: str, retry_count: int = 0) -> Optional[str
             raise RuntimeError("Empty response from SP-API")
 
         if "error" in res:
-            error = res.get("error", {})
-            msg = str(error)
+            status = res.get("status_code")
+            msg = str(res.get("error", "")) + " " + str(res.get("amzn_error_type") or "")
+            upstream_details = str(res.get("response_json") or res.get("response_text") or "")
+            detail = f"{status or ''} {msg} {upstream_details}"
 
             # 🚨 1. HARD STOP ON 403
-            if "403" in msg or "Unauthorized" in msg or "forbidden" in msg.lower():
-                raise RuntimeError(
+            if status in (401, 403) or "403" in detail or "unauthorized" in detail.lower() or "forbidden" in detail.lower():
+                raise InventoryReportPermissionError(
                     "SP-API 403 Unauthorized. Fix Seller Central permissions. DO NOT RETRY."
                 )
 
@@ -285,14 +291,14 @@ def _request_inventory_age_report(mp: str, retry_count: int = 0) -> Optional[str
                 "500", "502", "503", "504"
             ]
 
-            if any(t in msg for t in transient):
+            if any(t in detail for t in transient):
                 if retry_count < 2:
                     wait = 2 ** retry_count
                     time.sleep(wait)
-                    return _request_inventory_age_report(mp, retry_count + 1)
+                    return _request_inventory_age_report(mp, retry_count + 1, client=client)
 
             # ❌ OTHER ERRORS → NO RETRY
-            raise RuntimeError(msg)
+            raise RuntimeError(f"Amazon inventory report request failed ({status or msg.strip()})")
 
         payload = res.get("payload") or res
         report_id = payload.get("reportId")
@@ -305,7 +311,7 @@ def _request_inventory_age_report(mp: str, retry_count: int = 0) -> Optional[str
     except Exception as e:
         raise
 
-def _wait_for_report(report_id: str, timeout_sec: int = 600, poll_interval: int = 20) -> Optional[str]:
+def _wait_for_report(report_id: str, timeout_sec: int = 600, poll_interval: int = 20, *, client=amazon_client) -> Optional[str]:
     """
     Poll report until DONE, return reportDocumentId.
     Enhanced with better error handling and logging.
@@ -315,7 +321,7 @@ def _wait_for_report(report_id: str, timeout_sec: int = 600, poll_interval: int 
 
     while time.time() < deadline:
         attempts += 1
-        res = amazon_client.make_api_call(
+        res = client.make_api_call(
             f"/reports/2021-06-30/reports/{report_id}",
             "GET",
             {},
@@ -346,13 +352,13 @@ def _wait_for_report(report_id: str, timeout_sec: int = 600, poll_interval: int 
     return None
 
 
-def _download_report_document(report_document_id: str) -> Optional[bytes]:
+def _download_report_document(report_document_id: str, *, client=amazon_client) -> Optional[bytes]:
     """
     Download the report document and return raw bytes (after de-compression if needed).
     Enhanced with better error handling.
     """
     try:
-        meta = amazon_client.make_api_call(
+        meta = client.make_api_call(
             f"/reports/2021-06-30/documents/{report_document_id}",
             "GET",
             {},
@@ -957,6 +963,16 @@ MARKETPLACE_TO_LEDGER_LOCATION = {
 def _ledger_location_for_marketplace(mp: str | None) -> str | None:
     return MARKETPLACE_TO_LEDGER_LOCATION.get((mp or "").strip())
 
+def _inventory_seller_client(user_id, client):
+    """Bind a request-local Amazon client to this user's selected marketplace."""
+    connection = amazon_user.query.filter_by(
+        user_id=user_id, marketplace_id=client.marketplace_id,
+    ).first()
+    if not connection or not connection.refresh_token:
+        return False
+    client.set_refresh_token(connection.refresh_token)
+    return True
+
 @inventory_bp.route("/amazon_api/inventory/aged", methods=["GET"])
 def sync_inventory_aged():
     """
@@ -989,32 +1005,34 @@ def sync_inventory_aged():
         return jsonify({"error": "Unauthorized"}), 401
 
     # ---------------- MARKETPLACE ----------------
-    _apply_region_and_marketplace_from_request()
-
-    if amazon_client.marketplace_id not in amazon_client.ALLOWED_MARKETPLACES:
+    client = AmazonSPAPIClient()
+    _apply_region_and_marketplace_from_request(client)
+    mp = request.args.get("marketplace_id", client.marketplace_id)
+    if mp not in client.ALLOWED_MARKETPLACES or mp != client.marketplace_id:
         return jsonify({"success": False, "error": "Unsupported marketplace"}), 400
-
-    mp = request.args.get("marketplace_id", amazon_client.marketplace_id)
-
+    if not _inventory_seller_client(user_id, client):
+        return jsonify({"success": False, "error": "Amazon account not connected for this region"}), 400
 
     # ---------------- REQUEST REPORT ----------------
     try:
-        report_id = _request_inventory_age_report(mp)
-    except RuntimeError as e:
+        report_id = _request_inventory_age_report(mp, client=client)
+    except InventoryReportPermissionError as e:
         return jsonify({
             "success": False,
             "error": str(e),
             "action": "Reauthorize Amazon permissions OR disable aged inventory sync"
         }), 403
+    except RuntimeError as e:
+        return jsonify({"success": False, "error": str(e)}), 502
 
-    doc_id = _wait_for_report(report_id)
+    doc_id = _wait_for_report(report_id, client=client)
     if not doc_id:
         return jsonify({
             "success": False,
             "error": "Inventory health report did not complete",
         }), 502
 
-    content = _download_report_document(doc_id)
+    content = _download_report_document(doc_id, client=client)
     if not content:
         return jsonify({
             "success": False,
@@ -1083,7 +1101,6 @@ def sync_inventory_aged():
             )
         )
 
-        db.session.commit()
     except Exception as e:
         db.session.rollback()
         return jsonify({
@@ -1093,7 +1110,8 @@ def sync_inventory_aged():
 
     # ---------------- ATTACH PRODUCT NAMES ----------------
     try:
-        _attach_sku_product_names(objs, user_id)
+        with db.session.begin_nested():
+            _attach_sku_product_names(objs, user_id)
     except Exception as e:
         pass
 
@@ -1101,7 +1119,9 @@ def sync_inventory_aged():
     try:
         if objs:
             db.session.bulk_save_objects(objs)
-            db.session.commit()
+        # Replace the previous snapshot atomically; a failed insert must leave
+        # the saved inventory available for the dashboard fallback.
+        db.session.commit()
         saved = len(objs)
     except Exception as e:
         db.session.rollback()
@@ -4536,7 +4556,7 @@ def _normalize_awd_inventory_item(item: dict) -> dict | None:
     }
 
 
-def _fetch_awd_inventory_rows_from_amazon(mp: str, sku: str | None = None) -> list[dict]:
+def _fetch_awd_inventory_rows_from_amazon(mp: str, sku: str | None = None, *, client=amazon_client) -> list[dict]:
     """
     Fetch AWD inventory from:
       GET /awd/2024-05-09/inventory
@@ -4562,7 +4582,7 @@ def _fetch_awd_inventory_rows_from_amazon(mp: str, sku: str | None = None) -> li
         params["sku"] = sku
 
     while True:
-        res = amazon_client.make_api_call(
+        res = client.make_api_call(
             "/awd/2024-05-09/inventory",
             "GET",
             params,
@@ -4717,15 +4737,15 @@ def sync_inventory_awd_from_amazon():
         return jsonify({"error": "Unauthorized"}), 401
 
     # ---------------- MARKETPLACE ----------------
-    _apply_region_and_marketplace_from_request()
-
-    if amazon_client.marketplace_id not in amazon_client.ALLOWED_MARKETPLACES:
+    client = AmazonSPAPIClient()
+    _apply_region_and_marketplace_from_request(client)
+    mp = request.args.get("marketplace_id", client.marketplace_id)
+    if mp not in client.ALLOWED_MARKETPLACES or mp != client.marketplace_id:
         return jsonify({
             "success": False,
             "error": "Unsupported marketplace",
         }), 400
 
-    mp = request.args.get("marketplace_id", amazon_client.marketplace_id)
     sku = request.args.get("sku")
     store_in_db = request.args.get("store_in_db", "true").lower() != "false"
 
@@ -4747,10 +4767,14 @@ def sync_inventory_awd_from_amazon():
         }), 200
 
 
+    if not _inventory_seller_client(user_id, client):
+        return jsonify({"success": False, "error": "Amazon account not connected for this region"}), 400
+
     try:
         rows = _fetch_awd_inventory_rows_from_amazon(
             mp=mp,
             sku=sku,
+            client=client,
         )
 
         saved = 0
