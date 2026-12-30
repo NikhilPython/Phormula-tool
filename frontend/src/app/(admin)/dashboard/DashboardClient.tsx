@@ -5062,16 +5062,35 @@ export default function DashboardPage() {
         ]
     );
 
-    const switchComparisonPeriod = useCallback((period: ComparisonPeriod) => {
+    const switchComparisonPeriod = useCallback(async (period: ComparisonPeriod) => {
         if (period === comparisonPeriod) return;
         if (shouldShowDummyUi) {
             setComparisonPeriod(period);
             return;
         }
 
-        const cached = period === "last30"
+        let cached = period === "last30"
             ? last30PayloadCacheRef.current
             : mtdPayloadCacheRef.current;
+        if (period === "last30" && ["uk", "us", "global"].includes(biCountryName.toLowerCase()) &&
+            cached?.payload?.last30_totals?.refund_units_version !== 3) {
+            const scope = currentRefreshScopeRef.current;
+            const revision = snapshotRevisionRef.current;
+            setLast30Loading(true);
+            try {
+                const payload = await fetchLast30Payload();
+                if (currentRefreshScopeRef.current !== scope || snapshotRevisionRef.current !== revision) return;
+                cached = { payload, totals: payload.aligned_totals };
+                last30PayloadCacheRef.current = cached;
+            } catch (error) {
+                if (currentRefreshScopeRef.current === scope) {
+                    setBiError(error instanceof Error ? error.message : "Unable to load the corrected Last 30 days comparison");
+                }
+                return;
+            } finally {
+                setLast30Loading(false);
+            }
+        }
         if (!cached && period === "last30") return;
 
         if (comparisonPeriod === "mtd" && (liveBiPayload || biDailySeries || biAlignedTotals)) {
@@ -5090,7 +5109,7 @@ export default function DashboardPage() {
         setBiPeriods(mtd?.periods ?? cached?.payload?.periods ?? null);
         setBiError(null);
         setComparisonPeriod(period);
-    }, [comparisonPeriod, shouldShowDummyUi, liveBiPayload, biAlignedTotals, biDailySeries, biPeriods]);
+    }, [comparisonPeriod, shouldShowDummyUi, liveBiPayload, biAlignedTotals, biDailySeries, biPeriods, biCountryName, fetchLast30Payload]);
 
     // One tracked manual refresh per dashboard cache key. The old cache remains
     // published until all required steps finish and the final snapshot is saved.

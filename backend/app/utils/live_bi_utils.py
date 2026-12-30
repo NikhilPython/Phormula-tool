@@ -1783,11 +1783,15 @@ def fetch_previous_period_data(user_id, country, prev_start: date, prev_end: dat
     daily_series = sorted(daily_series, key=lambda x: x["date"])
     if include_dashboard_totals:
         # Import at call time: amazon_utils also imports the historical SKU helper.
-        from app.utils.amazon_utils import previous_period_metrics_from_df
+        from app.utils.amazon_utils import previous_period_metrics_from_df, apply_complete_month_cm2
 
         _, dashboard_totals, _ = previous_period_metrics_from_df(
             df, country_key, sku_metrics=sku_metrics, include_daily=False
         )
+        apply_complete_month_cm2(user_id, country_key, prev_start, prev_end, dashboard_totals)
+        for row in daily_series:
+            if "net_quantity" in row:
+                row["quantity"] = row["net_quantity"]
         for field in ("net_taxes", "net_credits", "other_transactions"):
             dashboard_totals[field] = round(
                 float(pd.to_numeric(
@@ -1846,9 +1850,11 @@ def combine_period_sku_metrics(*row_groups):
         ).fillna(0.0)
         combined["quantity"] = shipment_quantity
         combined["net_quantity"] = shipment_quantity - refund_quantity
+        combined["return_quantity"] = refund_quantity
+        combined["total_quantity"] = combined["net_quantity"]
 
     quantity = pd.to_numeric(
-        combined["quantity"] if "quantity" in combined else pd.Series(0.0, index=combined.index),
+        combined["total_quantity"] if "total_quantity" in combined else combined.get("quantity", pd.Series(0.0, index=combined.index)),
         errors="coerce",
     )
     net_sales = pd.to_numeric(
@@ -2025,6 +2031,11 @@ def fetch_current_mtd_data(
     )
 
     unit_type = df["type"].str.strip().str.casefold()
+    if include_dashboard_totals and str(country or "").strip().lower() in {"uk", "us"}:
+        # Rolling sales use the same raw transaction definition as historic P&L.
+        # A stored gross_sales value may already include a negative refund.
+        return_mask = unit_type.eq("refund")
+        df["gross_sales"] = df["product_sales"].where(~return_mask, 0.0)
     units = df["quantity"].abs()
     has_sku = df["sku"].notna()
 
@@ -2348,10 +2359,11 @@ def fetch_last_30_days_current_data(
     combined_data = combine_period_sku_metrics(historic_data, live_data)
     combined_daily = sorted(historic_daily + live_daily, key=lambda row: row["date"])
     for row in combined_daily:
-        if "shipment_quantity" in row:
-            row["quantity"] = row["shipment_quantity"]
+        if "net_quantity" in row:
+            row["quantity"] = row["net_quantity"]
     if include_dashboard_totals:
         additive_fields = (
+            "quantity", "return_quantity", "gross_sales", "refund_sales", "promotional_rebates", "profit",
             "storage_fee", "shipping_charges", "platform_management_fees",
             "fba_disposal", "other_adjustment", "misc_transaction", "lost_total",
             "platform_fee", "platform_fee_inventory_storage", "platformfeenew",
@@ -2375,10 +2387,11 @@ def fetch_last_30_days_current_data(
             - totals["advertising_fees"]
             - totals["platform_fee"]
         )
-        totals["net_sales"] = (
-            float(historic_totals.get("net_sales", 0) or 0)
-            + float(live_totals.get("net_sales", 0) or 0)
-        )
+        totals["net_sales"] = totals["gross_sales"] - totals["refund_sales"] - abs(totals["promotional_rebates"])
+        totals["total_quantity"] = totals["quantity"] - totals["return_quantity"]
+        totals["asp"] = totals["net_sales"] / totals["total_quantity"] if totals["total_quantity"] else 0.0
+        totals["promotional_rebates_percentage"] = totals["promotional_rebates"] / totals["net_sales"] * 100 if totals["net_sales"] else 0.0
+        totals["refund_units_version"] = 3
         return combined_data, combined_daily, totals
     return combined_data, combined_daily
 

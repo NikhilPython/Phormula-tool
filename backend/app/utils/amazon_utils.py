@@ -3462,7 +3462,7 @@ def fetch_previous_period_data(user_id, country, prev_start: date, prev_end: dat
                 "total_quantity": 0.0,
                 "gross_sales": 0.0,
                 "refund_sales": 0.0,
-                "refund_units_version": 2,
+                "refund_units_version": 3,
                 "net_sales": 0.0,
                 "profit": 0.0,
                 "asp": 0.0,
@@ -3493,7 +3493,41 @@ def fetch_previous_period_data(user_id, country, prev_start: date, prev_end: dat
                 conn, df, user_id, country, calendar.month_name[prev_start.month].lower(), prev_start.year
             )
 
-    return previous_period_metrics_from_df(df, country)
+    sku_metrics, totals, daily = previous_period_metrics_from_df(df, country)
+    apply_complete_month_cm2(user_id, country, prev_start, prev_end, totals)
+    return sku_metrics, totals, daily
+
+
+def apply_complete_month_cm2(user_id, country, start, end, totals):
+    """Use the persisted P&L CM2 only when the window covers the entire recorded month."""
+    if country not in {"uk", "us"} or start.day != 1 or (start.year, start.month) != (end.year, end.month):
+        return
+    table = f"skuwisemonthly_{int(user_id)}_{country}_{calendar.month_name[start.month].lower()}{start.year}"
+    raw_table = _safe_sql_identifier_table(construct_prev_table_name(user_id=user_id, country=country, month=start.month, year=start.year))
+    try:
+        with engine_hist.connect() as conn:
+            if end.day < calendar.monthrange(start.year, start.month)[1]:
+                later = conn.execute(text(f"""SELECT EXISTS (SELECT 1 FROM {raw_table}
+                    WHERE NULLIF(NULLIF(date_time, '0'), '')::timestamp >= :end_exclusive)"""),
+                    {"end_exclusive": datetime.combine(end + timedelta(days=1), datetime.min.time())}).scalar()
+                if later:
+                    return
+            if not conn.execute(text("SELECT to_regclass(:name)"), {"name": f"public.{table}"}).scalar():
+                return
+            row = conn.execute(text(f'''SELECT * FROM public."{table}"
+                WHERE UPPER(TRIM(sku::text)) IN ('TOTAL', 'GRAND_TOTAL')
+                   OR LOWER(TRIM(product_name::text)) IN ('total', 'grand total') LIMIT 1''')).mappings().first()
+        if not row or row.get("total_cm2_profit") is None:
+            return
+        # A stale or differently filtered monthly report must not override the window.
+        if abs(float(row["net_sales"]) - float(totals["net_sales"])) > 0.02 or float(row["total_quantity"]) != float(totals["total_quantity"]):
+            return
+        cm2 = float(row["total_cm2_profit"])
+        totals.update(cm2_profit=cm2, total_cm2_profit=cm2, monthly_cm2_authoritative=True,
+                      profit_percentage=cm2 / totals["net_sales"] * 100 if totals["net_sales"] else 0.0)
+    except Exception:
+        # Raw-period calculation remains available when a historical report is absent.
+        return
 
 
 def previous_period_metrics_from_df(df: pd.DataFrame, country: str, *, sku_metrics=None, include_daily=True):
@@ -3652,7 +3686,20 @@ def previous_period_metrics_from_df(df: pd.DataFrame, country: str, *, sku_metri
         "platform_fee_new",
     )
 
-    cm2_profit = float(profit_total) - advertising_fee_total - platform_fee_total
+    if str(country).lower() == "us":
+        # Same account-level cost blocks as the historical P&L, not a generic
+        # platform-fee bucket that omits shipping/storage or repeats other fees.
+        cm2_profit = (float(profit_total) - abs(advertising_fee_total)
+                      - abs(component_total("shipping_charges", "shipping_charges"))
+                      - abs(component_total("storage_fee", "storage_fee"))
+                      + abs(lost_total) - abs(component_total("fba_disposal", "fba_disposal"))
+                      - abs(component_total("platform_management_fees", "platform_management_fees"))
+                      + component_total("other_adjustment", "other_adjustment"))
+    else:
+        signed_platform = (-abs(component_total("storage_fee", "storage_fee"))
+                           - abs(component_total("fba_disposal", "fba_disposal"))
+                           + abs(lost_total) + abs(misc_transaction_total) - abs(subscription_fee_total))
+        cm2_profit = float(profit_total) - abs(advertising_fee_total) + signed_platform
     profit_percentage = (cm2_profit / net_sales_total * 100) if net_sales_total else 0.0
 
     previous_net_reimbursement = compute_net_reimbursement_from_df(df)
@@ -3674,7 +3721,7 @@ def previous_period_metrics_from_df(df: pd.DataFrame, country: str, *, sku_metri
         "total_quantity": round(total_quantity, 2),
         "gross_sales": round(gross_sales_total, 2),
         "refund_sales": round(refund_sales_total, 2),
-        "refund_units_version": 2,
+        "refund_units_version": 3,
         "net_sales": round(net_sales_total, 2),
         "profit": round(profit_total, 2),
         "asp": round(asp, 2),
@@ -3687,6 +3734,7 @@ def previous_period_metrics_from_df(df: pd.DataFrame, country: str, *, sku_metri
         "platform_fee_new": round(subscription_fee_total, 2),
         "advertising_fees": round(advertising_fee_total, 2),
         "cm2_profit": round(cm2_profit, 2),
+        "total_cm2_profit": round(cm2_profit, 2),
         "profit_percentage": round(profit_percentage, 2),
         "promotional_rebates": round(promotional_rebates_total, 2),
         "promotional_rebates_percentage": round(promotional_rebates_percentage, 2),

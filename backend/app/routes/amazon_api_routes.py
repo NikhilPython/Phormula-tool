@@ -344,7 +344,7 @@ def _repair_cached_previous_period(payload, user_id, country):
         return payload
     old_totals = previous["totals"]
     # New finance responses expose refund_sales, including genuine zeroes.
-    if "refund_sales" in old_totals and old_totals.get("refund_units_version") == 2:
+    if "refund_sales" in old_totals and old_totals.get("refund_units_version") == 3:
         return payload
 
     try:
@@ -372,7 +372,8 @@ def _repair_cached_previous_period(payload, user_id, country):
         key: corrected[key] for key in (
             "quantity", "return_quantity", "total_quantity", "gross_sales",
             "refund_sales", "net_sales", "asp", "promotional_rebates",
-            "promotional_rebates_percentage", "refund_units_version",
+            "promotional_rebates_percentage", "refund_units_version", "cm2_profit", "total_cm2_profit",
+            "monthly_cm2_authoritative",
         ) if key in corrected
     }}
     net_sales = _dashboard_number(repaired.get("net_sales"))
@@ -419,8 +420,8 @@ def _repair_cached_global_previous_period(payload, user_id):
     previous = payload.get("previousSkuwiseGlobalData")
     if not isinstance(previous, dict):
         return payload
-    if (data.get("previous_refund_units_version") == 2 and
-        (previous.get("dashboard_totals_global") or {}).get("refund_units_version") == 2):
+    if (data.get("previous_refund_units_version") == 3 and
+        (previous.get("dashboard_totals_global") or {}).get("refund_units_version") == 3):
         return payload
     try:
         from datetime import timedelta

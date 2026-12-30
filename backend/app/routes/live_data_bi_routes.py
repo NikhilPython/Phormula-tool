@@ -201,13 +201,15 @@ def remove_total_rows(items):
 
 
 def _has_period_units(row):
-    value = row.get("quantity")
-    if value is None:
-        value = row.get("total_quantity", row.get("net_quantity", 0))
-    try:
-        return float(value or 0) != 0
-    except (TypeError, ValueError):
-        return False
+    # Refund-only SKUs can have zero shipments but still affect the rolling P&L.
+    for field in ("quantity", "shipment_quantity", "return_quantity", "refund_quantity",
+                  "total_quantity", "net_quantity", "refund_sales"):
+        try:
+            if float(row.get(field) or 0) != 0:
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
 
 
 def _filter_zero_unit_sku_rows(rows):
@@ -226,7 +228,10 @@ def _combine_global_last30_totals(us_totals, uk_totals, uk_to_usd_rate):
         "reimbursement_vs_cm2_margins",
         "reimbursement_vs_sales",
         "total_cm2_margins",
+        "asp", "profit_percentage", "promotional_rebates_percentage",
+        "refund_units_version", "monthly_cm2_authoritative",
     }
+    unit_fields = {"quantity", "shipment_quantity", "return_quantity", "refund_quantity", "total_quantity", "net_quantity"}
 
     def number(value):
         try:
@@ -240,7 +245,7 @@ def _combine_global_last30_totals(us_totals, uk_totals, uk_to_usd_rate):
             continue
         combined[key] = (
             number((us_totals or {}).get(key))
-            + number((uk_totals or {}).get(key)) * float(uk_to_usd_rate)
+            + number((uk_totals or {}).get(key)) * (1.0 if key in unit_fields else float(uk_to_usd_rate))
         )
 
     net_reimbursement = number(
@@ -253,6 +258,10 @@ def _combine_global_last30_totals(us_totals, uk_totals, uk_to_usd_rate):
     combined["current_net_reimbursement"] = net_reimbursement
 
     net_sales = number(combined.get("net_sales"))
+    combined["total_quantity"] = number(combined.get("quantity")) - number(combined.get("return_quantity"))
+    combined["asp"] = net_sales / combined["total_quantity"] if combined["total_quantity"] else 0.0
+    combined["promotional_rebates_percentage"] = number(combined.get("promotional_rebates")) / net_sales * 100 if net_sales else 0.0
+    combined["refund_units_version"] = 3
     total_cm2_profit = number(combined.get("total_cm2_profit"))
     combined["total_cm2_margins"] = (
         total_cm2_profit / net_sales * 100 if net_sales else 0.0
@@ -449,11 +458,15 @@ def _apply_last30_account_totals(rows, totals):
                   in {"TOTAL", "GRAND_TOTAL"}), None)
     if total is None:
         return
-    # Quantities and per-unit values belong to the period's product rows.
+    # Account totals use the same refund-adjusted transaction window as the cards.
     total.update({key: value for key, value in totals.items()
                   if key not in {"quantity", "total_quantity", "net_quantity",
                                  "return_quantity", "refund_quantity", "asp"}
                   and not key.endswith("_per_unit")})
+    if all(key in totals for key in ("quantity", "return_quantity", "total_quantity")):
+        total.update(quantity=totals["quantity"], shipment_quantity=totals["quantity"],
+                     return_quantity=totals["return_quantity"], refund_quantity=totals["return_quantity"],
+                     total_quantity=totals["total_quantity"], net_quantity=totals["total_quantity"])
     for target, source in (
         ("ads_spend", "advertising_fees"),
         ("total_ads", "advertising_total"),
@@ -467,6 +480,7 @@ def _apply_last30_account_totals(rows, totals):
     quantity = float(total.get("total_quantity", total.get("quantity", 0)) or 0)
     total["asp"] = net_sales / quantity if quantity else 0.0
     total["net_sales_per_unit"] = total["asp"]
+    total["gross_sales_per_unit"] = float(total.get("gross_sales", 0) or 0) / quantity if quantity else 0.0
     set_amazon_fee_percentage(total)
     total["total_cm2_margins"] = (
         float(total.get("total_cm2_profit", 0) or 0) / net_sales * 100
@@ -476,6 +490,46 @@ def _apply_last30_account_totals(rows, totals):
         float(total.get("total_ads", 0) or 0) / net_sales * 100
         if net_sales else 0.0
     )
+
+
+def _align_last30_card_totals(payload):
+    """Keep rolling charts, cards and the P&L total on the same finance totals."""
+    aligned = payload.get("aligned_totals")
+    if not isinstance(aligned, dict):
+        return
+    metrics = {}
+    for label, source in (("current", "last30_totals"), ("previous", "previous_last30_totals")):
+        totals = payload.get(source) or {}
+        if "total_quantity" not in totals:
+            return
+        units = float(totals["total_quantity"] or 0)
+        sales = float(totals.get("net_sales", 0) or 0)
+        gross = float(totals.get("gross_sales", 0) or 0)
+        ads = float(totals.get("advertising_total", totals.get("advertising_fees", 0)) or 0)
+        cm2 = float(totals.get("total_cm2_profit", 0) or 0)
+        promo = float(totals.get("promotional_rebates", 0) or 0)
+        values = {
+            "quantity": units, "gross_sales": gross, "net_sales": sales,
+            "asp": sales / units if units else 0,
+            "gross_sales_per_unit": gross / units if units else 0,
+            "net_sales_per_unit": sales / units if units else 0,
+            "advertising": ads, "cost_of_ads_per_unit": ads / units if units else 0,
+            "tacos": ads / sales * 100 if sales else 0,
+            "profit_cm2": cm2, "cm2_profit_per_unit": cm2 / units if units else 0,
+            "profit_percentage": cm2 / sales * 100 if sales else 0,
+            "promotional_rebates": promo,
+            "promotional_rebates_percentage": promo / sales * 100 if sales else 0,
+        }
+        aligned.update({f"total_{label}_{key}": round(value, 2) for key, value in values.items()})
+        metrics[label] = values
+    for label, key in (("units", "quantity"), ("asp", "asp"), ("gross_sales", "gross_sales"),
+                       ("net_sales", "net_sales"), ("advertising", "advertising"), ("tacos", "tacos"),
+                       ("cm2_profit", "profit_cm2"), ("cm2_margin", "profit_percentage"),
+                       ("promotions", "promotional_rebates")):
+        current, previous = metrics["current"][key], metrics["previous"][key]
+        if label == "promotions":
+            current, previous = abs(current), abs(previous)
+        aligned[f"{label}_change_percentage"] = round((current - previous) / abs(previous) * 100, 2) if previous else 0.0
 
 
 def _build_skuwise_period_payload(
@@ -5096,6 +5150,7 @@ def live_mtd_vs_previous(period_mode=None):
 
                 def finalize_country_last30_totals(totals, items, brand_spend):
                     totals = dict(totals or {})
+                    monthly_cm2 = totals.get("total_cm2_profit") if totals.get("monthly_cm2_authoritative") else None
                     if "net_reimbursement" not in totals:
                         totals["net_reimbursement"] = float(totals.get("previous_net_reimbursement", 0) or 0)
                     totals["brand_spend"] = brand_spend
@@ -5113,6 +5168,8 @@ def live_mtd_vs_previous(period_mode=None):
                     totals["total_cm2_profit"] = _calculate_total_cm2_profit(
                         totals["cm2_profit"], totals
                     )
+                    if monthly_cm2 is not None:
+                        totals["total_cm2_profit"] = monthly_cm2
                     net_sales = float(totals.get("net_sales", 0) or 0)
                     totals["total_cm2_margins"] = (
                         totals["total_cm2_profit"] / net_sales * 100
@@ -5414,6 +5471,7 @@ def live_mtd_vs_previous(period_mode=None):
                 ):
                     add_per_unit_fields(response_payload.get(key))
 
+                _align_last30_card_totals(response_payload)
                 convert_uk_last30_response_to_usd(response_payload)
 
             try:
@@ -7917,6 +7975,7 @@ def live_mtd_vs_previous(period_mode=None):
                     reimbursement_vs_cm2
                 )
                 set_amazon_fee_percentage(current_total_row)
+                _apply_last30_account_totals(response_payload["skuwise_items"], last30_period_totals)
             response_payload["skuwise_items"] = [
                 row
                 for row in response_payload["skuwise_items"]
@@ -7944,9 +8003,10 @@ def live_mtd_vs_previous(period_mode=None):
                 + float(previous_last30_totals.get("dealsvouchar_ads", 0) or 0)
             )
             previous_last30_totals["cm2_profit"] = float(previous_total.get("cm2_profit", 0) or 0)
-            previous_last30_totals["total_cm2_profit"] = _calculate_total_cm2_profit(
-                previous_last30_totals["cm2_profit"], previous_last30_totals
-            )
+            if not previous_last30_totals.get("monthly_cm2_authoritative"):
+                previous_last30_totals["total_cm2_profit"] = _calculate_total_cm2_profit(
+                    previous_last30_totals["cm2_profit"], previous_last30_totals
+                )
             previous_last30_totals["net_reimbursement"] = float(
                 previous_last30_totals.get("previous_net_reimbursement", 0) or 0
             )
@@ -7972,6 +8032,7 @@ def live_mtd_vs_previous(period_mode=None):
             set_amazon_fee_percentage(previous_last30_totals)
             add_per_unit_fields(response_payload.get("skuwise_items"))
             add_per_unit_fields(response_payload.get("previous_skuwise_items"))
+            _align_last30_card_totals(response_payload)
 
         # ---------------------------
         # SEND EMAIL
@@ -8557,7 +8618,7 @@ def combine_previous_dashboard_totals(uk_totals, us_totals, uk_to_usd_rate):
         out["profit_percentage"] = out["cm2_profit"] / net_sales * 100 if net_sales else 0.0
         out["promotional_rebates_percentage"] = out["promotional_rebates"] / net_sales * 100 if net_sales else 0.0
         out["currency"] = currency
-        out["refund_units_version"] = 2
+        out["refund_units_version"] = 3
         return out
 
     uk = totals(uk_totals or {}, float(uk_to_usd_rate), "USD")
