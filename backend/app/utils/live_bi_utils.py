@@ -1279,6 +1279,8 @@ def previous_product_sales(df):
     result["quantity"] = quantity.where(shipment, 0)
     result["shipment_quantity"] = result["quantity"]
     result["refund_quantity"] = quantity.where(refund, 0)
+    if "__historical_return_quantity" in df.columns:
+        result["refund_quantity"] = safe_num(df["__historical_return_quantity"]).where(refund, 0)
     result["net_quantity"] = result["quantity"] - result["refund_quantity"]
     result["shipment_sales"] = sales.where(shipment, 0)
     # Refunds are exposed as a positive deduction, regardless of source sign.
@@ -1472,6 +1474,8 @@ def compute_sku_metrics_from_df(df: pd.DataFrame, country: str | None = "uk") ->
 
     # ---- compute final fields ----
     metrics["quantity"] = safe_num(metrics.get("quantity", 0.0))
+    metrics["return_quantity"] = safe_num(metrics["refund_quantity"])
+    metrics["total_quantity"] = metrics["quantity"] - metrics["return_quantity"]
     metrics["product_sales"] = safe_num(metrics.get("product_sales", 0.0))
     metrics["promotional_rebates"] = safe_num(metrics.get("promotional_rebates", 0.0))
     metrics["promotional_rebates_tax"] = safe_num(metrics.get("promotional_rebates_tax", 0.0))
@@ -1512,7 +1516,7 @@ def compute_sku_metrics_from_df(df: pd.DataFrame, country: str | None = "uk") ->
     )
 
     # asp & per-unit profitability (based on net_sales)
-    qty_nonzero = metrics["quantity"].replace(0, np.nan)
+    qty_nonzero = metrics["total_quantity"].replace(0, np.nan)
     metrics["asp"] = (metrics["net_sales"] / qty_nonzero).replace([np.inf, -np.inf], np.nan)
     metrics["unit_wise_profitability"] = (metrics["profit"] / qty_nonzero).replace([np.inf, -np.inf], np.nan)
 
@@ -1532,6 +1536,8 @@ def compute_sku_metrics_from_df(df: pd.DataFrame, country: str | None = "uk") ->
         "shipment_quantity",
         "refund_quantity",
         "net_quantity",
+        "return_quantity",
+        "total_quantity",
         "shipment_sales",
         "refund_sales",
         "product_sales",
@@ -1599,7 +1605,13 @@ def fetch_previous_period_data(user_id, country, prev_start: date, prev_end: dat
             result = conn.execute(query, params)
             rows = result.fetchall()
             if rows:
-                monthly_frames.append(pd.DataFrame(rows, columns=result.keys()))
+                frame = pd.DataFrame(rows, columns=result.keys())
+                if country_key == "us":
+                    from app.utils.us_process_utils import annotate_historical_us_return_units
+                    frame = annotate_historical_us_return_units(
+                        conn, frame, user_id, country_key, month_cursor.strftime("%B").lower(), month_cursor.year
+                    )
+                monthly_frames.append(frame)
 
             month_cursor = (month_cursor.replace(day=28) + timedelta(days=4)).replace(day=1)
 
