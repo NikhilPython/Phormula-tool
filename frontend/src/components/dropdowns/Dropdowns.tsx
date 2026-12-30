@@ -28,6 +28,7 @@ import type { AmazonFeesPlacement, PromotionsPlacement, TableRow } from "./SKUta
 import { motion, AnimatePresence } from "framer-motion";
 import { RiExpandDiagonalFill, RiCollapseDiagonalFill } from "react-icons/ri";
 import Productinfoinpopup from '@/components/businessInsight/Productinfoinpopup';
+import SKUCompare from "@/components/sku-compare/SKUCompare";
 import { useRouter, useSearchParams } from "next/navigation";
 import SegmentedToggle from "@/components/ui/SegmentedToggle";
 import { useAppSelector } from "@/lib/store";
@@ -2328,6 +2329,24 @@ const RightProductDrawer: React.FC<RightProductDrawerProps> = ({
     currencySymbol || getCurrencySymbol(countryName || "");
 
   const isOtherSkusBlock = !!block?.isOtherSkus;
+  const unitEconomicsPeriodType = range === "yearly" ? "year" : range === "quarterly" ? "quarter" : "month";
+  const monthNumber = (() => {
+    const numeric = Number(month);
+    if (numeric >= 1 && numeric <= 12) return numeric;
+    const parsed = new Date(`${month} 1, 2000`).getMonth() + 1;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+  })();
+  const quarterMonth = (() => {
+    const parsed = Number(String(quarter || "Q1").replace(/\D/g, "")) || 1;
+    return (Math.min(Math.max(parsed, 1), 4) - 1) * 3 + 1;
+  })();
+  const anchorMonth = unitEconomicsPeriodType === "year" ? 1 : unitEconomicsPeriodType === "quarter" ? quarterMonth : monthNumber;
+  const unitEconomicsAnchorA = `${year}-${String(anchorMonth).padStart(2, "0")}`;
+  const previousDate = new Date(Number(year), anchorMonth - 1 - (unitEconomicsPeriodType === "year" ? 12 : unitEconomicsPeriodType === "quarter" ? 3 : 1), 1);
+  const unitEconomicsAnchorB = `${previousDate.getFullYear()}-${String(previousDate.getMonth() + 1).padStart(2, "0")}`;
+  const unitEconomicsIdentity = countryName.toLowerCase() === "global"
+    ? block?.name && !isOtherSkusBlock ? `product:${block.name}` : ""
+    : block?.skuKey ? `sku:${block.skuKey}` : "";
 
   // Monthly drawer me Ads tabhi show hoga jab selected month/SKU ke paas
   // genuine CM2 metrics available hon. CM1-only month me Ads card hide rahega.
@@ -2582,6 +2601,20 @@ const RightProductDrawer: React.FC<RightProductDrawerProps> = ({
                     })}
                   </div>
                 </div>
+
+                {!isOtherSkusBlock && unitEconomicsIdentity && (
+                  <div className="space-y-2">
+                    <PageBreadcrumb pageTitle="Unit Economics" variant="page" align="left" textSize="xl" className="mb-2" />
+                    <SKUCompare
+                      countryName={countryName}
+                      month={month}
+                      year={year}
+                      selectedSkuIdentity={unitEconomicsIdentity}
+                      tableOnly
+                      fixedComparison={{ type: unitEconomicsPeriodType, anchorA: unitEconomicsAnchorA, anchorB: unitEconomicsAnchorB }}
+                    />
+                  </div>
+                )}
 
                 {showCurrentPeriodRecommendations && (
                   <div>
@@ -13185,12 +13218,20 @@ const Dropdowns: React.FC<DropdownsProps> = ({
                         aiPanel?.skuInsightsBullets ?? [],
                         productWiseRange as RangeType
                       )?.[0]?.name || "";
+                    const requestedSku = String(searchParams.get("sku") || "").trim().toLowerCase();
+                    const requestedSkuProductName = requestedSku
+                      ? getSkuJourneyProductLabel(skuJourneyPeriodRows.find((row: any) => {
+                        const sku = String(row?.sku || "").trim().toLowerCase();
+                        const productName = String(row?.product_name || "").trim().toLowerCase();
+                        return sku === requestedSku || productName === requestedSku;
+                      }))
+                      : "";
 
-                    const productWiseInitialProductName = isDemoMode
+                    const productWiseInitialProductName = requestedSkuProductName || (isDemoMode
                       ? topSalesSkuJourneyProductName || defaultTopProductName || firstInsightProductName || "Demo Product A"
                       : hasRealSkuRowsForProductWise
                         ? topSalesSkuJourneyProductName || defaultTopProductName || firstInsightProductName
-                        : topSalesSkuJourneyProductName || firstInsightProductName;
+                        : topSalesSkuJourneyProductName || firstInsightProductName);
 
                     return (
                       <ProductwisePerformance
@@ -13217,6 +13258,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
                           isDemoMode ? ("NA" as any) : selectedYear ? Number(selectedYear) : ""
                         }
                         initialProductName={productWiseInitialProductName}
+                        initialJourneyTab={requestedSkuProductName ? "periodComparison" : undefined}
                         periodSkuRows={skuJourneyPeriodRows}
                         sharedInsightLoading={
                           !isDemoMode &&

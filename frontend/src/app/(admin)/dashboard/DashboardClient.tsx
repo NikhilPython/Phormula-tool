@@ -1845,6 +1845,7 @@ export default function DashboardPage() {
 
     type SelectedRec = {
         productName: string;
+        skuIdentity?: string;
         metrics: MetricItem[];
         journeyPoints: string[];
         recommendationPoints: string[];
@@ -13005,6 +13006,9 @@ export default function DashboardPage() {
 
             return {
                 productName,
+                skuIdentity: platform === "global"
+                    ? `product:${productName}`
+                    : row.sku ? `sku:${row.sku}` : "",
                 metrics: buildPnlSkuDrawerMetrics(row, liveRow, period),
                 journeyPoints,
                 recommendationPoints,
@@ -16345,7 +16349,15 @@ export default function DashboardPage() {
                 sourceCountryName={countryName}
                 displayCurrency={displayCurrency}
                 formattedMonthYear={formattedMonthYear}
+                journeyMonth={currMonthName}
+                journeyYear={currYear}
                 comparisonPeriod={drawerMetricsPeriod}
+                unitEconomicsComparisons={{
+                    mtd: data?.unit_economics_comparisons
+                        ?? (comparisonPeriod === "mtd" ? liveBiPayload?.unit_economics_comparisons : mtdPayloadCacheRef.current?.payload?.unit_economics_comparisons),
+                    last30: (comparisonPeriod === "last30" ? liveBiPayload : last30PayloadCacheRef.current?.payload)
+                        ?.unit_economics_comparisons,
+                }}
                 onComparisonPeriodChange={switchDrawerComparisonPeriod}
                 comparisonPeriodLoading={last30Loading || biLoading}
             />

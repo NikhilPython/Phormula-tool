@@ -2,9 +2,12 @@
 
 import ProductBestPerformance, { type ProductBestPerformanceResponse } from "@/components/productwise/ProductBestPerformance";
 import ProductDrawerSectionHeading from "@/components/productwise/ProductDrawerSectionHeading";
+import Link from "next/link";
+import { ArrowUpRight } from "lucide-react";
 import React, { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import Productinfoinpopup from "@/components/businessInsight/Productinfoinpopup";
+import SKUCompare from "@/components/sku-compare/SKUCompare";
 import SegmentedToggle from "@/components/ui/SegmentedToggle";
 import PageBreadcrumb from "../common/PageBreadCrumb";
 
@@ -32,6 +35,7 @@ type SelectedRec = {
   advertisingPoints?: string[];
   inventoryPoints?: string[];
   showChart?: boolean;
+  skuIdentity?: string;
 
   // ✅ aggregate SKU group support
   isOtherSkus?: boolean;
@@ -76,7 +80,10 @@ type Props = {
   sourceCountryName?: string;
   displayCurrency?: CurrencyCode;
   formattedMonthYear?: string;
+  journeyMonth?: string;
+  journeyYear?: number | string;
   comparisonPeriod?: ComparisonPeriod;
+  unitEconomicsComparisons?: Partial<Record<ComparisonPeriod, Record<string, any>>>;
   onComparisonPeriodChange?: (period: ComparisonPeriod) => boolean;
   comparisonPeriodLoading?: boolean;
 };
@@ -272,7 +279,10 @@ export default function SkuRecommendationDrawer({
   sourceCountryName,
   displayCurrency,
   formattedMonthYear,
+  journeyMonth,
+  journeyYear,
   comparisonPeriod,
+  unitEconomicsComparisons,
   onComparisonPeriodChange,
   comparisonPeriodLoading,
 }: Props) {
@@ -313,6 +323,11 @@ export default function SkuRecommendationDrawer({
   const isSkuGroupDrawer =
     selectedRec?.isOtherSkus ||
     isSkuGroupCardName(selectedRec?.productName || "");
+  const unitEconomicsSkuIdentity = selectedRec?.skuIdentity || (
+    selectedRec?.productName && !isSkuGroupDrawer
+      ? `product:${selectedRec.productName}`
+      : ""
+  );
 
   const getMetricBorderColorByLabel = (label: string, fallbackIndex = 0) => {
     const normalizedLabel = label.trim().toLowerCase();
@@ -549,6 +564,39 @@ export default function SkuRecommendationDrawer({
                     })}
                   </div>
                 </div>
+
+                {!isSkuGroupDrawer && unitEconomicsSkuIdentity && (
+                  <div className="space-y-2">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                      <PageBreadcrumb
+                        pageTitle="Unit Economics"
+                        variant="page"
+                        align="left"
+                        textSize="xl"
+                        className="mb-0"
+                      />
+                      {selectedRec?.productName && (
+                        <Link
+                          href={`/pnl-dashboard/YTD/${encodeURIComponent((sourceCountryName || countryName).toLowerCase())}/${encodeURIComponent(journeyMonth || "NA")}/${encodeURIComponent(String(journeyYear || "NA"))}?sku=${encodeURIComponent(unitEconomicsSkuIdentity.replace(/^(sku|product):/i, ""))}#skuwise-profit`}
+                          className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#5EA68E] px-3 py-2 text-xs font-semibold text-[#337F68] transition-colors hover:bg-[#EFF8F4] 2xl:text-sm"
+                        >
+                          View detailed metrics &amp; history
+                          <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                        </Link>
+                      )}
+                    </div>
+                    <SKUCompare
+                      countryName={sourceCountryName || countryName}
+                      month="Jan"
+                      year="2000"
+                      selectedSkuIdentity={unitEconomicsSkuIdentity}
+                      tableOnly
+                      compactLiveDrawer
+                      liveComparisonPeriod={comparisonPeriod || "mtd"}
+                      cachedComparison={unitEconomicsComparisons?.[comparisonPeriod || "mtd"]?.[unitEconomicsSkuIdentity.toLowerCase()] || null}
+                    />
+                  </div>
+                )}
 
                 <div>
                   <PageBreadcrumb

@@ -88,6 +88,7 @@ interface ProductwisePerformanceProps {
   sharedInsightData?: SharedInsightData;
   sharedInsightLoading?: boolean;
   periodSkuRows?: PeriodSkuRow[];
+  initialJourneyTab?: "periodComparison";
 }
 
 const toSlug = (name: string) => encodeURIComponent(name.trim());
@@ -352,6 +353,7 @@ const ProductwisePerformance: React.FC<ProductwisePerformanceProps> = ({
   sharedInsightData,
   sharedInsightLoading = false,
   periodSkuRows,
+  initialJourneyTab,
 }) => {
   const { homeCurrency, setHomeCurrency, formatHomeAmount } = useFx();
   const { data: userData } = useGetUserDataQuery();
@@ -1292,8 +1294,8 @@ const ProductwisePerformance: React.FC<ProductwisePerformanceProps> = ({
   ]);
 
   useEffect(() => {
-    setActiveJourneyTab("overall");
-  }, [selectedSku]);
+    setActiveJourneyTab(initialJourneyTab || "overall");
+  }, [selectedSku, initialJourneyTab]);
 
   const mapApiBestPerformanceToDrawerShape = (
     apiBestPerformance: any

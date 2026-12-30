@@ -9,7 +9,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 import jwt, requests
 from config import Config
 from dotenv import find_dotenv, load_dotenv
-from flask import Blueprint, jsonify, make_response, request
+from flask import Blueprint, current_app, jsonify, make_response, request
 from app import db
 from app.models.user_models import amazon_user, Product, CountryProfile, Member, User
 from app.utils.action_item_assignments import member_has_country
@@ -2983,6 +2983,9 @@ def finances_mtd_transactions():
             payload_out.get("derived_totals_global") or {},
             previous_source,
         )
+        payload_out["previous_skuwise_items_global"] = previous_global.get("skuwise_items_global") or []
+        payload_out["previous_skuwise_items_uk"] = previous_global.get("skuwise_items_uk") or []
+        payload_out["previous_skuwise_items_us"] = previous_global.get("skuwise_items_us") or []
         payload_out["dashboard_card_metrics_by_country"] = {}
         for card_country in ("uk", "us"):
             current_rows = payload_out.get(f"skuwise_items_{card_country}") or []
@@ -3000,6 +3003,27 @@ def finances_mtd_transactions():
             }
             payload_out["dashboard_card_metrics_by_country"][card_country] = (
                 _build_dashboard_card_metrics(current_total, previous_country_source)
+            )
+        try:
+            from app.routes.live_data_bi_routes import _build_unit_economics_comparisons
+
+            payload_out["unit_economics_comparisons"] = _build_unit_economics_comparisons(
+                payload_out.get("skuwise_items_global") or [],
+                payload_out.get("previous_skuwise_items_global") or [],
+                country="global",
+                currency="USD",
+                label_a="Current MTD",
+                label_b="Previous MTD",
+                promotions_placement=promotions_placement,
+            )
+        except Exception:
+            current_app.logger.exception("Global MTD Unit Economics cache build failed")
+            payload_out["unit_economics_comparisons"] = {}
+        selected_sku = request.args.get("unit_economics_sku")
+        if selected_sku:
+            raw_identity = selected_sku.strip().lower()
+            payload_out["unit_economics_comparison"] = (
+                payload_out["unit_economics_comparisons"].get(raw_identity)
             )
         return jsonify(_json_safe(payload_out)), 200
 
@@ -5079,6 +5103,53 @@ def finances_mtd_transactions():
         "transactions": all_rows,
     }
 
+    try:
+        from app.routes.live_data_bi_routes import _build_unit_economics_comparisons
+        from app.utils.live_bi_utils import fetch_adsdaily_sku_mtd_ads
+
+        previous_start = datetime.fromisoformat(
+            str(previous_period.get("prev_start") or "").split("T", 1)[0]
+        ).date()
+        previous_end = datetime.fromisoformat(
+            str(previous_period.get("prev_end") or "").split("T", 1)[0]
+        ).date()
+        current_start = datetime.fromisoformat(
+            str(posted_after).replace("Z", "+00:00")
+        ).date()
+        current_end = datetime.fromisoformat(
+            str(posted_before).replace("Z", "+00:00")
+        ).date()
+        current_ads_by_sku, _ = fetch_adsdaily_sku_mtd_ads(
+            user_id, ui_country, current_start, current_end
+        )
+        previous_ads_by_sku, _ = fetch_adsdaily_sku_mtd_ads(
+            user_id, ui_country, previous_start, previous_end
+        )
+        payload_out["currency"] = selected_currency
+        payload_out["unit_economics_comparisons"] = _build_unit_economics_comparisons(
+            skuwise_items,
+            previous_period.get("sku_metrics") or [],
+            country=ui_country,
+            currency=selected_currency,
+            label_a="Current MTD",
+            label_b="Previous MTD",
+            current_ads_by_sku=current_ads_by_sku,
+            previous_ads_by_sku=previous_ads_by_sku,
+            user_id=user_id,
+            current_period_end=current_end,
+            previous_period_end=previous_end,
+            promotions_placement=promotions_placement,
+        )
+        selected_sku = request.args.get("unit_economics_sku")
+        if selected_sku:
+            payload_out["unit_economics_comparison"] = payload_out[
+                "unit_economics_comparisons"
+            ].get(selected_sku.strip().lower())
+    except Exception:
+        current_app.logger.exception("MTD Unit Economics cache build failed")
+        payload_out["unit_economics_comparisons"] = {}
+        payload_out["unit_economics_comparison"] = None
+
     def get_total_from_month_entry(entry):
         if not entry or not entry.get("items"):
             return {}
@@ -5579,6 +5650,76 @@ def launch_background_dashboard_refresh():
         return jsonify({"success": False, "error": "Unable to start background refresh"}), 500
 
 
+def _hydrate_cached_unit_economics(snapshot, user_id, country):
+    """Add server-formatted SKU comparisons to saved MTD and 30-day payloads."""
+    if not isinstance(snapshot, dict):
+        return snapshot
+    try:
+        from app.routes.live_data_bi_routes import _build_unit_economics_comparisons
+        from app.utils.live_bi_utils import fetch_adsdaily_sku_mtd_ads
+
+        mtd_data = snapshot.get("data")
+        if isinstance(mtd_data, dict) and not mtd_data.get("unit_economics_comparisons"):
+            if country == "global":
+                current_rows = mtd_data.get("skuwise_items_global") or []
+                previous_rows = mtd_data.get("previous_skuwise_items_global") or []
+                cached_live = snapshot.get("liveBiPayload") or {}
+                if not previous_rows:
+                    cached_pair = cached_live.get("skuwise_items") or {}
+                    previous_rows = cached_pair.get("previous_global") or []
+                currency = "USD"
+                ads_current = ads_previous = None
+            else:
+                current_rows = mtd_data.get("skuwise_items") or []
+                previous_rows = (mtd_data.get("previous_period") or {}).get("sku_metrics") or []
+                currency = mtd_data.get("currency") or ("GBP" if country == "uk" else "USD")
+                ads_current = ads_previous = None
+                try:
+                    start = datetime.fromisoformat(
+                        str(mtd_data.get("posted_after") or "").replace("Z", "+00:00")
+                    ).date()
+                    end = datetime.fromisoformat(
+                        str(mtd_data.get("posted_before") or "").replace("Z", "+00:00")
+                    ).date()
+                    previous_period = mtd_data.get("previous_period") or {}
+                    previous_start = datetime.fromisoformat(str(previous_period.get("prev_start") or "")).date()
+                    previous_end = datetime.fromisoformat(str(previous_period.get("prev_end") or "")).date()
+                    ads_current, _ = fetch_adsdaily_sku_mtd_ads(user_id, country, start, end)
+                    ads_previous, _ = fetch_adsdaily_sku_mtd_ads(user_id, country, previous_start, previous_end)
+                except (TypeError, ValueError):
+                    pass
+            mtd_data["unit_economics_comparisons"] = _build_unit_economics_comparisons(
+                current_rows,
+                previous_rows,
+                country=country,
+                currency=currency,
+                label_a="Current MTD",
+                label_b="Previous MTD",
+                current_ads_by_sku=ads_current,
+                previous_ads_by_sku=ads_previous,
+                user_id=user_id,
+            )
+
+        last30_data = snapshot.get("last30BiPayload")
+        if isinstance(last30_data, dict) and not last30_data.get("unit_economics_comparisons"):
+            is_global = country == "global"
+            current_rows = last30_data.get("skuwise_items_global" if is_global else "skuwise_items") or []
+            previous_rows = last30_data.get(
+                "previous_skuwise_items_global" if is_global else "previous_skuwise_items"
+            ) or []
+            last30_data["unit_economics_comparisons"] = _build_unit_economics_comparisons(
+                current_rows,
+                previous_rows,
+                country=country,
+                currency=last30_data.get("currency") or ("USD" if is_global else "GBP" if country == "uk" else "USD"),
+                label_a="Last 30 Days",
+                label_b="Previous 30 Days",
+            )
+    except Exception:
+        current_app.logger.exception("Could not hydrate cached Unit Economics comparisons")
+    return snapshot
+
+
 @amazon_api_bp.route("/amazon_api/live-dashboard/save", methods=["POST", "GET"])
 def save_live_dashboard_data():
     auth_header = request.headers.get("Authorization", "")
@@ -5613,6 +5754,9 @@ def save_live_dashboard_data():
                 snapshot, params["country"], params["start_day"], params["end_day"]
             )
             snapshot = _restore_previous_month_skuwise_items(
+                snapshot, user_id, params["country"]
+            )
+            snapshot = _hydrate_cached_unit_economics(
                 snapshot, user_id, params["country"]
             )
             snapshot = _live_cache_json_safe(snapshot)
@@ -5743,6 +5887,9 @@ def save_live_dashboard_data():
             params["start_day"], params["end_day"]
         )
         data["payload"] = _restore_previous_month_skuwise_items(
+            data["payload"], user_id, params["country"]
+        )
+        data["payload"] = _hydrate_cached_unit_economics(
             data["payload"], user_id, params["country"]
         )
         # Backfill the derived SKU field in older cache responses without rewriting them.

@@ -116,19 +116,45 @@ function PeriodPicker({ label, period, types, max, disabled, onChange }: {
   );
 }
 
-export default function SKUCompare({ countryName, month, year, embedded = false, selectedSkuIdentity = "" }: {
+export default function SKUCompare({
+  countryName,
+  month,
+  year,
+  embedded = false,
+  selectedSkuIdentity = "",
+  tableOnly = false,
+  compactLiveDrawer = false,
+  liveComparisonPeriod,
+  cachedComparison = null,
+  fixedComparison,
+}: {
   countryName: string; month: string; year: string; embedded?: boolean; selectedSkuIdentity?: string;
+  tableOnly?: boolean;
+  compactLiveDrawer?: boolean;
+  liveComparisonPeriod?: "mtd" | "last30";
+  cachedComparison?: Comparison | null;
+  fixedComparison?: { type: string; anchorA: string; anchorB: string };
 }) {
   const preview = month.toUpperCase() === "NA" || year.toUpperCase() === "NA";
+  const fixedType = fixedComparison?.type;
+  const fixedAnchorA = fixedComparison?.anchorA;
+  const fixedAnchorB = fixedComparison?.anchorB;
   const [filters, setFilters] = useState<Filters>({});
-  const [data, setData] = useState<Comparison | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<Comparison | null>(cachedComparison);
+  const [loading, setLoading] = useState(!(tableOnly && liveComparisonPeriod));
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const [expandedRows, setExpandedRows] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     if (preview) return;
+    const isLiveDrawer = tableOnly && Boolean(liveComparisonPeriod);
+    if (isLiveDrawer) {
+      setData(cachedComparison || null);
+      setError("");
+      setLoading(false);
+      return;
+    }
     const controller = new AbortController();
     setLoading(true);
     setError("");
@@ -141,7 +167,14 @@ export default function SKUCompare({ countryName, month, year, embedded = false,
       url.searchParams.set("month", month);
       url.searchParams.set("year", year);
       Object.entries(filters).forEach(([key, value]) => { if (value) url.searchParams.set(key, value); });
-      if (embedded) {
+      if (tableOnly && fixedType && fixedAnchorA && fixedAnchorB) {
+        url.searchParams.set("type_a", fixedType);
+        url.searchParams.set("anchor_a", fixedAnchorA);
+        url.searchParams.set("type_b", fixedType);
+        url.searchParams.set("anchor_b", fixedAnchorB);
+        if (selectedSkuIdentity) url.searchParams.set("sku", selectedSkuIdentity);
+      }
+      if (!tableOnly && embedded) {
         if (!selectedSkuIdentity) {
           setLoading(false);
           return;
@@ -162,7 +195,7 @@ export default function SKUCompare({ countryName, month, year, embedded = false,
       if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, [countryName, month, year, filters, retry, preview, embedded, selectedSkuIdentity]);
+  }, [countryName, month, year, filters, retry, preview, embedded, selectedSkuIdentity, tableOnly, liveComparisonPeriod, cachedComparison, fixedType, fixedAnchorA, fixedAnchorB]);
 
   function change(next: Filters) {
     if (!data) return;
@@ -175,10 +208,11 @@ export default function SKUCompare({ countryName, month, year, embedded = false,
   }
 
   const expandableMetrics = new Set(["units", "sales", "fees", "other", "cm1", "ads", "cm2"]);
-  const tableRows: ComparisonTableRow[] = data
-    ? data.rows.flatMap((row) => {
-      const canExpand = expandableMetrics.has(row.key) && Boolean(row.breakdown?.length);
-      const expanded = expandedRows.has(row.key);
+  const tableData = tableOnly && liveComparisonPeriod ? cachedComparison : data;
+  const tableRows: ComparisonTableRow[] = tableData
+    ? tableData.rows.filter((row) => !compactLiveDrawer || !["promotions_pct", "other"].includes(row.key)).flatMap((row) => {
+      const canExpand = !compactLiveDrawer && expandableMetrics.has(row.key) && Boolean(row.breakdown?.length);
+      const expanded = canExpand && expandedRows.has(row.key);
       const parentSign = getMetricSign(row.key);
       const parent: ComparisonTableRow = {
         id: row.key, metric: row.label, a: row.a, b: row.b, canExpand, expanded,
@@ -251,23 +285,17 @@ export default function SKUCompare({ countryName, month, year, embedded = false,
 
   return (
     <section className="space-y-4 text-[#414042]">
-      {!embedded && <div>
+      {!embedded && !tableOnly && <div>
         <h1 className="text-xl font-semibold sm:text-2xl">SKU Compare</h1>
         <p className="mt-1 text-sm text-gray-500">Compare the same SKU across two financial periods.</p>
       </div>}
       {preview ? <div className="rounded-xl bg-white p-6 text-sm text-gray-600">Connect your marketplace and upload financial data to compare SKUs.</div> : (
         <>
-          <div className="overflow-hidden bg-white">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 pb-1">
-              <PageBreadcrumb
-                pageTitle="Unit Economics"
-                variant="page"
-                align="left"
-                textSize="xl"
-                className="mb-2"
-              />
-            </div>
-            {data && <div className="space-y-2 px-4 pt-2 pb-3 sm:px-5">
+          <div className={tableOnly ? "overflow-hidden bg-white" : "overflow-hidden bg-white"}>
+            {!tableOnly && <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 pb-1">
+              <PageBreadcrumb pageTitle="Unit Economics" variant="page" align="left" textSize="xl" className="mb-2" />
+            </div>}
+            {data && !tableOnly && <div className="space-y-2 px-4 pt-2 pb-3 sm:px-5">
               {!embedded && <div className="max-w-lg">
                 <label htmlFor="sku-compare-product" className="mb-2 block text-sm font-medium">{data.global_market ? "Product" : "SKU / Product"}</label>
                 <select id="sku-compare-product" className={inputClass} disabled={loading || !data.products.length} value={data.selected_sku} onChange={(e) => change({ sku: e.target.value })}>
@@ -281,7 +309,7 @@ export default function SKUCompare({ countryName, month, year, embedded = false,
                 <PeriodPicker label="Period B" period={data.period_b} types={data.period_types} max={data.max_month} disabled={loading} onChange={(type, anchor) => change({ type_b: type, anchor_b: anchor })} />
               </div>
             </div>}
-            <div className="px-4 pt-2 pb-4 sm:px-5">
+            <div className={tableOnly ? "" : "px-4 pt-2 pb-4 sm:px-5"}>
               {error ? (
                 <div role="alert" className="p-5 text-sm text-red-600">{error} <button className="ml-2 underline" onClick={() => setRetry((n) => n + 1)}>Retry</button></div>
               ) : (
@@ -295,8 +323,8 @@ export default function SKUCompare({ countryName, month, year, embedded = false,
                   stickyHeader={false}
                   zebra
                   rowClassName={(row) => row.isBreakdown ? "bg-white" : row.canExpand ? "bg-gray-50" : ""}
-                  emptyMessage={embedded && !selectedSkuIdentity ? "Select a product from Product Search to compare its periods." : "No SKU data available for these periods."}
-                  className="!mx-auto !w-full !max-w-5xl !overflow-hidden !rounded-xl !border-gray-200 !shadow-none"
+                  emptyMessage={tableOnly ? "No Unit Economics data available for this period." : embedded && !selectedSkuIdentity ? "Select a product from Product Search to compare its periods." : "No SKU data available for these periods."}
+                  className={`!mx-auto !w-full !overflow-hidden !rounded-xl !border-gray-200 !shadow-none ${tableOnly ? "!max-w-none" : "!max-w-5xl"}`}
                   tableClassName="!w-full !min-w-[440px] tabular-nums [&_th]:!border-gray-300 [&_th]:!text-white [&_th]:!py-3 [&_td]:!border-gray-200 [&_td]:!py-3"
                 />
               )}

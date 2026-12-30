@@ -165,25 +165,27 @@ def field(row, *keys):
 
 
 def extract(row):
-    units = field(row, "total_quantity", "net_units_sold")
+    units = field(row, "total_quantity", "net_quantity", "net_units_sold")
     sales = field(row, "net_sales")
     promotions = field(row, "promotional_rebates")
     promotions = abs(promotions) if promotions is not None else None
     ads = number(*(row.get(k) for k in (
-        "ads_spend", "total_ads", "total_advertising_cost", "advertising_total_final",
-        "advertising_fees", "advertising_total")))
+        "ads_spend", "advertising_fees", "total_ads", "total_advertising_cost", "advertising_total_final",
+        "advertising_total")))
     asp = field(row, "asp", "ASP")
     promotions_pct = field(row, "promotional_rebates_percentage")
     acos = field(row, "acos")
     fees = field(row, "amazon_fee", "amazon_fees", "marketplace_fees")
     cm1 = field(row, "profit", "cm1_profit")
     cm2 = field(row, "cm2_profit")
-    other = first_nonzero(row.get("other_transaction_fees"), row.get("other_transactions"))
+    other = first_nonzero(
+        row.get("other_transaction_fees"), row.get("other_transactions"), row.get("other")
+    )
     return {
         "units": units, "sales": sales, "promotions": promotions, "ads": ads,
         "asp": asp if asp is not None else ratio(sales, units),
         "promotions_pct": promotions_pct if promotions_pct is not None else ratio(promotions, sales, 100),
-        "cogs": field(row, "cost_of_unit_sold"), "fees": fees, "other": other,
+        "cogs": field(row, "cost_of_unit_sold", "cogs"), "fees": fees, "other": other,
         "cm1": cm1, "acos": acos if acos is not None else ratio(ads, sales, 100), "cm2": cm2,
         "units_sold": field(row, "quantity", "units_sold"),
         "returns": field(row, "return_quantity", "refund_quantity"),
@@ -378,3 +380,19 @@ def build_comparison(period_a, period_b, snapshot, selected_sku, country, curren
         "products": products, "selected_sku": selected, "rows": rows,
         "currency": currency.upper(), "max_month": maximum, "global_market": global_market,
     }
+
+
+def build_row_pair_comparison(row_a, row_b, country, currency, maximum, label_a, label_b, promotions_placement="in_net_sales"):
+    """Format a backend-provided pair of SKU rows using the comparison table schema."""
+    if not row_a or not row_b:
+        return None
+    if isinstance(currency, dict):
+        currency = currency.get("code") or "USD"
+    key_a, key_b = "period-a", "period-b"
+    period_a = {"type": "month", "anchor": maximum, "label": label_a, "hint": label_a, "months": [key_a]}
+    period_b = {"type": "month", "anchor": maximum, "label": label_b, "hint": label_b, "months": [key_b]}
+    snapshot = {
+        key_a: {"available": True, "rows": [row_a]},
+        key_b: {"available": True, "rows": [row_b]},
+    }
+    return build_comparison(period_a, period_b, snapshot, None, country, currency, maximum, promotions_placement)

@@ -1,5 +1,6 @@
 "use client";
 import ProductBestPerformance, { type ProductBestPerformanceResponse } from "@/components/productwise/ProductBestPerformance";
+import SKUCompare from "@/components/sku-compare/SKUCompare";
 import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { BsStars } from "react-icons/bs";
@@ -134,6 +135,13 @@ type Props = {
 
 
 const API_BASE = `${process.env.NEXT_PUBLIC_API_BASE_URL}`;
+
+const toMonthNumber = (value: string) => {
+    const numeric = Number(value);
+    if (numeric >= 1 && numeric <= 12) return numeric;
+    const month = new Date(`${value} 1, 2000`).getMonth() + 1;
+    return Number.isFinite(month) && month > 0 ? month : 1;
+};
 
 const api = axios.create({ baseURL: API_BASE });
 
@@ -904,6 +912,11 @@ const SkuAnalysisSection: React.FC<Props> = ({
             : selectedSku
                 ? getInsightByProductName(selectedSku)?.[1] || null
                 : null;
+    const unitEconomicsSkuIdentity = selectedInsightItem
+        ? String(countryName || "").toLowerCase() === "global"
+            ? `product:${selectedInsightItem.product_name}`
+            : selectedInsightItem.sku ? `sku:${selectedInsightItem.sku}` : ""
+        : "";
 
     const getSkuEmptyMessage = () => {
         if (activeTab === "new_skus") {
@@ -1315,6 +1328,26 @@ const SkuAnalysisSection: React.FC<Props> = ({
                                                             </div>
                                                         </div>
                                                     )}
+
+                                                    <div className="space-y-2">
+                                                        {unitEconomicsSkuIdentity && !selectedInsightItem?.product_name?.toLowerCase().includes("other sku") && (
+                                                            <div>
+                                                                <PageBreadcrumb pageTitle="Unit Economics" variant="page" textSize="lg" className="mb-2" />
+                                                                <SKUCompare
+                                                                    countryName={countryName || "global"}
+                                                                    month={month2}
+                                                                    year={year2}
+                                                                    selectedSkuIdentity={unitEconomicsSkuIdentity}
+                                                                    tableOnly
+                                                                    fixedComparison={{
+                                                                        type: "month",
+                                                                        anchorA: `${year2}-${String(toMonthNumber(month2)).padStart(2, "0")}`,
+                                                                        anchorB: `${year1}-${String(toMonthNumber(month1)).padStart(2, "0")}`,
+                                                                    }}
+                                                                />
+                                                            </div>
+                                                        )}
+                                                    </div>
 
                                                     <div className="space-y-2">
                                                         <div className="mb-2 text-xs font-semibold text-charcoal-500 sm:text-sm 2xl:text-lg">

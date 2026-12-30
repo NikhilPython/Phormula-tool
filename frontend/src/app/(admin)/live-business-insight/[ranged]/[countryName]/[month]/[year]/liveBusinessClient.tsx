@@ -897,6 +897,7 @@ export default function LiveBusinessClient({
 
   const [selectedRec, setSelectedRec] = useState<{
     productName: string;
+    skuIdentity?: string;
     metrics: { label: string; value: string; color?: string }[];
     journeyPoints: string[];
     recommendationPoints: string[];
@@ -4726,9 +4727,15 @@ export default function LiveBusinessClient({
                                     type="button"
                                     onClick={() => {
                                       const isSkuGroup = isOthersCardName(card.productName);
+                                      const sourceRow = getRecommendationSourceRow(card.productName);
 
                                       setSelectedRec({
                                         productName: card.productName,
+                                        skuIdentity: isSkuGroup
+                                          ? ""
+                                          : normalizedCountry === "global"
+                                            ? `product:${card.productName}`
+                                            : sourceRow?.sku ? `sku:${sourceRow.sku}` : "",
                                         metrics: card.metrics,
                                         journeyPoints: card.journeyPoints,
                                         recommendationPoints: card.recommendationPoints,
@@ -4829,6 +4836,11 @@ export default function LiveBusinessClient({
 
                                       setSelectedRec({
                                         productName: parsed.productName,
+                                        skuIdentity: isSkuGroup
+                                          ? ""
+                                          : normalizedCountry === "global"
+                                            ? `product:${parsed.productName}`
+                                            : sourceRow?.sku ? `sku:${sourceRow.sku}` : "",
                                         metrics: buildDrawerMetrics(parsed.metrics, sourceRow),
                                         journeyPoints: parsed.journeyPoints,
                                         recommendationPoints: parsed.recommendationPoints,
@@ -5213,6 +5225,7 @@ export default function LiveBusinessClient({
         sourceCountryName={sourceCountryName || countryName}
         displayCurrency={displayCurrency}
         formattedMonthYear={drawerMonthYear} // ✅ add this
+        comparisonPeriod="mtd"
       />
     </>
   );

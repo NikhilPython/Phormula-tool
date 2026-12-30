@@ -543,6 +543,172 @@ def _build_skuwise_period_payload(
     return rows_with_total
 
 
+def _attach_unit_economics_comparison(
+    response_payload,
+    *,
+    country,
+    period_mode,
+    selected_sku,
+    selected_product=None,
+    current_rows=None,
+    previous_rows=None,
+    current_ads_by_sku=None,
+    previous_ads_by_sku=None,
+    user_id=None,
+    current_period_end=None,
+    previous_period_end=None,
+    promotions_placement="in_net_sales",
+):
+    """Attach a drawer-ready comparison built from the same live period SKU rows."""
+    selected_sku = str(selected_sku or "").strip()
+    selected_product = str(selected_product or "").strip()
+    if not selected_sku and not selected_product:
+        return
+
+    from app.utils.sku_period_comparison import build_row_pair_comparison
+
+    if country == "global":
+        if period_mode == "last_30_days":
+            current_rows = response_payload.get("skuwise_items_global") or []
+            previous_rows = response_payload.get("previous_skuwise_items_global") or []
+        else:
+            pair = response_payload.get("skuwise_items") or {}
+            current_rows = pair.get("current_global") or []
+            previous_rows = pair.get("previous_global") or []
+    elif period_mode == "last_30_days":
+        current_rows = response_payload.get("skuwise_items") or []
+        previous_rows = response_payload.get("previous_skuwise_items") or []
+    elif country != "global":
+        currency_code = str(response_payload.get("currency") or "USD").upper()
+        try:
+            current_rows = _enrich_skuwise_period_rows(
+                current_rows or [], country, currency_code,
+                ads_by_sku=current_ads_by_sku, user_id=user_id, period_end=current_period_end,
+            )
+            previous_rows = _enrich_skuwise_period_rows(
+                previous_rows or [], country, currency_code,
+                ads_by_sku=previous_ads_by_sku, user_id=user_id, period_end=previous_period_end,
+            )
+        except Exception:
+            # Keep the live dashboard response healthy if optional drawer enrichment
+            # encounters a SKU row shape it does not recognize.
+            current_app.logger.exception("Unit Economics live SKU enrichment failed")
+            current_rows = current_rows or []
+            previous_rows = previous_rows or []
+
+    if country == "global" or selected_sku.lower().startswith("product:"):
+        if selected_sku.lower().startswith("product:"):
+            selected_sku = selected_sku.split(":", 1)[1].strip()
+        identity_field = "product_name"
+    else:
+        if selected_sku.lower().startswith("sku:"):
+            selected_sku = selected_sku.split(":", 1)[1].strip()
+        identity_field = "sku"
+
+    def find_row(rows):
+        target = selected_sku.casefold()
+        def row_identity(row):
+            if identity_field == "product_name":
+                return row.get("product_name")
+            return row.get("sku") or row.get("seller_sku") or row.get("merchant_sku") or row.get("SKU")
+        return next((row for row in rows or []
+                     if str(row_identity(row) or "").strip().casefold() == target), None) if target else None
+
+    row_a, row_b = find_row(current_rows), find_row(previous_rows)
+    if (not row_a or not row_b) and selected_product:
+        product_target = selected_product.casefold()
+        row_a = row_a or next((row for row in current_rows or []
+                               if str(row.get("product_name") or "").strip().casefold() == product_target), None)
+        row_b = row_b or next((row for row in previous_rows or []
+                               if str(row.get("product_name") or "").strip().casefold() == product_target), None)
+    if not row_a or not row_b:
+        response_payload["unit_economics_comparison"] = None
+        return
+
+    current_month = date.today().strftime("%Y-%m")
+    if period_mode == "last_30_days":
+        label_a, label_b = "Last 30 Days", "Previous 30 Days"
+    else:
+        labels = response_payload.get("periods") or {}
+        label_a = (labels.get("current_mtd") or {}).get("label") or "Current MTD"
+        label_b = (labels.get("previous") or {}).get("label") or "Previous MTD"
+    try:
+        response_payload["unit_economics_comparison"] = build_row_pair_comparison(
+            row_a,
+            row_b,
+            country,
+            response_payload.get("currency") or "USD",
+            current_month,
+            label_a,
+            label_b,
+            promotions_placement,
+        )
+    except Exception:
+        current_app.logger.exception("Unit Economics comparison formatting failed")
+        response_payload["unit_economics_comparison"] = None
+
+
+def _build_unit_economics_comparisons(
+    current_rows,
+    previous_rows,
+    *,
+    country,
+    currency,
+    label_a,
+    label_b,
+    current_ads_by_sku=None,
+    previous_ads_by_sku=None,
+    user_id=None,
+    current_period_end=None,
+    previous_period_end=None,
+    promotions_placement="in_net_sales",
+):
+    """Build drawer-ready comparisons for each SKU so clients can use saved data."""
+    from app.utils.sku_period_comparison import build_row_pair_comparison
+
+    global_market = str(country).lower() == "global"
+    currency_code = (
+        currency.get("code") if isinstance(currency, dict) else currency
+    ) or "USD"
+    currency_code = str(currency_code).upper()
+    if not global_market:
+        current_rows = _enrich_skuwise_period_rows(
+            current_rows or [], country, currency_code,
+            ads_by_sku=current_ads_by_sku, user_id=user_id, period_end=current_period_end,
+        )
+        previous_rows = _enrich_skuwise_period_rows(
+            previous_rows or [], country, currency_code,
+            ads_by_sku=previous_ads_by_sku, user_id=user_id, period_end=previous_period_end,
+        )
+
+    def identity(row):
+        value = row.get("product_name") if global_market else (
+            row.get("sku") or row.get("seller_sku") or row.get("merchant_sku") or row.get("SKU")
+        )
+        value = str(value or "").strip()
+        if not value or value.lower() in {"total", "grand total", "others", "-", "nan", "none"}:
+            return ""
+        return f"product:{value.casefold()}" if global_market else f"sku:{value.casefold()}"
+
+    previous_by_identity = {
+        identity(row): row for row in (previous_rows or []) if identity(row)
+    }
+    maximum = date.today().strftime("%Y-%m")
+    comparisons = {}
+    for row in current_rows or []:
+        key = identity(row)
+        previous_row = previous_by_identity.get(key)
+        if not key or not previous_row:
+            continue
+        comparison = build_row_pair_comparison(
+            row, previous_row, country, currency_code, maximum,
+            label_a, label_b, promotions_placement,
+        )
+        if comparison:
+            comparisons[key] = comparison
+    return comparisons
+
+
 def fetch_global_previous_mtd_ads_from_adsdaily(
     user_id: int,
     prev_start: date,
@@ -5253,6 +5419,14 @@ def live_mtd_vs_previous(period_mode=None):
             except Exception as e:
                 pass
 
+            _attach_unit_economics_comparison(
+                response_payload,
+                country=country,
+                period_mode=period_mode,
+                selected_sku=request.args.get("unit_economics_sku"),
+                selected_product=request.args.get("unit_economics_product"),
+                promotions_placement=promotions_placement,
+            )
             return jsonify(response_payload), 200
 
         # ---------------------------
@@ -7892,6 +8066,57 @@ def live_mtd_vs_previous(period_mode=None):
         except Exception as e:
             pass
 
+        _attach_unit_economics_comparison(
+            response_payload,
+            country=country,
+            period_mode=period_mode,
+            selected_sku=request.args.get("unit_economics_sku"),
+            selected_product=request.args.get("unit_economics_product"),
+            current_rows=curr_data,
+            previous_rows=prev_data_aligned,
+            current_ads_by_sku=curr_ads_sku_map,
+            previous_ads_by_sku=prev_ads_sku_map,
+            user_id=user_id,
+            current_period_end=curr_end,
+            previous_period_end=prev_end,
+            promotions_placement=promotions_placement,
+        )
+        try:
+            if period_mode == "last_30_days":
+                comparison_current_rows = (
+                    response_payload.get("skuwise_items_global") or []
+                    if country == "global" else response_payload.get("skuwise_items") or []
+                )
+                comparison_previous_rows = (
+                    response_payload.get("previous_skuwise_items_global") or []
+                    if country == "global" else response_payload.get("previous_skuwise_items") or []
+                )
+                comparison_labels = ("Last 30 Days", "Previous 30 Days")
+            else:
+                comparison_current_rows = curr_data
+                comparison_previous_rows = prev_data_aligned
+                labels = response_payload.get("periods") or {}
+                comparison_labels = (
+                    (labels.get("current_mtd") or {}).get("label") or "Current MTD",
+                    (labels.get("previous") or {}).get("label") or "Previous MTD",
+                )
+            response_payload["unit_economics_comparisons"] = _build_unit_economics_comparisons(
+                comparison_current_rows,
+                comparison_previous_rows,
+                country=country,
+                currency=response_payload.get("currency") or "USD",
+                label_a=comparison_labels[0],
+                label_b=comparison_labels[1],
+                current_ads_by_sku=curr_ads_sku_map,
+                previous_ads_by_sku=prev_ads_sku_map,
+                user_id=user_id,
+                current_period_end=curr_end,
+                previous_period_end=prev_end,
+                promotions_placement=promotions_placement,
+            )
+        except Exception:
+            current_app.logger.exception("Could not cache SKU Unit Economics comparisons")
+            response_payload["unit_economics_comparisons"] = {}
         return jsonify(response_payload), 200
 
     except Exception as e:
