@@ -31,10 +31,18 @@ type ComparisonTableRow = Row & {
   signClassName?: string;
   deltaValue?: string;
   deltaDirection?: string;
+  metricKey?: string;
+};
+
+const lowerIsBetterMetricKeys = new Set(["fees", "selling_fees", "fba_fees", "fees_pct", "net_taxes", "ads", "product_spend", "display_spend", "acos", "promotions", "promotions_pct", "refund_sales", "returns"]);
+
+const isZeroComparisonValue = (value: string) => {
+  const numeric = Number(String(value || "").replace(/,/g, "").replace(/%/g, "").trim());
+  return Number.isFinite(numeric) && numeric === 0;
 };
 
 function getMetricSign(key: string) {
-  const positiveKeys = new Set(["units", "units_sold", "net_units_sold", "sales", "gross_sales", "net_sales", "net_credits", "misc_transaction"]);
+  const positiveKeys = new Set(["units", "units_sold", "net_units_sold", "sales", "gross_sales", "net_sales", "net_credits", "misc_transaction", "other"]);
   const negativeKeys = new Set(["returns", "refund_sales", "tax_and_credits", "promotions", "promotional_rebates", "cogs", "fees", "fees_pct", "selling_fees", "fba_fees", "net_taxes", "ads", "product_spend", "display_spend"]);
   if (positiveKeys.has(key)) {
     return { text: "(+)" as const, className: "text-green-700" };
@@ -227,17 +235,17 @@ export default function SKUCompare({
       const expanded = canExpand && expandedRows.has(row.key);
       const parentSign = getMetricSign(row.key);
       const parent: ComparisonTableRow = {
-        id: row.key, metric: row.label, a: row.a, b: row.b, canExpand, expanded,
+        id: row.key, metric: row.label, metricKey: row.key, a: row.a, b: row.b, canExpand, expanded,
         signText: parentSign?.text, signClassName: parentSign?.className,
-        deltaValue: row.delta?.value, deltaDirection: row.delta?.direction,
+        deltaValue: row.delta?.value || (row.key === "display_spend" && isZeroComparisonValue(row.a) && isZeroComparisonValue(row.b) ? "0.00%" : undefined), deltaDirection: row.delta?.direction || (row.key === "display_spend" && isZeroComparisonValue(row.a) && isZeroComparisonValue(row.b) ? "flat" : undefined),
       };
       if (!canExpand || !expanded) return [parent];
       return [parent, ...(row.breakdown || []).map((detail) => ({
-        id: `${row.key}:${detail.key}`, metric: detail.label, a: detail.a, b: detail.b,
+        id: `${row.key}:${detail.key}`, metric: detail.label, metricKey: detail.key, a: detail.a, b: detail.b,
         isBreakdown: true,
         signText: getMetricSign(detail.key)?.text,
         signClassName: getMetricSign(detail.key)?.className,
-        deltaValue: detail.delta?.value, deltaDirection: detail.delta?.direction,
+        deltaValue: detail.delta?.value || (detail.key === "display_spend" && isZeroComparisonValue(detail.a) && isZeroComparisonValue(detail.b) ? "0.00%" : undefined), deltaDirection: detail.delta?.direction || (detail.key === "display_spend" && isZeroComparisonValue(detail.a) && isZeroComparisonValue(detail.b) ? "flat" : undefined),
       }))];
     })
     : [];
@@ -250,8 +258,12 @@ export default function SKUCompare({
       headerClassName: "!text-left",
       cellClassName: "!text-left",
       render: (row) => {
+        const lowerIsBetter = lowerIsBetterMetricKeys.has(row.metricKey || "");
+        const deltaIsFavorable = lowerIsBetter
+          ? row.deltaDirection === "down"
+          : row.deltaDirection === "up";
         const delta = row.deltaValue ? (
-          <span className={`ml-auto shrink-0 pl-2 text-xs font-semibold tabular-nums ${row.deltaDirection === "down" ? "text-[#ff5c5c]" : row.deltaDirection === "up" ? "text-[#5EA68E]" : "text-gray-500"}`}>
+          <span className={`ml-auto shrink-0 pl-2 text-xs font-semibold tabular-nums ${row.deltaDirection === "flat" ? "text-gray-500" : deltaIsFavorable ? "text-[#5EA68E]" : "text-[#ff5c5c]"}`}>
             {row.deltaDirection === "up" ? "▲" : row.deltaDirection === "down" ? "▼" : "•"} {row.deltaValue}
           </span>
         ) : null;

@@ -814,6 +814,11 @@ const getPrevYearLabel = (selectedYear: number) => {
   return String(selectedYear - 1); // 2024
 };
 
+const isLowerIsBetterMetric = (label: string) => {
+  const metric = String(label || "").trim().toLowerCase();
+  return /\bfees?\b|\bspend\b|\bads?\b|\badvertising\b|acos|ad cost of sales|net taxes|sponsored (product|display|brand)/.test(metric);
+};
+
 const splitMetricValue = (value: string, lowerIsBetter = false) => {
   const v = String(value || "").trim();
 
@@ -2540,7 +2545,7 @@ const RightProductDrawer: React.FC<RightProductDrawerProps> = ({
                     {sortedMetrics.map((m, i) => {
                       const metricLabel = m.label.trim().toLowerCase();
                       const isAdsMetric = metricLabel === "ads" || metricLabel === "productwise ads spend";
-                      const { main, delta, deltaColor } = splitMetricValue(m.value, isAdsMetric);
+                      const { main, delta, deltaColor } = splitMetricValue(m.value, isLowerIsBetterMetric(m.label));
                       const adsRate = isAdsMetric ? monthlyAdsRate : undefined;
 
                       const displayMain =

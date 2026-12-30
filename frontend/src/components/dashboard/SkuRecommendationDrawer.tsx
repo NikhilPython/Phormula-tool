@@ -150,6 +150,11 @@ const formatMoneyTwoDecimal = (value: any, currency?: CurrencyCode | string) => 
   })}`;
 };
 
+const isLowerIsBetterMetric = (label: string) => {
+  const metric = String(label || "").trim().toLowerCase();
+  return /\bfees?\b|\bspend\b|\bads?\b|\badvertising\b|acos|ad cost of sales|net taxes|sponsored (product|display|brand)/.test(metric);
+};
+
 const splitMetricValue = (value: string, lowerIsBetter = false) => {
   const v = String(value || "").trim();
 
@@ -512,7 +517,7 @@ export default function SkuRecommendationDrawer({
                     {sortedMetrics.map((m, i) => {
                       const metricLabel = m.label.trim().toLowerCase();
                       const isAdsMetric = metricLabel === "ads";
-                      const { main, delta, deltaColor } = splitMetricValue(m.value, isAdsMetric);
+                      const { main, delta, deltaColor } = splitMetricValue(m.value, isLowerIsBetterMetric(m.label));
                       const adsRate = isAdsMetric ? m.adsRate : undefined;
 
                       const displayMain = formatRecommendationCardMainValue(
