@@ -55,6 +55,18 @@ const PERIOD_FILTER_OPTIONS: PeriodRangeOption[] = [
   { value: "avg12", label: "Last 12 Months Avg.", range: "last12months" },
 ];
 
+function getPeriodHeader(period: Period | undefined, fallback: string) {
+  if (!period) return fallback;
+  if (period.type === "quarter") {
+    const [year, month] = period.anchor.split("-").map(Number);
+    const quarter = Math.floor(((month || 1) - 1) / 3) + 1;
+    return `Q${quarter}'${String(year).slice(-2)}`;
+  }
+  if (["last6", "last12", "avg6", "avg12"].includes(period.type)) {
+    return PERIOD_FILTER_OPTIONS.find((option) => option.value === period.type)?.label || period.label || fallback;
+  }
+  return period.label || fallback;
+}
 const MONTH_NAMES = [
   "january", "february", "march", "april", "may", "june",
   "july", "august", "september", "october", "november", "december",
@@ -269,14 +281,14 @@ export default function SKUCompare({
     },
     {
       key: "a",
-      header: data?.period_a.label || "Period A",
+      header: getPeriodHeader(data?.period_a, "Period A"),
       width: "32%",
       headerClassName: "!text-center",
       cellClassName: "!text-center",
     },
     {
       key: "b",
-      header: data?.period_b.label || "Period B",
+      header: getPeriodHeader(data?.period_b, "Period B"),
       width: "32%",
       headerClassName: "!text-center",
       cellClassName: "!text-center",
@@ -318,6 +330,8 @@ export default function SKUCompare({
                   data={tableRows}
                   loading={loading}
                   loaderHeight={220}
+                  loaderFullscreen={false}
+                  loaderContainerClassName="!border-0 !shadow-none"
                   paginate={false}
                   scrollY={false}
                   stickyHeader={false}

@@ -53,6 +53,8 @@ type DataTableProps<T extends Row> = {
   bodyMaxHeight?: number | string;
   loading?: boolean;
   loaderHeight?: number | string;
+  loaderFullscreen?: boolean;
+  loaderContainerClassName?: string;
 
   headerMaxWidth?: number; // default 140
   stickyColumnKeys?: string[];
@@ -80,6 +82,8 @@ export default function DataTable<T extends Row>({
   onPageChange,
   loading = false,
   loaderHeight = 260,
+  loaderFullscreen = true,
+  loaderContainerClassName = "",
   headerMaxWidth = 130,
   stickyColumnKeys = [],
 }: DataTableProps<T>) {
@@ -207,11 +211,12 @@ export default function DataTable<T extends Row>({
       <div
         className={clsx(
           "flex items-center justify-center rounded-xl border border-slate-200 bg-white shadow-sm",
+          loaderContainerClassName,
           className
         )}
         style={{ minHeight: loaderStyleHeight }}
       >
-        <Loader fullscreen transparent />
+        <Loader fullscreen={loaderFullscreen} transparent />
       </div>
     );
   }
