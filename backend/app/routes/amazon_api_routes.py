@@ -44,6 +44,7 @@ fetch_sku_price_map,
 fetch_conversion_rate,
 add_profit_column_from_uk_profit,
 get_previous_month_mtd_payload,
+fetch_previous_period_data as fetch_previous_finance_period_data,
 _i,
 dedupe_rows_by_order_id,
 )
@@ -327,6 +328,130 @@ def _align_live_dashboard_cache_quantities(payload, country, start_day, end_day)
     if not isinstance(payload.get("data"), dict):
         return payload
     return {**payload, "data": _align_dashboard_quantities(payload["data"])}
+
+
+def _repair_cached_previous_period(payload, user_id, country):
+    """Repair legacy MTD snapshots without changing their comparison window."""
+    if country == "global":
+        return _repair_cached_global_previous_period(payload, user_id)
+    if country not in {"uk", "us"} or not isinstance(payload, dict):
+        return payload
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return payload
+    previous = data.get("previous_period")
+    if not isinstance(previous, dict) or not isinstance(previous.get("totals"), dict):
+        return payload
+    old_totals = previous["totals"]
+    # New finance responses expose refund_sales, including genuine zeroes.
+    if "refund_sales" in old_totals and old_totals.get("refund_units_version") == 2:
+        return payload
+
+    try:
+        prev_start = datetime.strptime(previous["prev_start"], "%Y-%m-%d").date()
+        prev_end = datetime.strptime(previous["prev_end"], "%Y-%m-%d").date()
+        if prev_end < prev_start or (prev_start.year, prev_start.month) != (prev_end.year, prev_end.month):
+            return payload
+        _, corrected, _ = fetch_previous_finance_period_data(user_id, country, prev_start, prev_end)
+        # Do not replace existing nonzero historical sales when the source is unavailable.
+        if (
+            not any(corrected.get(key) for key in ("quantity", "return_quantity", "gross_sales", "refund_sales"))
+            and any(old_totals.get(key) for key in ("quantity", "gross_sales", "net_sales"))
+        ):
+            return payload
+    except (KeyError, TypeError, ValueError):
+        return payload
+    except Exception:
+        from flask import current_app
+        current_app.logger.warning("Unable to repair cached previous-period finance totals", exc_info=True)
+        return payload
+
+    # Only repair values affected by the refund bug; keep the saved fees,
+    # advertising and reimbursement totals intact.
+    repaired = {**old_totals, **{
+        key: corrected[key] for key in (
+            "quantity", "return_quantity", "total_quantity", "gross_sales",
+            "refund_sales", "net_sales", "asp", "promotional_rebates",
+            "promotional_rebates_percentage", "refund_units_version",
+        ) if key in corrected
+    }}
+    net_sales = _dashboard_number(repaired.get("net_sales"))
+    repaired["profit_percentage"] = _dashboard_number(
+        _dashboard_number(repaired.get("cm2_profit")) / net_sales * 100
+    ) if net_sales else 0.0
+    current_totals = {**(data.get("totals") or {}), **(data.get("derived_totals") or {})}
+    # Some older snapshots lack the current net quantity in their totals.
+    # Preserve the already-computed current card value in that case.
+    current_units = (data.get("dashboard_card_metrics") or {}).get("units", {}).get("current")
+    if current_totals.get("total_quantity") is None and current_units is not None:
+        current_totals["total_quantity"] = current_units
+    return {**payload, "data": {
+        **data,
+        "previous_period": {**previous, "totals": repaired},
+        "dashboard_card_metrics": _build_dashboard_card_metrics(current_totals, repaired),
+    }}
+
+
+def _global_previous_card_metrics(data, previous_global):
+    """One backend contract for fresh and cached Global MTD cards."""
+    def previous_source(country):
+        return previous_global.get(f"dashboard_totals_{country}") or {
+            **(previous_global.get(f"derived_totals_{country}") or {}),
+            **(previous_global.get(f"aligned_totals_{country}") or {}),
+        }
+
+    metrics = _build_dashboard_card_metrics(data.get("derived_totals_global") or {}, previous_source("global"))
+    by_country = {}
+    for country in ("uk", "us"):
+        total = next((row for row in data.get(f"skuwise_items_{country}", []) or []
+                      if str(row.get("sku") or "").strip().upper() in {"TOTAL", "GRAND_TOTAL"}
+                      or str(row.get("product_name") or "").strip().lower() in {"total", "grand total"}), {})
+        by_country[country] = _build_dashboard_card_metrics(total, previous_source(country))
+    return {**data, "dashboard_card_metrics": metrics, "dashboard_card_metrics_by_country": by_country,
+            "previous_refund_units_version": previous_source("global").get("refund_units_version")}
+
+
+def _repair_cached_global_previous_period(payload, user_id):
+    """Rehydrate legacy Global snapshots using their saved UK/US date windows."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), dict):
+        return payload
+    data = payload["data"]
+    previous = payload.get("previousSkuwiseGlobalData")
+    if not isinstance(previous, dict):
+        return payload
+    if (data.get("previous_refund_units_version") == 2 and
+        (previous.get("dashboard_totals_global") or {}).get("refund_units_version") == 2):
+        return payload
+    try:
+        from datetime import timedelta
+        from app.routes.live_data_bi_routes import get_previous_global_data_for_live_bi
+        period = previous["previous_period"]
+        start = datetime.strptime(period["prev_start"], "%Y-%m-%d").date()
+        end = datetime.strptime(period["prev_end"], "%Y-%m-%d").date()
+        ends = {country: datetime.strptime(period.get(f"prev_end_{country}") or period["prev_end"], "%Y-%m-%d").date()
+                for country in ("uk", "us")}
+        if any(d < start or (d.year, d.month) != (start.year, start.month) for d in (end, *ends.values())):
+            return payload
+        next_month = (start.replace(day=28) + timedelta(days=4)).replace(day=1)
+        fresh = get_previous_global_data_for_live_bi(
+            user_id, as_of=next_month.isoformat(), start_day=start.day, end_day=end.day,
+            end_day_uk=ends["uk"].day, end_day_us=ends["us"].day,
+        )
+        # Never replace a previously available marketplace with a failed/empty fetch.
+        if not set(previous.get("available_countries") or []).issubset(fresh.get("available_countries") or []):
+            return payload
+        for market in ("uk", "us", "global"):
+            old = previous.get(f"dashboard_totals_{market}") or {}
+            new = fresh.get(f"dashboard_totals_{market}") or {}
+            if any(old.get(k) for k in ("quantity", "gross_sales", "net_sales")) and not any(
+                new.get(k) for k in ("quantity", "gross_sales", "net_sales", "refund_sales")
+            ):
+                return payload
+        return {**payload, "data": _global_previous_card_metrics(data, fresh), "previousSkuwiseGlobalData": fresh}
+    except Exception:
+        from flask import current_app
+        current_app.logger.warning("Unable to repair cached Global previous-period finance totals", exc_info=True)
+        return payload
 
 
 def _round_dashboard_payload_numbers(value):
@@ -2972,35 +3097,10 @@ def finances_mtd_transactions():
                 end_day_uk=request.args.get("end_day_uk", type=int),
                 end_day_us=request.args.get("end_day_us", type=int),
             )
-            previous_source = previous_global.get("dashboard_totals_global") or {
-                **(previous_global.get("derived_totals_global") or {}),
-                **(previous_global.get("aligned_totals_global") or {}),
-            }
         except Exception:
-            previous_source = {}
+            previous_global = {}
 
-        payload_out["dashboard_card_metrics"] = _build_dashboard_card_metrics(
-            payload_out.get("derived_totals_global") or {},
-            previous_source,
-        )
-        payload_out["dashboard_card_metrics_by_country"] = {}
-        for card_country in ("uk", "us"):
-            current_rows = payload_out.get(f"skuwise_items_{card_country}") or []
-            current_total = next(
-                (
-                    row for row in current_rows
-                    if str(row.get("sku") or "").strip().upper() in {"TOTAL", "GRAND_TOTAL"}
-                    or str(row.get("product_name") or "").strip().lower() in {"total", "grand total"}
-                ),
-                {},
-            )
-            previous_country_source = previous_global.get(f"dashboard_totals_{card_country}") or {
-                **(previous_global.get(f"derived_totals_{card_country}") or {}),
-                **(previous_global.get(f"aligned_totals_{card_country}") or {}),
-            }
-            payload_out["dashboard_card_metrics_by_country"][card_country] = (
-                _build_dashboard_card_metrics(current_total, previous_country_source)
-            )
+        payload_out = _global_previous_card_metrics(payload_out, previous_global)
         return jsonify(_json_safe(payload_out)), 200
 
     transaction_status = (
@@ -5609,6 +5709,7 @@ def save_live_dashboard_data():
         if snapshot.get("complete") is False:
             return jsonify({"success": False, "error": "Incomplete snapshot not published"}), 422
         try:
+            snapshot = _repair_cached_previous_period(snapshot, user_id, params["country"])
             snapshot = _align_live_dashboard_cache_quantities(
                 snapshot, params["country"], params["start_day"], params["end_day"]
             )
@@ -5738,6 +5839,7 @@ def save_live_dashboard_data():
         # Compatibility with snapshots saved before this patch: align in memory
         # only; never lock or rewrite JSONB when serving an ordinary GET.
         data = dict(row)
+        data["payload"] = _repair_cached_previous_period(data["payload"], user_id, params["country"])
         data["payload"] = _align_live_dashboard_cache_quantities(
             data["payload"], params["country"],
             params["start_day"], params["end_day"]

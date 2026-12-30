@@ -3458,7 +3458,11 @@ def fetch_previous_period_data(user_id, country, prev_start: date, prev_end: dat
         if not rows:
             return [], {
                 "quantity": 0.0,
+                "return_quantity": 0.0,
+                "total_quantity": 0.0,
                 "gross_sales": 0.0,
+                "refund_sales": 0.0,
+                "refund_units_version": 2,
                 "net_sales": 0.0,
                 "profit": 0.0,
                 "asp": 0.0,
@@ -3483,6 +3487,11 @@ def fetch_previous_period_data(user_id, country, prev_start: date, prev_end: dat
             }, []
 
         df = pd.DataFrame(rows, columns=result.keys())
+        if str(country).lower() == "us":
+            from app.utils.us_process_utils import annotate_historical_us_return_units
+            df = annotate_historical_us_return_units(
+                conn, df, user_id, country, calendar.month_name[prev_start.month].lower(), prev_start.year
+            )
 
     return previous_period_metrics_from_df(df, country)
 
@@ -3512,17 +3521,19 @@ def previous_period_metrics_from_df(df: pd.DataFrame, country: str, *, sku_metri
         .str.lower()
     )
 
-    # Previous-period dashboard Units must show gross Shipment units only.
-    # Do not subtract Refund units and do not include reimbursement/other rows.
+    # Preserve gross Shipment units separately; the KPI uses net units.
+    # Reimbursement/other rows must not contribute to sold or returned units.
     shipment_mask = type_normalized.eq("shipment")
     refund_mask = type_normalized.eq("refund")
 
     raw_quantity = safe_num(df.get("quantity", 0.0)).abs()
     sales_quantity = raw_quantity.where(shipment_mask, 0.0)
     return_quantity = raw_quantity.where(refund_mask, 0.0)
+    if "__historical_return_quantity" in df.columns:
+        return_quantity = safe_num(df["__historical_return_quantity"]).where(refund_mask, 0.0)
 
     quantity_total = float(sales_quantity.sum())
-    total_quantity = quantity_total
+    total_quantity = quantity_total - float(return_quantity.sum())
 
     # Build series (your existing logic)
     ps   = safe_num(df.get("product_sales", 0.0))
@@ -3536,8 +3547,9 @@ def previous_period_metrics_from_df(df: pd.DataFrame, country: str, *, sku_metri
 
     mft  = safe_num(df.get("marketplace_facilitator_tax", 0.0))  # ✅ for tax_and_credits
 
-    # Gross Sales business rule: product_sales only.
-    gross_sales_total = float(ps.sum())
+    # Match the historical P&L: gross sales exclude refund rows entirely.
+    # Otherwise negative refund sales are deducted here and again in net sales.
+    gross_sales_total = float(ps.loc[~refund_mask].sum())
 
     # Refund sales use the same refund/return mask created above.
     refund_sales_total = float(ps.loc[refund_mask].abs().sum())
@@ -3661,6 +3673,8 @@ def previous_period_metrics_from_df(df: pd.DataFrame, country: str, *, sku_metri
         "return_quantity": round(float(return_quantity.sum()), 2),
         "total_quantity": round(total_quantity, 2),
         "gross_sales": round(gross_sales_total, 2),
+        "refund_sales": round(refund_sales_total, 2),
+        "refund_units_version": 2,
         "net_sales": round(net_sales_total, 2),
         "profit": round(profit_total, 2),
         "asp": round(asp, 2),
@@ -3711,16 +3725,23 @@ def previous_period_metrics_from_df(df: pd.DataFrame, country: str, *, sku_metri
         tmp_refund_mask = tmp_type_normalized.eq("refund")
         tmp_shipment_mask = tmp_type_normalized.eq("shipment")
         tmp["sales_quantity"] = tmp["quantity"].where(tmp_shipment_mask, 0.0)
+        tmp["return_quantity"] = tmp["quantity"].where(tmp_refund_mask, 0.0)
+        if "__historical_return_quantity" in tmp.columns:
+            tmp["return_quantity"] = safe_num(tmp["__historical_return_quantity"]).where(tmp_refund_mask, 0.0)
+        tmp["net_quantity"] = tmp["sales_quantity"] - tmp["return_quantity"]
         tmp["refund_sales"] = tmp["product_sales"].where(tmp_refund_mask, 0.0).abs()
-        tmp["gross_sales"] = tmp["product_sales"]
+        tmp["gross_sales"] = tmp["product_sales"].where(~tmp_refund_mask, 0.0)
+        # Keep promotion reversals signed so daily sales reconcile to the
+        # period-wide absolute promotion deduction above.
+        promotion_direction = 1 if promotional_rebates_total >= 0 else -1
         tmp["net_sales"] = (
             tmp["gross_sales"]
             - tmp["refund_sales"]
-            - tmp["promotional_rebates"].abs()
+            - tmp["promotional_rebates"] * promotion_direction
         )
 
         g = tmp.groupby("date_only", as_index=False).agg(
-            quantity=("sales_quantity", "sum"),
+            quantity=("net_quantity", "sum"),
             net_sales=("net_sales", "sum"),
         )
 

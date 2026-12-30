@@ -530,6 +530,20 @@ def us_return_rows_with_history(conn, df_, user_id, country, month, year):
     )
 
 
+def annotate_historical_us_return_units(conn, df, user_id, country, month, year):
+    """Apply the monthly P&L refund selection to historical comparison units only."""
+    work = df.copy()
+    work["type_norm"] = work["type"].fillna("").astype(str).str.strip().str.casefold()
+    work["__historical_return_row"] = range(len(work))
+    selected = us_return_rows_with_history(conn, work, user_id, country, month, year)
+    selected_ids = selected["__historical_return_row"].dropna()
+    work["__historical_return_quantity"] = (
+        pd.to_numeric(work["quantity"], errors="coerce").fillna(0).abs()
+        .where(work["__historical_return_row"].isin(selected_ids), 0)
+    )
+    return work.drop(columns=["__historical_return_row"])
+
+
 def us_monthly_net_fee_components(df_, refund_rows):
     """Net order costs against signed fee credits from unique refund events."""
     row_type = df_["type"].fillna("").astype(str).str.strip().str.casefold()

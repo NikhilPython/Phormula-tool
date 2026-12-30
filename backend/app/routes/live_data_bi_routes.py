@@ -2983,7 +2983,9 @@ def _live_ai_cache_is_empty(cached_ai):
 def _live_summary_finance_totals(daily_totals, finance_totals):
     """Use the previous-period finance KPI values, including genuine zeroes."""
     totals = dict(daily_totals)
-    for source, dest in (("quantity", "quantity"), ("net_sales", "net_sales"),
+    # The dashboard's Units KPI is net of refunds; quantity alone is gross.
+    quantity_source = "total_quantity" if "total_quantity" in finance_totals else "quantity"
+    for source, dest in ((quantity_source, "quantity"), ("net_sales", "net_sales"),
                          ("profit", "profit"), ("asp", "total_asp"),
                          ("cm2_profit", "cm2_profit")):
         try:
@@ -8235,9 +8237,10 @@ def _build_global_skuwise(us_df, uk_df):
     global_df["country"] = "global"
     global_df["currency"] = "USD"
     if "quantity" in global_df.columns and "net_sales" in global_df.columns:
+        units_col = "total_quantity" if "total_quantity" in global_df.columns else "quantity"
         global_df["asp"] = global_df.apply(
-            lambda r: float(r["net_sales"]) / float(r["quantity"])
-            if float(r.get("quantity", 0) or 0) else 0,
+            lambda r: float(r["net_sales"]) / float(r[units_col])
+            if float(r.get(units_col, 0) or 0) else 0,
             axis=1,
         )
     if "quantity" in global_df.columns and "profit" in global_df.columns:
@@ -8306,7 +8309,7 @@ def _append_total_row(items, country):
 def combine_previous_dashboard_totals(uk_totals, us_totals, uk_to_usd_rate):
     """Convert additive UK finance totals once, then derive global ratios."""
     money_fields = (
-        "gross_sales", "net_sales", "profit", "platform_fee", "advertising_fees",
+        "gross_sales", "refund_sales", "net_sales", "profit", "platform_fee", "advertising_fees",
         "cm2_profit", "promotional_rebates", "previous_net_reimbursement", "cogs",
         "amazon_fees", "tax_and_credits", "misc_transaction", "lost_total",
         "platform_fee_inventory_storage", "platformfeenew", "platform_fee_new",
@@ -8318,7 +8321,8 @@ def combine_previous_dashboard_totals(uk_totals, us_totals, uk_to_usd_rate):
     def totals(source, rate, currency):
         out = {key: float(source.get(key, 0) or 0) * rate for key in money_fields}
         out.update({key: float(source.get(key, 0) or 0) for key in quantity_fields})
-        out["total_quantity"] = float(source.get("total_quantity", out["quantity"]) or 0)
+        out["total_quantity"] = (out["quantity"] - out["return_quantity"]
+                                 if "quantity" in source else float(source.get("total_quantity") or 0))
         return ratios(out, currency)
 
     def ratios(out, currency):
@@ -8328,6 +8332,7 @@ def combine_previous_dashboard_totals(uk_totals, us_totals, uk_to_usd_rate):
         out["profit_percentage"] = out["cm2_profit"] / net_sales * 100 if net_sales else 0.0
         out["promotional_rebates_percentage"] = out["promotional_rebates"] / net_sales * 100 if net_sales else 0.0
         out["currency"] = currency
+        out["refund_units_version"] = 2
         return out
 
     uk = totals(uk_totals or {}, float(uk_to_usd_rate), "USD")
