@@ -251,7 +251,7 @@ def register_background_dashboard_refresh(celery_app, flask_app):
                 if not isinstance(bi,dict) or bi.get("error") or bi.get("success") is False:
                     raise RuntimeError("Post-Ads BI response invalid")
                 last30_bi = call("live_last_30_days", "GET", "/live_last_30_days", {
-                    "countryName": country, "as_of": today.isoformat()}, timeout=900)
+                    "countryName": country}, timeout=900)
                 if not isinstance(last30_bi, dict) or not last30_bi.get("aligned_totals"):
                     raise RuntimeError("Post-Ads Last 30 days response invalid")
                 final_snapshot = make_snapshot(mtd, bi, "final")

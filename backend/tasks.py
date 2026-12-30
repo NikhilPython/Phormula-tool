@@ -727,7 +727,7 @@ def _refresh_dashboard_market(base_url, market):
         "end_day": str(today.day),
     }
     live_bi_payload = load_dashboard_data("/live_mtd_bi", live_bi_params)
-    last30_params = {"countryName": country, "as_of": today.isoformat()}
+    last30_params = {"countryName": country}
     last30_bi_payload = load_dashboard_data("/live_last_30_days", last30_params)
 
     if not mtd_payload or not live_bi_payload:
