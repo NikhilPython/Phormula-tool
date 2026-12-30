@@ -1,5 +1,28 @@
 // lib/dashboard/date.ts
 
+export function shiftISODate(isoDate: string | null | undefined, days: number) {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return "";
+  const date = new Date(`${isoDate}T00:00:00.000Z`);
+  if (!Number.isFinite(date.getTime())) return "";
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+type RollingPeriod = { start_date?: string; end_date?: string; start?: string; end?: string };
+
+export function hasCompletedLast30DaysPeriods(
+  periods: { current_mtd?: RollingPeriod; previous?: RollingPeriod } | null | undefined,
+  asOf: string,
+) {
+  const current = periods?.current_mtd;
+  const previous = periods?.previous;
+  return Boolean(asOf && current && previous &&
+    (current.start_date || current.start) === shiftISODate(asOf, -30) &&
+    (current.end_date || current.end) === shiftISODate(asOf, -1) &&
+    (previous.start_date || previous.start) === shiftISODate(asOf, -60) &&
+    (previous.end_date || previous.end) === shiftISODate(asOf, -31));
+}
+
 export function getMonthCompletedPctTillYesterday(
   timestamp?: number | string | Date | null,
   timeZone?: string

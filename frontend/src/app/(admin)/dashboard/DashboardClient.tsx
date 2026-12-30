@@ -18,6 +18,7 @@ import {
     getPrevISTYearMonth,
     getPrevMonthShortLabel,
     getISTDayInfo,
+    hasCompletedLast30DaysPeriods,
 } from "@/lib/dashboard/date";
 import {
     fmtGBP,
@@ -2282,6 +2283,12 @@ export default function DashboardPage() {
             : getRegionISODateFromTimestamp(dashboardDateAnchor, dashboardTimeRegion);
     }, [platform, dashboardDateAnchor, dashboardTimeRegion, getRegionISODateFromTimestamp]);
 
+    // Use the US calendar for the combined UK + US rolling period: a day
+    // has to be complete in both marketplaces before Global can include it.
+    const rollingAsOfISO = platform === "global"
+        ? getRegionISODateFromTimestamp(dashboardDateAnchor, "US")
+        : dashboardAllowedEndISO;
+
     const dashboardAllowedDay = useMemo(() => {
         return platform === "global"
             ? Number(dashboardAllowedEndISO.slice(8, 10)) || 1
@@ -2979,7 +2986,7 @@ export default function DashboardPage() {
         const token = typeof window !== "undefined" ? localStorage.getItem("jwtToken") : null;
         const params = new URLSearchParams({
             countryName: biCountryName.toLowerCase(),
-            as_of: dashboardAllowedEndISO,
+            as_of: rollingAsOfISO,
             promotions_placement: dashboardPnlPlacementsRef.current.promotions.stage,
             amazon_fees_placement: dashboardPnlPlacementsRef.current.amazonFees.stage,
         });
@@ -2993,8 +3000,13 @@ export default function DashboardPage() {
         const json: BiApiResponse & Record<string, any> = await response.json();
         const alignedTotals = json?.aligned_totals;
         if (!alignedTotals) throw new Error("Last 30 days response is missing aligned_totals");
+        if (["uk", "us", "global"].includes(biCountryName.toLowerCase()) &&
+            (json.last30_window_version !== 2 ||
+                !hasCompletedLast30DaysPeriods(json.periods, rollingAsOfISO))) {
+            throw new Error("Last 30 days response does not contain two completed 30-day periods");
+        }
         return { ...json, aligned_totals: alignedTotals };
-    }, [biCountryName, dashboardAllowedEndISO]);
+    }, [biCountryName, rollingAsOfISO]);
     const [liveBiReady, setLiveBiReady] = useState(false);
     const retryRef = useRef(0);
 
@@ -5073,7 +5085,9 @@ export default function DashboardPage() {
             ? last30PayloadCacheRef.current
             : mtdPayloadCacheRef.current;
         if (period === "last30" && ["uk", "us", "global"].includes(biCountryName.toLowerCase()) &&
-            cached?.payload?.last30_totals?.refund_units_version !== 3) {
+            (cached?.payload?.last30_totals?.refund_units_version !== 3 ||
+                cached?.payload?.last30_window_version !== 2 ||
+                !hasCompletedLast30DaysPeriods(cached?.payload?.periods, rollingAsOfISO))) {
             const scope = currentRefreshScopeRef.current;
             const revision = snapshotRevisionRef.current;
             setLast30Loading(true);
@@ -5109,7 +5123,7 @@ export default function DashboardPage() {
         setBiPeriods(mtd?.periods ?? cached?.payload?.periods ?? null);
         setBiError(null);
         setComparisonPeriod(period);
-    }, [comparisonPeriod, shouldShowDummyUi, liveBiPayload, biAlignedTotals, biDailySeries, biPeriods, biCountryName, fetchLast30Payload]);
+    }, [comparisonPeriod, shouldShowDummyUi, liveBiPayload, biAlignedTotals, biDailySeries, biPeriods, biCountryName, rollingAsOfISO, fetchLast30Payload]);
 
     // One tracked manual refresh per dashboard cache key. The old cache remains
     // published until all required steps finish and the final snapshot is saved.
@@ -5516,7 +5530,10 @@ export default function DashboardPage() {
             periods: parsed?.biPeriods ?? null,
         };
         fullMtdBiPayloadCacheRef.current = null;
-        last30PayloadCacheRef.current = parsed?.last30BiPayload?.aligned_totals
+        last30PayloadCacheRef.current = parsed?.last30BiPayload?.aligned_totals &&
+            (!["uk", "us", "global"].includes(biCountryName.toLowerCase()) ||
+                (parsed.last30BiPayload.last30_window_version === 2 &&
+                    hasCompletedLast30DaysPeriods(parsed.last30BiPayload.periods, rollingAsOfISO)))
             ? { payload: parsed.last30BiPayload, totals: parsed.last30BiPayload.aligned_totals }
             : null;
         const wantsLast30Days = comparisonPeriodRef.current === "last30";
@@ -5605,7 +5622,7 @@ export default function DashboardPage() {
         setSummaryLoading(false);
         setBiError(null);
     }, [actionItemsCacheKey, inventoryInsightsRequestKey, normalizeRefreshTimestamp, inventoryCountry,
-        profileHomeCurrency, selectedGlobalInventoryCountry]);
+        profileHomeCurrency, selectedGlobalInventoryCountry, biCountryName, rollingAsOfISO]);
 
 
     const getDashboardCacheFromBackend = useCallback(
@@ -8586,10 +8603,8 @@ export default function DashboardPage() {
 
         const currentNetSales = comparisonPeriod === "last30"
             ? toNumber(
-                liveBiPayload?.last30_totals?.net_sales ??
                 biAlignedTotalsHome?.total_current_net_sales ??
-                stickyTableTotals.netSales ??
-                plSummaryTotals.net_sales
+                convertToDisplayCurrency(toNumber(liveBiPayload?.last30_totals?.net_sales), "USD")
             )
             : toNumber(
                 stickyTableTotals.netSales ??
@@ -8601,9 +8616,7 @@ export default function DashboardPage() {
         const previousNetSales = comparisonPeriod === "last30"
             ? toNumber(
                 biAlignedTotalsHome?.total_previous_net_sales ??
-                prevDashboard.net_sales ??
-                prevAligned.total_previous_net_sales ??
-                prevDerived.net_sales
+                convertToDisplayCurrency(toNumber(liveBiPayload?.previous_last30_totals?.net_sales), "USD")
             )
             : toNumber(
                 prevDashboard.net_sales ??
@@ -8645,6 +8658,8 @@ export default function DashboardPage() {
         data,
         comparisonPeriod,
         liveBiPayload?.last30_totals?.net_sales,
+        liveBiPayload?.previous_last30_totals?.net_sales,
+        convertToDisplayCurrency,
         biAlignedTotalsHome?.total_current_net_sales,
         biAlignedTotalsHome?.total_previous_net_sales,
         stickyTableTotals.netSales,

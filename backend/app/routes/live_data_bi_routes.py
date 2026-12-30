@@ -3387,6 +3387,18 @@ def live_mtd_vs_previous(period_mode=None):
         if amazon_fees_placement not in VALID_AMAZON_FEES_PLACEMENTS:
             return jsonify({"success": False, "error": "Invalid Amazon Fees placement"}), 400
         as_of = request.args.get("as_of")
+        if (period_mode == "last_30_days" and country in {"uk", "us", "global"}
+                and (not as_of or country == "global")):
+            # Global uses the earlier marketplace calendar (US), so neither
+            # UK nor US can contribute a still-in-progress local day.
+            market_tz = "Europe/London" if country == "uk" else "America/Los_Angeles"
+            marketplace_today = datetime.now(ZoneInfo(market_tz)).date()
+            if not as_of:
+                as_of = marketplace_today
+            elif country == "global":
+                # Older clients may send an India-calendar date, which can
+                # be tomorrow in the US. Preserve historical dates.
+                as_of = min(date.fromisoformat(as_of), marketplace_today)
 
         # ---------------------------
         # USER OBJECTIVE (SHARED WITH HISTORIC BI)
@@ -4818,6 +4830,19 @@ def live_mtd_vs_previous(period_mode=None):
 
             current_chart_rate = current_global_payload["conversion"]["rate"]
             previous_chart_rate = previous_global_payload["conversion"]["rate"]
+            if period_mode == "last_30_days":
+                # Use the same period-end exchange rate for charts, account
+                # totals and the country/product breakdowns.
+                current_chart_rate = fetch_conversion_rate(
+                    country="us", year=curr_end.year,
+                    month_name=month_name[curr_end.month].lower(),
+                    user_currency="gbp", selected_currency="usd",
+                ) or 1.0
+                previous_chart_rate = fetch_conversion_rate(
+                    country="us", year=prev_end.year,
+                    month_name=month_name[prev_end.month].lower(),
+                    user_currency="gbp", selected_currency="usd",
+                ) or 1.0
 
 
             def safe_fetch_previous_period_data_for_global(user_id, country, start_date, end_date):
@@ -5050,55 +5075,18 @@ def live_mtd_vs_previous(period_mode=None):
                 )
 
                 def add_last30_brand_spend(country, items, ads_by_sku):
-                    month_start = date(curr_end.year, curr_end.month, 1)
-                    historic_end = min(curr_end, month_start - timedelta(days=1))
-                    historic_brand_by_sku = {}
-                    historical_brand_total = None
-                    if curr_start < month_start and curr_start <= historic_end:
-                        historic_ads, _ = fetch_adsdaily_sku_mtd_ads(
-                            user_id, country, curr_start, historic_end
-                        )
-                        historic_brand_by_sku = {
-                            str(sku).strip().upper(): float(
-                                metrics.get("brand_spend", 0) or 0
-                            )
-                            for sku, metrics in historic_ads.items()
-                        }
-                        historical_brand_total = fetch_sponsored_brands_spend(
-                            user_id=user_id,
-                            country=country,
-                            start_date=curr_start,
-                            end_date=historic_end,
-                        )
-
-                    current_month_rows, current_month_totals, _ = (
-                        fetch_current_ai_values_from_skuwisemonthly(
-                            user_id=user_id,
-                            country=country,
-                            curr_end=curr_end,
-                        )
-                    )
-                    current_month_brand_by_sku = {
-                        str(row.get("sku") or "").strip().upper(): float(
-                            row.get("brand_spend", 0) or 0
-                        )
-                        for row in current_month_rows
-                        if str(row.get("sku") or "").strip()
-                    }
+                    # The daily SKU map already covers the exact rolling range.
+                    # A monthly summary may include today's partial spend.
                     brand_by_sku = {
-                        sku: historic_brand_by_sku.get(sku, 0.0)
-                        + current_month_brand_by_sku.get(sku, 0.0)
-                        for sku in set(historic_brand_by_sku)
-                        | set(current_month_brand_by_sku)
+                        str(sku).strip().upper(): float(metrics.get("brand_spend", 0) or 0)
+                        for sku, metrics in ads_by_sku.items()
                     }
-                    historical_total = (
-                        historical_brand_total
-                        if historical_brand_total is not None
-                        else sum(historic_brand_by_sku.values())
+                    brand_total = fetch_sponsored_brands_spend(
+                        user_id=user_id, country=country,
+                        start_date=curr_start, end_date=curr_end,
                     )
-                    brand_total = historical_total + float(
-                        current_month_totals.get("brand_spend", 0) or 0
-                    )
+                    if brand_total is None:
+                        brand_total = sum(brand_by_sku.values())
 
                     for row in items:
                         sku = str(row.get("sku") or "").strip()
@@ -5131,13 +5119,7 @@ def live_mtd_vs_previous(period_mode=None):
                 prev_us_items = _enrich_skuwise_period_rows(
                     prev_us_items, "us", "USD", previous_us_ads, user_id, prev_end
                 )
-                current_conversion_rate = fetch_conversion_rate(
-                    country="us",
-                    year=curr_end.year,
-                    month_name=month_name[curr_end.month].lower(),
-                    user_currency="gbp",
-                    selected_currency="usd",
-                ) or 1.0
+                current_conversion_rate = current_chart_rate
                 current_uk_df = _convert_uk_to_usd(
                     _items_to_df(current_uk_sku_items, "uk"),
                     current_conversion_rate,
@@ -5211,13 +5193,7 @@ def live_mtd_vs_previous(period_mode=None):
                     sum(float(row.get("brand_spend", 0) or 0) for row in prev_us_items),
                 )
 
-                previous_conversion_rate = fetch_conversion_rate(
-                    country="us",
-                    year=prev_end.year,
-                    month_name=month_name[prev_end.month].lower(),
-                    user_currency="gbp",
-                    selected_currency="usd",
-                ) or 1.0
+                previous_conversion_rate = previous_chart_rate
                 previous_global_last30_totals = _combine_global_last30_totals(
                     previous_us_last30_totals, previous_uk_last30_totals,
                     previous_conversion_rate,
@@ -5360,6 +5336,12 @@ def live_mtd_vs_previous(period_mode=None):
             }
 
             if period_mode == "last_30_days":
+                response_payload["conversion"] = {
+                    "current": {**(current_global_payload.get("conversion") or {}),
+                                "rate": current_chart_rate, "month": month_name[curr_end.month].lower(), "year": curr_end.year},
+                    "previous": {**(previous_global_payload.get("conversion") or {}),
+                                 "rate": previous_chart_rate, "month": month_name[prev_end.month].lower(), "year": prev_end.year},
+                }
                 global_skuwise_items = _build_skuwise_period_payload(
                     current_global_sku_items,
                     "global",
@@ -5473,6 +5455,12 @@ def live_mtd_vs_previous(period_mode=None):
 
                 _align_last30_card_totals(response_payload)
                 convert_uk_last30_response_to_usd(response_payload)
+                # Do not expose this month's unrestricted MTD account totals
+                # as rolling data via the older derived_totals response keys.
+                for region, suffix in (("global", ""), ("uk", "_uk"), ("us", "_us")):
+                    response_payload["derived_totals"][f"current_{region}"] = response_payload[f"last30_totals{suffix}"]
+                    response_payload["derived_totals"][f"previous_{region}"] = response_payload[f"previous_last30_totals{suffix}"]
+                _complete_rolling_chart_payload(response_payload, curr_start, curr_end, prev_start, prev_end)
 
             try:
                 response_payload = round_numeric_values(response_payload, ndigits=2)
@@ -5660,54 +5648,18 @@ def live_mtd_vs_previous(period_mode=None):
             }
 
         if period_mode == "last_30_days" and country in {"uk", "us"}:
-            month_start = date(curr_end.year, curr_end.month, 1)
-            historic_ads_end = min(curr_end, month_start - timedelta(days=1))
-            historic_brand_by_sku = {}
-            if curr_start < month_start and curr_start <= historic_ads_end:
-                historic_ads_sku_map, _ = fetch_adsdaily_sku_mtd_ads(
-                    user_id=user_id,
-                    country=country,
-                    start_date=curr_start,
-                    end_date=historic_ads_end,
-                )
-                historic_brand_by_sku = {
-                    str(sku).strip().upper(): float(metrics.get("brand_spend", 0) or 0)
-                    for sku, metrics in historic_ads_sku_map.items()
-                }
-            historical_brand_total = fetch_sponsored_brands_spend(
-                user_id=user_id,
-                country=country,
-                start_date=curr_start,
-                end_date=historic_ads_end,
-            )
-
-            current_month_sku_rows, current_month_totals, _ = (
-                fetch_current_ai_values_from_skuwisemonthly(
-                    user_id=user_id,
-                    country=country,
-                    curr_end=curr_end,
-                )
-            )
-            current_month_brand_by_sku = {
-                str(row.get("sku") or "").strip().upper(): float(
-                    row.get("brand_spend", 0) or 0
-                )
-                for row in current_month_sku_rows
-                if str(row.get("sku") or "").strip()
-            }
+            # Use date-filtered daily Ads instead of an unrestricted monthly
+            # total, which can include today's spend or out-of-window dates.
             last30_brand_spend_by_sku = {
-                sku: historic_brand_by_sku.get(sku, 0.0)
-                + current_month_brand_by_sku.get(sku, 0.0)
-                for sku in set(historic_brand_by_sku) | set(current_month_brand_by_sku)
+                str(sku).strip().upper(): float(metrics.get("brand_spend", 0) or 0)
+                for sku, metrics in curr_ads_sku_map.items()
             }
-            last30_brand_spend_total = (
-                (
-                    historical_brand_total
-                    if historical_brand_total is not None
-                    else sum(historic_brand_by_sku.values())
-                )
-                + float(current_month_totals.get("brand_spend", 0) or 0)
+            last30_brand_spend_total = fetch_sponsored_brands_spend(
+                user_id=user_id, country=country,
+                start_date=curr_start, end_date=curr_end,
             )
+            if last30_brand_spend_total is None:
+                last30_brand_spend_total = sum(last30_brand_spend_by_sku.values())
 
             for row in last_30_current_sku_items:
                 sku = str(row.get("sku") or "").strip()
@@ -7875,6 +7827,13 @@ def live_mtd_vs_previous(period_mode=None):
         }
 
         if period_mode == "last_30_days":
+            response_payload["periods"]["current_mtd"].update(
+                start_date=curr_start.isoformat(), end_date=curr_end.isoformat()
+            )
+            response_payload["periods"]["previous"].update(
+                start_date=prev_start.isoformat(), end_date=prev_end.isoformat()
+            )
+            _complete_rolling_chart_payload(response_payload, curr_start, curr_end, prev_start, prev_end)
             currency_code = {
                 "uk": "GBP",
                 "us": "USD",
@@ -8265,6 +8224,42 @@ def _tag_daily_series(rows, country):
         out.append(nr)
 
     return out
+
+
+def _complete_rolling_daily_series(rows, start, end):
+    """Represent completed no-transaction dates as zero, not missing points."""
+    # A completely unavailable series stays empty; do not invent a whole
+    # marketplace's sales when its data could not be fetched.
+    if not rows:
+        return []
+    dates = {row["date"]: dict(row) for row in rows
+             if start.isoformat() <= row.get("date", "") <= end.isoformat()}
+    if not dates:
+        return []
+    sample = next(iter(dates.values()))
+    tags = {key: sample[key] for key in ("country", "source_country", "currency") if key in sample}
+    result = []
+    for offset in range((end - start).days + 1):
+        day = (start + timedelta(days=offset)).isoformat()
+        row = dates.get(day, {**tags, "date": day, "quantity": 0.0,
+                              "net_quantity": 0.0, "net_sales": 0.0})
+        # Historical query rows may report shipment quantity; chart the same
+        # refund-adjusted units as the rolling account totals.
+        if row.get("net_quantity") is not None:
+            row["quantity"] = row["net_quantity"]
+        result.append(row)
+    return result
+
+
+def _complete_rolling_chart_payload(payload, curr_start, curr_end, prev_start, prev_end):
+    for series_key in ("daily_series", "daily_series_aligned"):
+        series = payload.get(series_key) or {}
+        for key, rows in series.items():
+            if key.startswith("current_mtd"):
+                series[key] = _complete_rolling_daily_series(rows, curr_start, curr_end)
+            elif key.startswith("previous"):
+                series[key] = _complete_rolling_daily_series(rows, prev_start, prev_end)
+    payload["last30_window_version"] = 2
 
 
 def _build_global_daily_series(us_rows, uk_rows_usd):
@@ -8815,10 +8810,11 @@ def get_previous_global_data_for_live_bi(
     if not us_df.empty:
         available_countries.append("us")
 
+    conversion_date = prev_end if period_mode == "last_30_days" else prev_start
     uk_to_usd_rate = fetch_conversion_rate(
         country="us",
-        year=prev_year,
-        month_name=prev_month_name,
+        year=conversion_date.year,
+        month_name=month_name[conversion_date.month].lower(),
         user_currency="gbp",
         selected_currency="usd",
     ) or 1.0

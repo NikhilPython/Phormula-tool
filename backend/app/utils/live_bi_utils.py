@@ -300,7 +300,7 @@ def get_mtd_and_prev_ranges(as_of=None, start_day=None, end_day=None):
 
 
 def get_last_30_days_ranges(as_of=None):
-    """Return the requested windows: as_of-31 through yesterday, then the prior 30 days."""
+    """Return two consecutive 30-day windows, excluding as_of itself."""
     if as_of is None:
         today = date.today()
     elif isinstance(as_of, str):
@@ -313,7 +313,7 @@ def get_last_30_days_ranges(as_of=None):
         raise ValueError("as_of must be a date or an ISO-formatted date string")
 
     current_end = today - timedelta(days=1)
-    current_start = today - timedelta(days=31)
+    current_start = today - timedelta(days=30)
     previous_end = current_start - timedelta(days=1)
     previous_start = current_start - timedelta(days=30)
 
@@ -1096,7 +1096,7 @@ def fetch_sponsored_brands_spend(
     }.get(country_key, [country_key.upper()])
 
     query = text("""
-        SELECT COALESCE(SUM(spend), 0.0)
+        SELECT SUM(spend)
         FROM public.amazon_sponsored_brands_keywords
         WHERE user_id = :user_id
           AND UPPER(TRIM(COALESCE(country, ''))) IN :country_aliases
@@ -1113,7 +1113,8 @@ def fetch_sponsored_brands_spend(
                 "start_date": start_date,
                 "end_date": end_date,
             }).scalar()
-        return float(total or 0.0)
+        # No daily keyword rows: fall back to the date-filtered SKU Ads map.
+        return float(total) if total is not None else None
     except Exception as e:
         return None
 

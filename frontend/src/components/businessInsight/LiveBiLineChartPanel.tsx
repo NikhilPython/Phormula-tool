@@ -8,6 +8,7 @@ import type { EChartsOption, EChartsType } from "echarts";
 import SegmentedToggle from "../ui/SegmentedToggle";
 import PageBreadcrumb from "../common/PageBreadCrumb";
 import Loader from "../loader/Loader";
+import { shiftISODate } from "@/lib/dashboard/date";
 
 const ReactECharts = dynamic(() => import("echarts-for-react"), {
   ssr: false,
@@ -177,28 +178,18 @@ const LiveLineChart: React.FC<{
         (!currentDataEndDate || point.date <= currentDataEndDate));
     const isPreviousMtdPoint = (point: DailyPoint) =>
       isLast30Days || !previousMonthKey || point.date.slice(0, 7) === previousMonthKey;
-    const shiftIsoDate = (isoDate: string | null | undefined, days: number) => {
-      if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return "";
-      const date = new Date(`${isoDate}T00:00:00.000Z`);
-      date.setUTCDate(date.getUTCDate() + days);
-      return date.toISOString().slice(0, 10);
-    };
-    const earliestSeriesDate = (points: DailyPoint[]) =>
-      points.map((point) => point.date).filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date)).sort()[0] || "";
+    const last30CurrentEnd = isLast30Days
+      ? getPeriodEndDate(currentPeriod) || shiftISODate(currentDataEndDate, -1)
+      : "";
+    // Use calendar boundaries, not the first sale: missing days must not shift
+    // either series, and today's partial data must never extend this axis.
     const last30CurrentStart = isLast30Days
-      ? getPeriodStartDate(currentPeriod) || earliestSeriesDate(dataCurr) || shiftIsoDate(currentDataEndDate, -29)
+      ? shiftISODate(last30CurrentEnd, -29)
       : "";
     const last30PreviousStart = isLast30Days
-      ? earliestSeriesDate(dataPrev) || shiftIsoDate(currentDataEndDate, -59)
+      ? shiftISODate(last30CurrentStart, -30)
       : "";
-    const last30CurrentEnd = getPeriodEndDate(currentPeriod) || currentDataEndDate || "";
-    const last30DayCount = (() => {
-      const start = Date.parse(`${last30CurrentStart}T00:00:00.000Z`);
-      const end = Date.parse(`${last30CurrentEnd}T00:00:00.000Z`);
-      return Number.isFinite(start) && Number.isFinite(end) && end >= start
-        ? Math.floor((end - start) / 86400000) + 1
-        : 30;
-    })();
+    const last30DayCount = 30;
     const getSeriesAxisDay = (point: DailyPoint, isCurrent: boolean) => {
       if (!isLast30Days) return getDay(point.date);
       const startDate = isCurrent ? last30CurrentStart : last30PreviousStart;
@@ -210,7 +201,7 @@ const LiveLineChart: React.FC<{
     };
     const shouldCapCurrentToDataEnd = !isLast30Days && !!currentDataEndDate;
     const expectedCurrentEndDay = useMemo(() => {
-      if (isLast30Days) return currentDataEndDate ? last30DayCount : null;
+      if (isLast30Days) return last30DayCount;
       const explicitEndDay = getDay(getPeriodEndDate(currentPeriod));
       const periodEndDay = Number.isFinite(explicitEndDay) ? clampDay(explicitEndDay) : null;
 
@@ -321,6 +312,9 @@ const LiveLineChart: React.FC<{
 
 
     const axisDays = useMemo<AxisDay[]>(() => {
+      if (isLast30Days) {
+        return Array.from({ length: last30DayCount }, (_, i) => ({ day: i + 1 }));
+      }
       const hasRealMetricValue = (point: DailyPoint | undefined) => {
         if (!point) return false;
 
@@ -444,7 +438,7 @@ const LiveLineChart: React.FC<{
     const xAxis = useMemo(
       () => axisDays.map(({ day }) => {
         if (!isLast30Days || !last30CurrentStart) return String(day);
-        const date = new Date(`${shiftIsoDate(last30CurrentStart, day - 1)}T00:00:00.000Z`);
+        const date = new Date(`${shiftISODate(last30CurrentStart, day - 1)}T00:00:00.000Z`);
         if (!Number.isFinite(date.getTime())) return String(day);
         return `${MONTH_NAMES[date.getUTCMonth()]} ${date.getUTCDate()}`;
       }),
@@ -480,7 +474,7 @@ const LiveLineChart: React.FC<{
             isCurrentMtdPoint(d)
         );
         const value = pickValue(pt);
-        return day === expectedCurrentEndDay && value == null ? 0 : value;
+        return !isLast30Days && day === expectedCurrentEndDay && value == null ? 0 : value;
       });
     }, [axisDays, dataCurr, metric, expectedCurrentEndDay, shouldCapCurrentToDataEnd, currentDataEndDate, getSeriesAxisDay, currentMonthKey, isLast30Days, isCurrentMtdPoint]);
 
