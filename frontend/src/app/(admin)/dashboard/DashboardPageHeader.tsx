@@ -70,12 +70,13 @@ export default function DashboardPageHeader<TTab extends string = string>({
     const tabsContentRef = React.useRef<HTMLDivElement | null>(null);
     const periodRef = React.useRef<HTMLDivElement | null>(null);
     const backRef = React.useRef<HTMLButtonElement | null>(null);
-    const [toolbarLayout, setToolbarLayout] = React.useState<"full" | "carousel" | "stacked">("full");
+    const salesLabelsRef = React.useRef<HTMLDivElement | null>(null);
+    const [toolbarLayout, setToolbarLayout] = React.useState<"full" | "carousel">("carousel");
     const [showBackControl, setShowBackControl] = React.useState(false);
     const showPeriodControl = Boolean(onComparisonPeriodChange) && activeTab !== "inventory" && activeTab !== "reviews";
     const hasBackControl = Boolean(onBackToOverview);
-    const compactControls = toolbarLayout === "carousel";
-    const stackControls = toolbarLayout === "stacked";
+    const compactControls = showPeriodControl && hasBackControl && toolbarLayout === "carousel";
+    const tabLabelsKey = TOP_TABS.map(({ label }) => label).join("\u0000");
 
     React.useEffect(() => {
         const header = stickyHeaderRef.current;
@@ -98,47 +99,45 @@ export default function DashboardPageHeader<TTab extends string = string>({
         };
     }, []);
 
-    React.useEffect(() => {
+    React.useLayoutEffect(() => {
         const toolbar = toolbarRef.current;
         const tabs = tabsContentRef.current;
         const period = periodRef.current;
         const back = backRef.current;
         if (!toolbar || !tabs) return;
 
-        const desktop = window.matchMedia("(min-width: 64rem)");
+        const salesLabels = salesLabelsRef.current;
         const updateLayout = () => {
-            if (!desktop.matches) {
+            if (!period || !back) {
                 setToolbarLayout("full");
                 return;
             }
 
             const gap = parseFloat(getComputedStyle(toolbar).columnGap) || 0;
-            const tabsWidth = tabs.getBoundingClientRect().width;
-            const periodWidth = period?.getBoundingClientRect().width ?? 0;
-            const backWidth = back?.getBoundingClientRect().width ?? 0;
-            const fullWidth = tabsWidth + periodWidth + backWidth + gap * (Number(Boolean(period)) + Number(Boolean(back)));
-            if (fullWidth <= toolbar.clientWidth) {
-                setToolbarLayout("full");
-                return;
-            }
-
-            // The carousel overlays the controls and adds one w-8 switch button.
-            const arrowWidth = 2 * parseFloat(getComputedStyle(document.documentElement).fontSize);
-            const carouselWidth = tabsWidth + Math.max(periodWidth, backWidth) + arrowWidth + 2 * gap;
-            setToolbarLayout(period && back && carouselWidth <= toolbar.clientWidth ? "carousel" : "stacked");
+            // Measure the unclipped navigation, not the width of its scroll viewport.
+            const tabsWidth = Math.max(tabs.offsetWidth, tabs.scrollWidth);
+            const periodWidth = Math.max(period.offsetWidth, period.scrollWidth);
+            const backWidth = Math.max(back.offsetWidth, back.scrollWidth);
+            const mtdLabel = salesLabels?.children[0] as HTMLElement | undefined;
+            const last30Label = salesLabels?.children[1] as HTMLElement | undefined;
+            const extraSalesWidth = comparisonPeriod === "mtd" && mtdLabel && last30Label
+                ? Math.max(0, last30Label.offsetWidth - mtdLabel.offsetWidth)
+                : 0;
+            // Base both periods on the longer label so switching periods cannot
+            // unexpectedly expose both controls on a constrained toolbar.
+            const fullWidth = tabsWidth + extraSalesWidth + periodWidth + backWidth + 2 * gap;
+            setToolbarLayout(fullWidth <= toolbar.clientWidth ? "full" : "carousel");
         };
 
         updateLayout();
         const observer = new ResizeObserver(updateLayout);
-        for (const element of [toolbar, tabs, period, back]) {
+        for (const element of [toolbar, tabs, period, back, salesLabels]) {
             if (element) observer.observe(element);
         }
-        desktop.addEventListener("change", updateLayout);
         return () => {
             observer.disconnect();
-            desktop.removeEventListener("change", updateLayout);
         };
-    }, [showTabs, showPeriodControl, hasBackControl]);
+    }, [showTabs, showPeriodControl, hasBackControl, comparisonPeriod, tabLabelsKey]);
 
     React.useEffect(() => {
         if (!compactControls) setShowBackControl(false);
@@ -217,10 +216,15 @@ export default function DashboardPageHeader<TTab extends string = string>({
 
             {showTabs && (
                 <div className="border-b border-gray-200 bg-[#F7F7F7] py-2">
-                    <div ref={toolbarRef} className={`flex flex-wrap items-center gap-x-3 gap-y-2 ${stackControls ? "" : "lg:flex-nowrap"}`}>
+                    <div ref={toolbarRef} className="relative flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2 lg:flex-nowrap">
 
-                        <div className={`order-1 min-w-0 basis-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${stackControls ? "" : "lg:basis-0 lg:flex-1"}`}>
-                            <div ref={tabsContentRef} className="w-max">
+                        <div ref={salesLabelsRef} aria-hidden="true" className="pointer-events-none invisible absolute flex w-max whitespace-nowrap text-[10px] font-medium sm:text-xs 2xl:text-sm">
+                            <span>MTD Sales</span>
+                            <span>Last 30 Days Sales</span>
+                        </div>
+
+                        <div className="order-1 min-w-0 basis-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:basis-0 lg:flex-1">
+                            <div ref={tabsContentRef} className="w-max min-w-max">
                                 <SegmentedToggle<TTab>
                                     value={activeTab}
                                     options={TOP_TABS.map((t) => ({ value: t.id, label: t.label }))}
@@ -235,7 +239,7 @@ export default function DashboardPageHeader<TTab extends string = string>({
                             </div>
                         </div>
 
-                        <div className={compactControls ? "order-2 flex shrink-0 items-center gap-3" : "contents"}>
+                        <div className={compactControls ? "order-2 ml-auto flex shrink-0 items-center gap-3 lg:ml-0" : "contents"}>
                             <div className={compactControls ? "grid items-center" : "contents"}>
                                     {showPeriodControl && onComparisonPeriodChange && (
                                         <div

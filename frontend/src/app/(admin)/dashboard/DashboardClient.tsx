@@ -1853,9 +1853,11 @@ export default function DashboardPage() {
         showChart?: boolean;
     } | null;
 
+    type ComparisonPeriod = "mtd" | "last30";
+    const [drawerComparisonPeriod, setDrawerComparisonPeriod] = useState<ComparisonPeriod | null>(null);
     const [drawerSelection, setDrawerSelection] = useState<{
         row: MonthlySkuwiseTableRow;
-        period: "mtd" | "last30";
+        period: ComparisonPeriod;
     } | null>(null);
 
     const normalizePieName = (name: any) =>
@@ -5059,7 +5061,7 @@ export default function DashboardPage() {
         ]
     );
 
-    const switchComparisonPeriod = useCallback((period: "mtd" | "last30") => {
+    const switchComparisonPeriod = useCallback((period: ComparisonPeriod) => {
         if (period === comparisonPeriod) return;
         if (shouldShowDummyUi) {
             setComparisonPeriod(period);
@@ -7035,11 +7037,11 @@ export default function DashboardPage() {
     const onlyAmazon = amazonIntegrated && !shopifyIntegrated;
     const onlyShopify = shopifyIntegrated && !amazonIntegrated;
 
-    const marketplaceFinancials = useMemo(() => {
+    const buildMarketplaceFinancials = useCallback((period: ComparisonPeriod, biPayload: typeof liveBiPayload) => {
         if (!selectedMarketplace) return null;
 
-        const isLast30 = comparisonPeriod === "last30";
-        const source = isLast30 ? liveBiPayload : data;
+        const isLast30 = period === "last30";
+        const source = isLast30 ? biPayload : data;
         const currency = isLast30 ? currencyForCountry(selectedMarketplace) : "USD";
         const currentRows = source?.[`skuwise_items_${selectedMarketplace}`];
         const previousRows = isLast30
@@ -7080,7 +7082,12 @@ export default function DashboardPage() {
             current: convertRows(currentRows),
             previous: convertRows(previousRows),
         };
-    }, [selectedMarketplace, comparisonPeriod, liveBiPayload, data, previousSkuwiseGlobalData, convertToDisplayCurrency, displayCurrency]);
+    }, [selectedMarketplace, data, previousSkuwiseGlobalData, convertToDisplayCurrency, displayCurrency]);
+
+    const marketplaceFinancials = useMemo(
+        () => buildMarketplaceFinancials(comparisonPeriod, liveBiPayload),
+        [buildMarketplaceFinancials, comparisonPeriod, liveBiPayload]
+    );
 
     const pnlMarketplaceFinancials = pnlMarketplace ? marketplaceFinancials : null;
 
@@ -7144,17 +7151,24 @@ export default function DashboardPage() {
         }));
     }, [selectedMarketplace, shouldShowDummyUi, comparisonPeriod, data, liveBiPayload, marketplaceFinancials, biSelectedRangeTotals, platform, biSourceCurrency, convertToDisplayCurrency]);
 
-    const monthlySkuwiseRows = useMemo<MonthlySkuwiseRow[]>(() => {
-        const last30SkuwiseItems = comparisonPeriod === "last30"
+    const buildMonthlySkuwiseRows = useCallback((
+        period: ComparisonPeriod,
+        biPayload: typeof liveBiPayload,
+        marketplaceRows: typeof pnlMarketplaceFinancials,
+        allowMtdFallback = true
+    ): MonthlySkuwiseRow[] => {
+        const last30SkuwiseItems = period === "last30"
             ? (platform === "global"
-                ? liveBiPayload?.skuwise_items_global ?? liveBiPayload?.skuwise_items
-                : liveBiPayload?.skuwise_items)
+                ? biPayload?.skuwise_items_global ?? biPayload?.skuwise_items
+                : biPayload?.skuwise_items)
             : null;
-        const items = pnlMarketplaceFinancials?.current ?? (Array.isArray(last30SkuwiseItems)
+        const items = marketplaceRows?.current ?? (Array.isArray(last30SkuwiseItems)
             ? last30SkuwiseItems
-            : platform === "global"
-                ? (data as any)?.skuwise_items_global ?? []
-                : (data as any)?.skuwise_items ?? []);
+            : period === "last30" && !allowMtdFallback
+                ? []
+                : platform === "global"
+                    ? (data as any)?.skuwise_items_global ?? []
+                    : (data as any)?.skuwise_items ?? []);
 
         if (!Array.isArray(items)) return [];
 
@@ -7183,18 +7197,18 @@ export default function DashboardPage() {
             return sku === "GRAND_TOTAL" || sku === "TOTAL" || name === "grand total" || name === "total";
         });
 
-        const previousSkuwiseItems = pnlMarketplaceFinancials?.previous ?? (comparisonPeriod === "last30"
+        const previousSkuwiseItems = marketplaceRows?.previous ?? (period === "last30"
             ? (platform === "global"
-                ? liveBiPayload?.previous_skuwise_items_global ?? []
-                : liveBiPayload?.previous_skuwise_items ?? [])
+                ? biPayload?.previous_skuwise_items_global ?? []
+                : biPayload?.previous_skuwise_items ?? [])
             : []);
         const previousBySku = new Map<string, any>(
             (Array.isArray(previousSkuwiseItems) ? previousSkuwiseItems : [])
                 .filter((row: any) => row?.sku || row?.product_name)
                 .map((row: any) => [String(row.sku || row.product_name).trim().toUpperCase(), row])
         );
-        const actionRows = !pnlMarketplace && Array.isArray(liveBiPayload?.all_action_rows) ? liveBiPayload.all_action_rows : [];
-        const alignedTotals = pnlMarketplace ? null : liveBiPayload?.aligned_totals;
+        const actionRows = !pnlMarketplace && Array.isArray(biPayload?.all_action_rows) ? biPayload.all_action_rows : [];
+        const alignedTotals = pnlMarketplace ? null : biPayload?.aligned_totals;
         const actionBySku = new Map<string, any>(
             actionRows.filter((row: any) => row?.sku)
                 .map((row: any) => [String(row.sku).trim().toUpperCase(), row])
@@ -7211,7 +7225,7 @@ export default function DashboardPage() {
             const cm2ActionRow = actionRow ?? (platform === "global"
                 ? actionByProduct.get(String(r.product_name ?? "").trim().toUpperCase())
                 : undefined);
-            const useComparisonRows = comparisonPeriod === "last30" || Boolean(pnlMarketplace);
+            const useComparisonRows = period === "last30" || Boolean(pnlMarketplace);
             const previousCm2PerUnit = useComparisonRows
                 ? previousRow?.cm2_profit_per_unit ?? previousRow?.cm2_profit_unit
                 : r.cm2_profit_per_unit_prev ?? cm2ActionRow?.cm2_profit_per_unit_prev;
@@ -7361,7 +7375,12 @@ export default function DashboardPage() {
             mapped.push(totalRow);
         }
         return mapped;
-    }, [pnlCountryName, pnlMarketplace, pnlMarketplaceFinancials, data, platform, comparisonPeriod, liveBiPayload]);
+    }, [pnlCountryName, pnlMarketplace, data, platform]);
+
+    const monthlySkuwiseRows = useMemo(
+        () => buildMonthlySkuwiseRows(comparisonPeriod, liveBiPayload, pnlMarketplaceFinancials),
+        [buildMonthlySkuwiseRows, comparisonPeriod, liveBiPayload, pnlMarketplaceFinancials]
+    );
 
 
     const PRODUCTWISE_MONEY_KEYS: ProductwiseMoneyKey[] = [
@@ -12466,24 +12485,19 @@ export default function DashboardPage() {
         return formatDrawerValueWithGrowth(mainValue, growthValue);
     };
 
-    const getLiveBiProductRows = useCallback(() => {
-        const cat = (finalLiveBiPayload as any)?.categorized_growth || {};
-
-        return [
-            ...(cat.top_80_skus || []),
-            ...(cat.new_skus || []),
-            ...(cat.reviving_skus || []),
-            ...(cat.new_or_reviving_skus || []),
-            ...(cat.other_skus || []),
-        ];
-    }, [finalLiveBiPayload]);
-
     const findLiveBiRowForPnlRow = useCallback(
-        (row: MonthlySkuwiseTableRow) => {
+        (row: MonthlySkuwiseTableRow, payload: typeof liveBiPayload) => {
             const sku = normalizeDrawerKey(row?.sku);
             const name = normalizeDrawerKey(getSkuwiseDisplayProductName(row));
 
-            const rows = getLiveBiProductRows();
+            const categories = payload?.categorized_growth || {};
+            const rows = [
+                ...(categories.top_80_skus || []),
+                ...(categories.new_skus || []),
+                ...(categories.reviving_skus || []),
+                ...(categories.new_or_reviving_skus || []),
+                ...(categories.other_skus || []),
+            ];
 
             // 1. Exact SKU match first
             if (sku && sku !== "others") {
@@ -12507,7 +12521,7 @@ export default function DashboardPage() {
 
             return undefined;
         },
-        [getLiveBiProductRows]
+        []
     );
 
     const getPnlDrawerInventoryValues = (source: any) => {
@@ -12550,13 +12564,13 @@ export default function DashboardPage() {
     };
 
     const buildDrawerMetricsForPnlRow = useCallback(
-        (pnlRow: MonthlySkuwiseTableRow, liveRow?: any): MetricItem[] => {
+        (pnlRow: MonthlySkuwiseTableRow, liveRow: any, period: ComparisonPeriod): MetricItem[] => {
             const source = {
                 ...(pnlRow || {}),
                 ...(liveRow || {}),
             };
 
-            const isLast30Days = comparisonPeriod === "last30";
+            const isLast30Days = period === "last30";
             const units = isLast30Days
                 ? pnlRow.total_quantity ?? null
                 : Number(
@@ -12742,7 +12756,6 @@ export default function DashboardPage() {
             pnlMarketplace,
             displayCurrency,
             biSourceCurrency,
-            comparisonPeriod,
             convertToDisplayCurrency,
             formatDisplayAmount,
             formatDisplayAmountNoDecimals,
@@ -12866,13 +12879,39 @@ export default function DashboardPage() {
             }
 
             setDrawerSelection({ row, period: comparisonPeriod });
+            setDrawerComparisonPeriod(null);
         },
         [comparisonPeriod]
     );
 
+    const buildPnlSkuDrawerMetrics = useCallback(
+        (row: MonthlySkuwiseTableRow, liveRow: any, period: ComparisonPeriod) =>
+            buildDrawerMetricsWithAds(
+                buildDrawerMetricsForPnlRow(row, liveRow, period),
+                {
+                    ...liveRow,
+                    ...row,
+                    acos: row.acos,
+                    ads_spend:
+                        row.ads_spend ??
+                        row.total_ads ??
+                        row.advertising_fees ??
+                        (row as any).advertising_total ??
+                        liveRow?.ads_spend ??
+                        liveRow?.ads_spend_curr ??
+                        liveRow?.total_ads ??
+                        liveRow?.advertising_fees,
+                    ads_spend_growth_pct:
+                        (row as any).ads_spend_growth_pct ??
+                        liveRow?.ads_spend_growth_pct,
+                }
+            ),
+        [buildDrawerMetricsForPnlRow, formatDisplayAmountNoDecimals]
+    );
+
     const buildPnlSkuDrawer = useCallback(
-        (row: MonthlySkuwiseTableRow): NonNullable<SelectedRec> => {
-            const liveRow = pnlMarketplace ? null : findLiveBiRowForPnlRow(row);
+        (row: MonthlySkuwiseTableRow, period: ComparisonPeriod, payload: typeof liveBiPayload): NonNullable<SelectedRec> => {
+            const liveRow = pnlMarketplace ? null : findLiveBiRowForPnlRow(row, payload);
             const insight = findLiveBiInsightForPnlRow(row, liveRow);
             const productName =
                 liveRow?.product_name ||
@@ -12964,31 +13003,9 @@ export default function DashboardPage() {
                         : parsedRecommendedAction.inventoryPoints;
             }
 
-            const rowAny = row as any;
-            const liveRowAny = liveRow as any;
-
             return {
                 productName,
-                metrics: buildDrawerMetricsWithAds(
-                    buildDrawerMetricsForPnlRow(row, liveRow),
-                    {
-                        ...liveRowAny,
-                        ...rowAny,
-                        acos: row.acos,
-                        ads_spend:
-                            rowAny?.ads_spend ??
-                            rowAny?.total_ads ??
-                            rowAny?.advertising_fees ??
-                            rowAny?.advertising_total ??
-                            liveRowAny?.ads_spend ??
-                            liveRowAny?.ads_spend_curr ??
-                            liveRowAny?.total_ads ??
-                            liveRowAny?.advertising_fees,
-                        ads_spend_growth_pct:
-                            rowAny?.ads_spend_growth_pct ??
-                            liveRowAny?.ads_spend_growth_pct,
-                    }
-                ),
+                metrics: buildPnlSkuDrawerMetrics(row, liveRow, period),
                 journeyPoints,
                 recommendationPoints,
                 advertisingPoints,
@@ -13003,47 +13020,87 @@ export default function DashboardPage() {
             findLiveBiInsightForPnlRow,
             findGlobalJourneyForPnlRow,
             findRecommendedActionTextForPnlRow,
-            buildDrawerMetricsForPnlRow,
+            buildPnlSkuDrawerMetrics,
         ]
     );
 
-    const selectedRec = useMemo<SelectedRec>(() => {
-        if (!drawerSelection) return null;
+    const getDrawerBiPayload = useCallback((period: ComparisonPeriod) => {
+        if (period === comparisonPeriod) return finalLiveBiPayload;
+        return period === "mtd" ? mtdPayloadCacheRef.current?.payload : last30PayloadCacheRef.current?.payload;
+    }, [comparisonPeriod, finalLiveBiPayload]);
 
-        const { row, period } = drawerSelection;
-        if (period === comparisonPeriod && (period !== "last30" || row.total_quantity != null)) {
-            return buildPnlSkuDrawer(row);
-        }
-
+    const findDrawerProductRow = useCallback((row: MonthlySkuwiseTableRow, period: ComparisonPeriod) => {
         const sku = normalizeDrawerKey(row.sku);
-        const productName = getSkuwiseDisplayProductName(row);
-        const name = normalizeDrawerKey(productName);
-        const periodRows = shouldShowDummyUi ? dummyMonthlySkuwiseRowsForTable : monthlySkuwiseRowsDisplay;
+        const name = normalizeDrawerKey(getSkuwiseDisplayProductName(row));
+        const payload = getDrawerBiPayload(period);
+        const periodRows = shouldShowDummyUi
+            ? dummyMonthlySkuwiseRowsForTable
+            : period === comparisonPeriod
+                ? monthlySkuwiseRowsDisplay
+                : buildMonthlySkuwiseRows(
+                    period,
+                    payload,
+                    pnlMarketplace ? buildMarketplaceFinancials(period, payload) : null,
+                    false
+                );
         const productRows = periodRows.filter((item) => !item.isTotal && !item.isOthers);
-        const matchingRow = (sku && productRows.find((item) => normalizeDrawerKey(item.sku) === sku)) ||
+        return (sku && productRows.find((item) => normalizeDrawerKey(item.sku) === sku)) ||
             productRows.find((item) =>
                 (!sku || !normalizeDrawerKey(item.sku)) &&
                 normalizeDrawerKey(item.product_name) === name
             );
-
-        if (matchingRow) return buildPnlSkuDrawer(matchingRow);
-        if (period === comparisonPeriod) return buildPnlSkuDrawer(row);
-
-        return {
-            productName,
-            metrics: [],
-            journeyPoints: [],
-            recommendationPoints: [],
-            showChart: true,
-        };
     }, [
-        drawerSelection,
         comparisonPeriod,
         shouldShowDummyUi,
-        dummyMonthlySkuwiseRowsForTable,
         monthlySkuwiseRowsDisplay,
-        buildPnlSkuDrawer,
+        pnlMarketplace,
+        getDrawerBiPayload,
+        buildMarketplaceFinancials,
+        buildMonthlySkuwiseRows,
     ]);
+
+    const openedProduct = useMemo<SelectedRec>(() => {
+        if (!drawerSelection) return null;
+
+        const { row, period } = drawerSelection;
+        const productRow = period === "last30" && row.total_quantity == null
+            ? findDrawerProductRow(row, period) ?? row
+            : row;
+        return buildPnlSkuDrawer(productRow, period, getDrawerBiPayload(period));
+    }, [drawerSelection, findDrawerProductRow, buildPnlSkuDrawer, getDrawerBiPayload]);
+
+    const drawerMetricsPeriod = drawerComparisonPeriod ?? drawerSelection?.period ?? comparisonPeriod;
+    const selectedRec = useMemo<SelectedRec>(() => {
+        if (!openedProduct || !drawerSelection || drawerMetricsPeriod === drawerSelection.period) {
+            return openedProduct;
+        }
+
+        const row = findDrawerProductRow(drawerSelection.row, drawerMetricsPeriod);
+        const liveRow = row && !pnlMarketplace
+            ? findLiveBiRowForPnlRow(row, getDrawerBiPayload(drawerMetricsPeriod))
+            : null;
+        return {
+            ...openedProduct,
+            metrics: row ? buildPnlSkuDrawerMetrics(row, liveRow, drawerMetricsPeriod) : [],
+        };
+    }, [
+        openedProduct,
+        drawerSelection,
+        drawerMetricsPeriod,
+        pnlMarketplace,
+        findDrawerProductRow,
+        findLiveBiRowForPnlRow,
+        getDrawerBiPayload,
+        buildPnlSkuDrawerMetrics,
+    ]);
+
+    const switchDrawerComparisonPeriod = (period: ComparisonPeriod) => {
+        if (period === drawerMetricsPeriod) return true;
+        if (period === "last30" && !shouldShowDummyUi && !getDrawerBiPayload(period)) return false;
+
+        setDrawerComparisonPeriod(period);
+        return true;
+    };
 
     const handleHeatmapProductClick = useCallback(
         (heatmapRow: AgeingRiskHeatmapRow) => {
@@ -16288,7 +16345,9 @@ export default function DashboardPage() {
                 sourceCountryName={countryName}
                 displayCurrency={displayCurrency}
                 formattedMonthYear={formattedMonthYear}
-                comparisonPeriod={comparisonPeriod}
+                comparisonPeriod={drawerMetricsPeriod}
+                onComparisonPeriodChange={switchDrawerComparisonPeriod}
+                comparisonPeriodLoading={last30Loading || biLoading}
             />
         </div >
 

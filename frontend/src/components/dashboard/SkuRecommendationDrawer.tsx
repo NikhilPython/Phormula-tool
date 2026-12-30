@@ -5,6 +5,7 @@ import ProductDrawerSectionHeading from "@/components/productwise/ProductDrawerS
 import React, { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import Productinfoinpopup from "@/components/businessInsight/Productinfoinpopup";
+import SegmentedToggle from "@/components/ui/SegmentedToggle";
 import PageBreadcrumb from "../common/PageBreadCrumb";
 
 type CurrencyCode = "USD" | "GBP" | "INR" | "CAD";
@@ -76,6 +77,8 @@ type Props = {
   displayCurrency?: CurrencyCode;
   formattedMonthYear?: string;
   comparisonPeriod?: ComparisonPeriod;
+  onComparisonPeriodChange?: (period: ComparisonPeriod) => boolean;
+  comparisonPeriodLoading?: boolean;
 };
 
 const metricColors = [
@@ -270,11 +273,19 @@ export default function SkuRecommendationDrawer({
   displayCurrency,
   formattedMonthYear,
   comparisonPeriod,
+  onComparisonPeriodChange,
+  comparisonPeriodLoading,
 }: Props) {
+  const [last30Unavailable, setLast30Unavailable] = useState(false);
   const [bestPerformanceLoading, setBestPerformanceLoading] = useState(false);
   const [bestPerformanceError, setBestPerformanceError] = useState<string | null>(null);
   const [bestPerformanceData, setBestPerformanceData] =
     useState<ProductBestPerformanceResponse | null>(null);
+  const closeDrawer = () => {
+    setLast30Unavailable(false);
+    onClose();
+  };
+
   const sortedMetrics = [...(selectedRec?.metrics || [])].sort((a, b) => {
     const aIndex = metricOrder.indexOf(a.label.toLowerCase());
     const bIndex = metricOrder.indexOf(b.label.toLowerCase());
@@ -409,7 +420,7 @@ export default function SkuRecommendationDrawer({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            onClick={onClose}
+            onClick={closeDrawer}
           />
 
           <motion.aside
@@ -434,7 +445,7 @@ export default function SkuRecommendationDrawer({
                 </div>
 
                 <button
-                  onClick={onClose}
+                  onClick={closeDrawer}
                   className="shrink-0 rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50"
                 >
                   ✕
@@ -443,10 +454,37 @@ export default function SkuRecommendationDrawer({
 
               <div className="flex-1 overflow-y-auto space-y-6 px-3">
                 <div className="space-y-2">
-                  <ProductDrawerSectionHeading
-                    title="Metrics"
-                    label={comparisonPeriod === "last30" ? "Last 30 days" : formattedMonthYear}
-                  />
+                  {comparisonPeriod && onComparisonPeriodChange ? (
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                      <ProductDrawerSectionHeading title="Metrics" />
+                      <fieldset
+                        aria-label="Product metrics period"
+                        className="min-w-0 max-w-full"
+                        disabled={comparisonPeriodLoading}
+                      >
+                        <SegmentedToggle<ComparisonPeriod>
+                          value={comparisonPeriod}
+                          options={[
+                            { value: "mtd", label: "MTD" },
+                            { value: "last30", label: "Last 30 days" },
+                          ]}
+                          onChange={(period) => setLast30Unavailable(!onComparisonPeriodChange(period))}
+                          disabled={comparisonPeriodLoading}
+                        />
+                      </fieldset>
+                    </div>
+                  ) : (
+                    <ProductDrawerSectionHeading
+                      title="Metrics"
+                      label={comparisonPeriod === "last30" ? "Last 30 days" : formattedMonthYear}
+                    />
+                  )}
+
+                  {last30Unavailable && (
+                    <p role="status" className="text-xs text-slate-600 2xl:text-sm">
+                      No saved Last 30 Days data. Use Refresh to load it.
+                    </p>
+                  )}
 
                   {comparisonPeriod && !sortedMetrics.length && (
                     <p role="status" className="text-xs text-slate-600 2xl:text-sm">
