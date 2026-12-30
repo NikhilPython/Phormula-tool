@@ -32,7 +32,7 @@ type SkuAgeingDonutChartProps = {
 };
 
 const SkuAgeingDonutChart: React.FC<SkuAgeingDonutChartProps> = ({
-    title = "FBA Ageing Donut Chart",
+    title = "FBA Ageing",
     subtitle = "",
     footer,
     compact = false,

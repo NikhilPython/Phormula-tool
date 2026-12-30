@@ -201,7 +201,7 @@ const InventoryInsightsSection: React.FC<InventoryInsightsSectionProps> = ({
 
                         {hasDonut && (
                             <SkuAgeingDonutChart
-                                title="FBA Ageing Donut Chart"
+                                title="FBA Ageing"
                                 subtitle="Overall inventory distribution across all SKUs"
                                 data={donutData}
                                 totalUnits={donutTotalUnits}

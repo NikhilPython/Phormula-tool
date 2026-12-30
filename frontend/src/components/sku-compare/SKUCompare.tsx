@@ -260,7 +260,7 @@ export default function SKUCompare({ countryName, month, year, embedded = false,
           <div className="overflow-hidden bg-white">
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 pb-1">
               <PageBreadcrumb
-                pageTitle="Product Journey"
+                pageTitle="Unit Economics"
                 variant="page"
                 align="left"
                 textSize="xl"

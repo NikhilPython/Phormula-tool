@@ -249,7 +249,7 @@ const SKU_JOURNEY_SECTION_OPTIONS: {
     { value: "overall", label: "Performance Summary" },
     { value: "performanceJourney", label: "Performance Journey" },
     { value: "productJourney", label: "Product Journey" },
-    { value: "periodComparison", label: "Period Comparison" },
+    { value: "periodComparison", label: "Unit Economics" },
   ];
 
 type ProductImageMeta = Pick<
