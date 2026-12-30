@@ -12292,7 +12292,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
 
                       return (
                         <div className="flex items-baseline gap-1 leading-tight">
-                          <span className="text-lg font-semibold">
+                          <span className="font-semibold">
                             {totalText}
                           </span>
 
@@ -12344,7 +12344,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
 
                       return (
                         <div className="flex items-baseline gap-1 leading-tight">
-                          <span className="text-lg font-semibold">
+                          <span className="font-semibold">
                             {formatWholeMoney(displayAmount)}
                           </span>
 
@@ -12606,6 +12606,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
                         {cards.map((c) => (
                           <SummaryMetricCard
                             key={c.key}
+                            variant="sales"
                             title={c.title}
                             value={c.value}
                             className={c.className}

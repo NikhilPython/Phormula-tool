@@ -696,10 +696,10 @@ const CashFlowSankey: React.FC<Props> = ({
           return (
             <SummaryMetricCard
               key={c.label}
+              variant="sales"
               title={c.label}
               value={currentValue}
-              className={`border ${c.border} ${c.bg} xl:px-4 px-2 py-3`}
-              valueClassName="text-charcoal-700"
+              className={`border ${c.border} ${c.bg}`}
               comparisons={comparisons}
             />
           );
