@@ -209,8 +209,8 @@ export default function SKUCompare({ countryName, month, year, embedded = false,
             {row.deltaDirection === "up" ? "▲" : row.deltaDirection === "down" ? "▼" : "•"} {row.deltaValue}
           </span>
         ) : null;
-        const metricLabel = <span className="min-w-0">{row.metric}{row.signText && <strong className={`ml-1 ${row.signClassName || ""}`}>{row.signText}</strong>}</span>;
-        if (row.isBreakdown) return <span className="flex w-full items-center pl-8 text-gray-600">{metricLabel}{delta}</span>;
+        const metricLabel = <span className="min-w-0 font-medium">{row.metric}{row.signText && <strong className={`ml-1 ${row.signClassName || ""}`}>{row.signText}</strong>}</span>;
+        if (row.isBreakdown) return <span className="flex w-full items-center pl-8">{metricLabel}{delta}</span>;
         if (row.canExpand) return (
           <button
             type="button"
@@ -294,7 +294,7 @@ export default function SKUCompare({ countryName, month, year, embedded = false,
                   scrollY={false}
                   stickyHeader={false}
                   zebra
-                  rowClassName={(row) => row.isBreakdown ? "bg-white text-sm" : row.canExpand ? "bg-gray-50" : ""}
+                  rowClassName={(row) => row.isBreakdown ? "bg-white" : row.canExpand ? "bg-gray-50" : ""}
                   emptyMessage={embedded && !selectedSkuIdentity ? "Select a product from Product Search to compare its periods." : "No SKU data available for these periods."}
                   className="!mx-auto !w-full !max-w-5xl !overflow-hidden !rounded-xl !border-gray-200 !shadow-none"
                   tableClassName="!w-full !min-w-[440px] tabular-nums [&_th]:!border-gray-300 [&_th]:!text-white [&_th]:!py-3 [&_td]:!border-gray-200 [&_td]:!py-3"

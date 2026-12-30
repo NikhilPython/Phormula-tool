@@ -2,7 +2,6 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import NextImage from "next/image";
 import "@/lib/chartSetup";
 import {
   Chart as ChartJS,
@@ -293,45 +292,6 @@ const isMissingProductLabel = (value: unknown) => {
 const cleanProductLabel = (value: unknown) =>
   isMissingProductLabel(value) ? "" : String(value).trim();
 
-function ProductImageThumb({
-  productName,
-  imageUrl,
-  size = "small",
-}: {
-  productName: string;
-  imageUrl?: string | null;
-  size?: "small" | "large";
-}) {
-  const [failed, setFailed] = useState(false);
-  const cleanImageUrl = String(imageUrl || "").trim();
-  const initial = productName.trim().slice(0, 1).toUpperCase() || "P";
-  const sizeClass = size === "large" ? "h-24 w-24" : "h-12 w-12";
-  const imageSize = size === "large" ? 96 : 48;
-  const textClass = size === "large" ? "text-lg" : "text-sm";
-
-  if (cleanImageUrl && !failed) {
-    return (
-      <NextImage
-        unoptimized
-        src={cleanImageUrl}
-        alt={productName || "Product image"}
-        width={imageSize}
-        height={imageSize}
-        onError={() => setFailed(true)}
-        className={`${sizeClass} shrink-0 rounded-md border border-gray-200 bg-white object-contain`}
-      />
-    );
-  }
-
-  return (
-    <div
-      className={`${sizeClass} flex shrink-0 items-center justify-center rounded-md border border-gray-200 bg-gray-50 font-bold text-[#5EA68E] ${textClass}`}
-    >
-      {initial}
-    </div>
-  );
-}
-
 const currencySymbolFromCode = (code: string) => {
   const c = (code || "").toUpperCase();
   if (c === "USD") return "$";
@@ -436,10 +396,27 @@ const ProductwisePerformance: React.FC<ProductwisePerformanceProps> = ({
   const [activeJourneyTab, setActiveJourneyTab] =
     useState<SkuJourneySectionTab>("overall");
   const [catalogSearchQuery, setCatalogSearchQuery] = useState("");
+  const [catalogSearchOpen, setCatalogSearchOpen] = useState(false);
+  const catalogSearchRef = useRef<HTMLDivElement>(null);
+  const catalogSearchInputRef = useRef<HTMLInputElement>(null);
+  const catalogResultsId = React.useId();
   const [productCatalog, setProductCatalog] = useState<ProductImageMeta[]>([]);
   const [selectedProductMeta, setSelectedProductMeta] =
     useState<ProductImageMeta | null>(null);
   const autoSelectedProductRef = useRef("");
+
+  useEffect(() => {
+    if (!catalogSearchOpen) return;
+
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      if (!catalogSearchRef.current?.contains(event.target as Node)) {
+        setCatalogSearchOpen(false);
+      }
+    };
+
+    document.addEventListener("pointerdown", closeOnOutsidePointer);
+    return () => document.removeEventListener("pointerdown", closeOnOutsidePointer);
+  }, [catalogSearchOpen]);
 
   const routeCountryName = (params?.countryName as string) || undefined;
   const monthParam = (params?.month as string) || undefined;
@@ -1995,171 +1972,131 @@ const ProductwisePerformance: React.FC<ProductwisePerformanceProps> = ({
     };
 
     const hasBestPerformance = bestPerformanceCards.some((card) => card.data);
-    const catalogSelectedImageMeta = findProductImageMeta(
-      selectedProductMeta?.sku,
-      selectedProductMeta?.sku_us,
-      selectedProductMeta?.sku_uk,
-      selectedProductMeta?.sku_canada,
-      selectedProductMeta?.asin,
-      selectedProductMeta?.product_name,
-      selectedProductName,
-      displaySku,
-      insightData.sku,
-      insightData.product_name,
-      selectedSku
-    );
-    const selectedImageMeta =
-      selectedProductMeta?.main_image_url
-        ? selectedProductMeta
-        : catalogSelectedImageMeta ||
-        selectedProductMeta ||
-        findProductImageMeta(
-          displaySku,
-          insightData.sku,
-          insightData.product_name,
-          selectedSku
-        );
-
     return (
-      <div className="grid w-full min-w-0 max-w-full items-start gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <aside className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm lg:sticky lg:top-[140px] lg:order-2 lg:flex lg:h-[calc(100dvh-250px)] lg:flex-col">
-          <div className="shrink-0">
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <PageBreadcrumb
-                pageTitle="Product Search"
-                variant="page"
-                align="left"
-                textSize="xl"
-              />
-
-              {catalogItems.length > 0 ? (
-                <span className="rounded-md bg-[#5EA68E]/10 px-2 py-1 text-[11px] font-semibold text-[#3e806b]">
-                  {catalogItems.length} products
-                </span>
-              ) : null}
-            </div>
-
-            <div className="relative">
-              <input
-                type="search"
-                value={catalogSearchQuery}
-                onChange={(event) => setCatalogSearchQuery(event.target.value)}
-                placeholder="Search products"
-                aria-label="Search product catalog"
-                className="w-full rounded-lg border border-[#C4C4C4] bg-[#FBFBFB] py-1.5 pl-8 pr-3 text-xs text-charcoal-500 shadow-sm outline-none focus:border-[#C4C4C4] focus:ring-0 sm:py-2 sm:pl-9 sm:pr-4 sm:text-sm"
-              />
-
-              <svg
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#C2C2C2]"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                aria-hidden="true"
-              >
-                <circle cx="11" cy="11" r="8" />
-                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-              </svg>
-            </div>
-          </div>
-
-          <div className="mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
-            {filteredCatalogItems.length > 0 ? (
-              filteredCatalogItems.map((block) => {
-                const active = isCatalogItemActive(block);
-                const skuText = String(block.skuKey || block.imageMeta?.sku || "").trim();
-
-                return (
-                  <button
-                    key={`${block.name}-${skuText || "product"}`}
-                    type="button"
-                    onClick={() => void handleInlineProductSelect(block.name, block.imageMeta)}
-                    className={[
-                      "w-full rounded-md border p-3 text-left transition",
-                      active
-                        ? "border-[#5EA68E] bg-[#5EA68E]/10"
-                        : "border-gray-200 bg-white hover:bg-gray-50",
-                    ].join(" ")}
-                  >
-                    {/* <div className="flex items-center gap-3">
-                      <ProductImageThumb
-                        productName={block.name}
-                        imageUrl={block.imageMeta?.main_image_url}
-                      />
-
-                      <div className="min-w-0 flex-1">
-                        <div className="line-clamp-2 text-sm font-semibold text-charcoal-500">
-                          {block.name}
-                        </div>
-
-                        {skuText ? (
-                          <div className="mt-1 truncate text-[11px] font-medium text-gray-500">
-                            SKU: {skuText}
-                          </div>
-                        ) : null}
-                      </div>
-                    </div> */}
-
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="line-clamp-2 text-sm font-semibold text-charcoal-500">
-                          {block.name}
-                        </div>
-                      </div>
-
-                      <ProductImageThumb
-                        productName={block.name}
-                        imageUrl={block.imageMeta?.main_image_url}
-                      />
-                    </div>
-
-                  </button>
-                );
-              })
-            ) : (
-              <div className="rounded-md bg-gray-50 p-3 text-sm text-gray-500">
-                {normalizedCatalogSearch
-                  ? `No products found for "${catalogSearchQuery.trim()}".`
-                  : "Search for a product to load SKU journey insights."}
-              </div>
-            )}
-          </div>
-        </aside>
-
-        <main className="flex min-w-0 flex-col gap-4 lg:order-1">
+      <div className="w-full min-w-0 max-w-full">
+        <main className="flex min-w-0 flex-col gap-4">
           <section className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-              <ProductImageThumb
-                productName={insightData.product_name || selectedSku || "Product"}
-                imageUrl={selectedImageMeta?.main_image_url}
-                size="large"
-              />
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
+                <PageBreadcrumb
+                  pageTitle={insightData.product_name || selectedSku || "Product"}
+                  variant="page"
+                  align="left"
+                  textSize="2xl"
+                />
 
-              <div className="flex min-w-0 flex-1 flex-col justify-center">
-                <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <PageBreadcrumb
-                      pageTitle={insightData.product_name || selectedSku || "Product"}
-                      variant="page"
-                      align="left"
-                      textSize="2xl"
-                    />
-                  </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {displaySku && displaySku !== "-" ? (
+                    <span className="rounded-md bg-gray-100 px-2 py-1 text-xs font-semibold text-gray-700">
+                      SKU: {displaySku}
+                    </span>
+                  ) : null}
 
-                  <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
-                    {displaySku && displaySku !== "-" ? (
-                      <span className="rounded-md bg-gray-100 px-2 py-1 text-xs font-semibold text-gray-700">
-                        SKU: {displaySku}
-                      </span>
-                    ) : null}
-
-                    {insightData.isOtherSkus ? (
-                      <span className="rounded-md bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700">
-                        Other SKUs
-                      </span>
-                    ) : null}
-                  </div>
+                  {insightData.isOtherSkus ? (
+                    <span className="rounded-md bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700">
+                      Other SKUs
+                    </span>
+                  ) : null}
                 </div>
+              </div>
+
+              <div
+                ref={catalogSearchRef}
+                className="relative w-full sm:w-64 sm:shrink-0 2xl:w-80"
+                onBlur={(event) => {
+                  if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+                    setCatalogSearchOpen(false);
+                  }
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && catalogSearchOpen) {
+                    event.preventDefault();
+                    catalogSearchInputRef.current?.focus();
+                    setCatalogSearchOpen(false);
+                  }
+                }}
+              >
+                <div className="relative">
+                  <input
+                    ref={catalogSearchInputRef}
+                    type="search"
+                    value={catalogSearchQuery}
+                    onFocus={() => setCatalogSearchOpen(true)}
+                    onClick={() => setCatalogSearchOpen(true)}
+                    onChange={(event) => {
+                      setCatalogSearchQuery(event.target.value);
+                      setCatalogSearchOpen(true);
+                    }}
+                    placeholder="Search products"
+                    aria-label="Search product catalog"
+                    aria-controls={catalogSearchOpen ? catalogResultsId : undefined}
+                    className="w-full rounded-lg border border-[#C4C4C4] bg-[#FBFBFB] py-1.5 pl-8 pr-3 text-xs text-charcoal-500 shadow-sm outline-none focus:border-[#5EA68E] focus:ring-0 2xl:py-2 2xl:pl-9 2xl:pr-4 2xl:text-sm"
+                  />
+
+                  <svg
+                    className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#C2C2C2] 2xl:h-4 2xl:w-4"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    aria-hidden="true"
+                  >
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                </div>
+
+                {catalogSearchOpen && (
+                  <div
+                    id={catalogResultsId}
+                    className="absolute right-0 top-full z-50 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-gray-200 bg-white p-1 shadow-lg 2xl:max-h-72"
+                    role="group"
+                    aria-label="Product search results"
+                  >
+                    {filteredCatalogItems.length > 0 ? (
+                      filteredCatalogItems.map((block) => {
+                        const active = isCatalogItemActive(block);
+                        const skuText = String(block.skuKey || block.imageMeta?.sku || "").trim();
+
+                        return (
+                          <button
+                            key={`${block.name}-${skuText || "product"}`}
+                            type="button"
+                            aria-current={active ? "true" : undefined}
+                            onClick={() => {
+                              setCatalogSearchOpen(false);
+                              setCatalogSearchQuery("");
+                              void handleInlineProductSelect(block.name, block.imageMeta);
+                            }}
+                            className={[
+                              "block w-full rounded-md px-2.5 py-1.5 text-left transition focus-visible:outline-2 focus-visible:outline-[#5EA68E] 2xl:px-3 2xl:py-2",
+                              active
+                                ? "bg-[#5EA68E]/10"
+                                : "hover:bg-gray-50",
+                            ].join(" ")}
+                          >
+                            <div className="min-w-0">
+                              <div className="line-clamp-2 text-xs font-semibold text-charcoal-500 2xl:text-sm">
+                                {block.name}
+                              </div>
+                              {skuText && (
+                                <div className="mt-0.5 truncate text-[10px] text-gray-500 2xl:text-xs">
+                                  SKU: {skuText}
+                                </div>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })
+                    ) : (
+                      <div className="p-2.5 text-xs text-gray-500 2xl:p-3 2xl:text-sm">
+                        {normalizedCatalogSearch
+                          ? `No products found for "${catalogSearchQuery.trim()}".`
+                          : "No products available."}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
