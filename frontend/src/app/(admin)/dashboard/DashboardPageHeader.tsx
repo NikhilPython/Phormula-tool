@@ -70,7 +70,7 @@ export default function DashboardPageHeader<TTab extends string = string>({
     const tabsContentRef = React.useRef<HTMLDivElement | null>(null);
     const periodRef = React.useRef<HTMLDivElement | null>(null);
     const backRef = React.useRef<HTMLButtonElement | null>(null);
-    const salesLabelsRef = React.useRef<HTMLDivElement | null>(null);
+    const tabsMeasureRef = React.useRef<HTMLDivElement | null>(null);
     const [toolbarLayout, setToolbarLayout] = React.useState<"full" | "carousel">("carousel");
     const [showBackControl, setShowBackControl] = React.useState(false);
     const showPeriodControl = Boolean(onComparisonPeriodChange) && activeTab !== "inventory" && activeTab !== "reviews";
@@ -106,7 +106,7 @@ export default function DashboardPageHeader<TTab extends string = string>({
         const back = backRef.current;
         if (!toolbar || !tabs) return;
 
-        const salesLabels = salesLabelsRef.current;
+        const tabsMeasure = tabsMeasureRef.current;
         const updateLayout = () => {
             if (!period || !back) {
                 setToolbarLayout("full");
@@ -114,24 +114,19 @@ export default function DashboardPageHeader<TTab extends string = string>({
             }
 
             const gap = parseFloat(getComputedStyle(toolbar).columnGap) || 0;
-            // Measure the unclipped navigation, not the width of its scroll viewport.
-            const tabsWidth = Math.max(tabs.offsetWidth, tabs.scrollWidth);
+            // Measure the natural width separately from the responsive navigation.
+            // The measurement always includes the longer sales tab, avoiding a
+            // change in control layout when the selected period changes.
+            const tabsWidth = tabsMeasure?.offsetWidth ?? tabs.offsetWidth;
             const periodWidth = Math.max(period.offsetWidth, period.scrollWidth);
             const backWidth = Math.max(back.offsetWidth, back.scrollWidth);
-            const mtdLabel = salesLabels?.children[0] as HTMLElement | undefined;
-            const last30Label = salesLabels?.children[1] as HTMLElement | undefined;
-            const extraSalesWidth = comparisonPeriod === "mtd" && mtdLabel && last30Label
-                ? Math.max(0, last30Label.offsetWidth - mtdLabel.offsetWidth)
-                : 0;
-            // Base both periods on the longer label so switching periods cannot
-            // unexpectedly expose both controls on a constrained toolbar.
-            const fullWidth = tabsWidth + extraSalesWidth + periodWidth + backWidth + 2 * gap;
+            const fullWidth = tabsWidth + periodWidth + backWidth + 2 * gap;
             setToolbarLayout(fullWidth <= toolbar.clientWidth ? "full" : "carousel");
         };
 
         updateLayout();
         const observer = new ResizeObserver(updateLayout);
-        for (const element of [toolbar, tabs, period, back, salesLabels]) {
+        for (const element of [toolbar, tabs, period, back, tabsMeasure]) {
             if (element) observer.observe(element);
         }
         return () => {
@@ -216,15 +211,20 @@ export default function DashboardPageHeader<TTab extends string = string>({
 
             {showTabs && (
                 <div className="border-b border-gray-200 bg-[#F7F7F7] py-2">
-                    <div ref={toolbarRef} className="relative flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2 lg:flex-nowrap">
+                    <div ref={toolbarRef} className="relative flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-2 lg:flex-nowrap">
 
-                        <div ref={salesLabelsRef} aria-hidden="true" className="pointer-events-none invisible absolute flex w-max whitespace-nowrap text-[10px] font-medium sm:text-xs 2xl:text-sm">
-                            <span>MTD Sales</span>
-                            <span>Last 30 Days Sales</span>
+                        <div aria-hidden="true" className="pointer-events-none invisible absolute h-0 w-0 overflow-hidden">
+                            <div ref={tabsMeasureRef} className="flex w-max gap-1 border p-1 whitespace-nowrap text-[10px] font-medium sm:text-xs 2xl:text-sm">
+                                {TOP_TABS.map((tab) => (
+                                    <span key={tab.id} className="px-2">
+                                        {tab.id === "live" ? "Last 30 Days Sales" : tab.label}
+                                    </span>
+                                ))}
+                            </div>
                         </div>
 
-                        <div className="order-1 min-w-0 basis-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:basis-0 lg:flex-1">
-                            <div ref={tabsContentRef} className="w-max min-w-max">
+                        <div className="order-1 min-w-0 basis-full lg:basis-0 lg:flex-1">
+                            <div ref={tabsContentRef} className="min-w-0 max-w-full">
                                 <SegmentedToggle<TTab>
                                     value={activeTab}
                                     options={TOP_TABS.map((t) => ({ value: t.id, label: t.label }))}
@@ -234,18 +234,19 @@ export default function DashboardPageHeader<TTab extends string = string>({
                                         syncTabToHash(tab);
                                     }}
                                     compact
+                                    fitAvailableWidth
                                     textSizeClass="text-[10px] sm:text-xs 2xl:text-sm"
                                 />
                             </div>
                         </div>
 
-                        <div className={compactControls ? "order-2 ml-auto flex shrink-0 items-center gap-3 lg:ml-0" : "contents"}>
+                        <div className={compactControls ? "order-2 ml-auto flex shrink-0 items-center gap-1 lg:ml-0" : "contents"}>
                             <div className={compactControls ? "grid items-center" : "contents"}>
                                     {showPeriodControl && onComparisonPeriodChange && (
                                         <div
                                             ref={periodRef}
                                             inert={compactControls && showBackControl}
-                                            className={`order-2 flex shrink-0 items-center gap-3 lg:self-stretch ${compactControls ? "col-start-1 row-start-1 justify-self-start" : ""} ${compactControls && showBackControl ? "invisible" : ""}`}
+                                            className={`order-2 flex shrink-0 items-center gap-1.5 lg:self-stretch ${compactControls ? "col-start-1 row-start-1 justify-self-end" : ""} ${compactControls && showBackControl ? "invisible" : ""}`}
                                         >
                                             <span
                                                 aria-hidden="true"
@@ -257,6 +258,7 @@ export default function DashboardPageHeader<TTab extends string = string>({
                                                 onChange={onComparisonPeriodChange}
                                                 disabled={comparisonPeriodLoading}
                                                 compact
+                                                fitAvailableWidth
                                                 textSizeClass="text-[10px] sm:text-xs 2xl:text-sm"
                                             />
                                         </div>
@@ -273,7 +275,7 @@ export default function DashboardPageHeader<TTab extends string = string>({
                                             className={`order-3 ml-auto inline-flex shrink-0 items-center gap-2 rounded-lg bg-[#37455F]
                                     px-3 py-2 text-[10px] font-semibold text-[#F8EDCE] shadow-sm transition
                                     hover:bg-[#2F3B52] focus:outline-none focus:ring-2 focus:ring-[#5EA68E]
-                                    focus:ring-offset-2 sm:text-sm lg:ml-0 ${compactControls ? "col-start-1 row-start-1 justify-self-start" : ""} ${compactControls && !showBackControl ? "invisible" : ""}`}
+                                    focus:ring-offset-2 sm:text-sm lg:ml-0 ${compactControls ? "col-start-1 row-start-1 justify-self-end" : ""} ${compactControls && !showBackControl ? "invisible" : ""}`}
                                         >
                                             <ArrowLeft size={15} />
                                             <span className="hidden xl:inline">Back to overview</span>
