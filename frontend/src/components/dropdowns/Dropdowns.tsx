@@ -2,6 +2,7 @@
 
 import ProductBestPerformance, { type ProductBestPerformanceResponse } from "@/components/productwise/ProductBestPerformance";
 import ProductDrawerSectionHeading from "@/components/productwise/ProductDrawerSectionHeading";
+import Button from "@/components/ui/button/Button";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Bargraph from "./BarGraph";
 import GraphPage from "./GraphPage";
@@ -2604,13 +2605,32 @@ const RightProductDrawer: React.FC<RightProductDrawerProps> = ({
 
                 {!isOtherSkusBlock && unitEconomicsIdentity && (
                   <div className="space-y-2">
-                    <PageBreadcrumb pageTitle="Unit Economics" variant="page" align="left" textSize="xl" className="mb-2" />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <PageBreadcrumb pageTitle="Unit Economics" variant="page" align="left" textSize="xl" className="mb-2" />
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        className="!h-9 !rounded-lg !px-3 !py-2 !text-xs 2xl:!text-sm"
+                        onClick={() => {
+                          const params = new URLSearchParams(window.location.search);
+                          params.set("sku", String(block?.skuKey || block?.name || "").trim());
+                          params.set("unitPeriodType", unitEconomicsPeriodType);
+                          params.set("unitPeriodA", unitEconomicsAnchorB);
+                          params.set("unitPeriodB", unitEconomicsAnchorA);
+                          window.location.href = `${window.location.pathname}?${params.toString()}#skuwise-profit`;
+                        }}
+                      >
+                        View Detailed Metrics
+                      </Button>
+                    </div>
                     <SKUCompare
                       countryName={countryName}
                       month={month}
                       year={year}
                       selectedSkuIdentity={unitEconomicsIdentity}
                       tableOnly
+                      compactLiveDrawer
                       fixedComparison={{ type: unitEconomicsPeriodType, anchorA: unitEconomicsAnchorA, anchorB: unitEconomicsAnchorB }}
                     />
                   </div>
@@ -7558,8 +7578,15 @@ const Dropdowns: React.FC<DropdownsProps> = ({
       if (!cleanName && !cleanSku) return;
 
       const normalizedClickedName = normalizeKey(cleanName);
+      const row = (cleanSku
+        ? displaySkuRows.find(
+          (item) => normalizeKey(item.sku || "") === normalizeKey(cleanSku)
+        )
+        : undefined) ?? displaySkuRows.find(
+          (item) => normalizeKey(item.product_name || "") === normalizedClickedName
+        );
 
-      const block =
+      const insightBlock =
         // 1. Best match: exact SKU
         (cleanSku
           ? aiProductBlocks.find(
@@ -7574,13 +7601,54 @@ const Dropdowns: React.FC<DropdownsProps> = ({
           (b) => normalizeKey(b.name) === normalizedClickedName
         );
 
-      if (!block) {
-        console.warn("No AI insight block found for:", {
-          productName: cleanName,
-          sku: cleanSku,
-        });
-        return;
-      }
+      // Insight text is period dependent and can be absent for monthly,
+      // quarterly, or rolling periods. The SKU table still has the selected
+      // product's metrics, so use that row to keep the detail drawer available.
+      const rowMetric = (
+        label: string,
+        value: number | undefined,
+        journeyMetric?: { current: number; delta_pct?: number },
+        type: "money" | "number" = "money"
+      ): ProductInsightMetric | null => {
+        const current = journeyMetric?.current ?? value;
+        if (current == null || !Number.isFinite(Number(current))) return null;
+        return {
+          label,
+          value: formatMetricValueWithDelta(
+            current,
+            journeyMetric?.delta_pct,
+            type,
+            getCurrencySymbol(countryName)
+          ),
+        };
+      };
+      const journey = row?.sku_journey_metrics;
+      const fallbackMetrics = [
+        rowMetric("Units", row?.net_units_sold ?? row?.quantity ?? row?.total_quantity, journey?.units, "number"),
+        rowMetric("Net sales", row?.net_sales, journey?.net_sales),
+        rowMetric("ASP", row?.asp ?? row?.ASP, journey?.asp),
+        rowMetric("CM1 profit", row?.profit, journey?.cm1_profit),
+        rowMetric("CM1 profit per unit", row?.unit_wise_profitability, journey?.cm1_profit_per_unit),
+        rowMetric("CM2 profit", row?.cm2_profit_total ?? row?.total_cm2_profit ?? row?.cm2_profit),
+        rowMetric("CM2 profit per unit", row?.cm2_profit_per_unit ?? row?.cm2_profit_per),
+        rowMetric("Ads", row?.advertising_total_final ?? row?.advertising_total ?? row?.total_ads),
+      ].filter((metric): metric is ProductInsightMetric => metric !== null);
+      // Yearly drawer cards must reflect the same selected-year SKU row used
+      // by the P&L table and Unit Economics comparison, not the AI summary's
+      // separately aggregated yearly metrics.
+      const cardMetrics = range === "yearly" && row ? fallbackMetrics : (insightBlock?.metrics || fallbackMetrics);
+      const block: ProductInsightBlock | null = insightBlock ?? (row
+        ? {
+          name: String(row.product_name || cleanName || cleanSku),
+          skuKey: String(row.sku || cleanSku || "").trim() || undefined,
+          metrics: fallbackMetrics,
+          journeyBullets: [],
+          recommendationBullets: [],
+          inventoryBullets: [],
+        }
+        : null);
+
+      if (!block) return;
 
       const skuKey =
         block.skuKey ||
@@ -7621,13 +7689,10 @@ const Dropdowns: React.FC<DropdownsProps> = ({
 
       setSelectedAiProductRecObj(recObj);
       if (!ukCurrencyOverride) {
-        setSelectedAiProductBlock({ ...block, metrics: withCm2PerUnit(block.metrics) });
+        setSelectedAiProductBlock({ ...block, metrics: withCm2PerUnit(cardMetrics) });
         return;
       }
 
-      const row = (skuKey ? displaySkuRows.find((item) => normalizeKey(item.sku || "") === normalizeKey(skuKey)) : undefined)
-        ?? displaySkuRows.find((item) => normalizeKey(item.product_name || "") === normalizedClickedName);
-      const journey = row?.sku_journey_metrics;
       const moneyMetrics: Record<string, { current?: number; delta_pct?: number } | undefined> = {
         "asp": journey?.asp ?? { current: row?.asp },
         "net sales": journey?.net_sales ?? { current: row?.net_sales },
@@ -7648,7 +7713,7 @@ const Dropdowns: React.FC<DropdownsProps> = ({
       });
       setSelectedAiProductBlock({
         ...block,
-        metrics: withCm2PerUnit(formatUsdMetrics(block.metrics)),
+        metrics: withCm2PerUnit(formatUsdMetrics(cardMetrics)),
         drawerOnlyMetrics: formatUsdMetrics(block.drawerOnlyMetrics),
       });
     },

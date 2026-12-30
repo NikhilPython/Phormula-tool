@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import "@/lib/chartSetup";
 import {
   Chart as ChartJS,
@@ -368,6 +368,7 @@ const ProductwisePerformance: React.FC<ProductwisePerformanceProps> = ({
   }, [connectedPlatforms]);
 
   const params = useParams();
+  const searchParams = useSearchParams();
   const router = useRouter();
 
   const [isDrawerOpen, setIsDrawerOpen] = useState(embedded);
@@ -2290,6 +2291,17 @@ const ProductwisePerformance: React.FC<ProductwisePerformanceProps> = ({
             <SKUCompare
               embedded
               selectedSkuIdentity={comparisonSkuIdentity}
+              fixedComparison={
+                searchParams.get("unitPeriodType") &&
+                searchParams.get("unitPeriodA") &&
+                searchParams.get("unitPeriodB")
+                  ? {
+                      type: searchParams.get("unitPeriodType")!,
+                      anchorA: searchParams.get("unitPeriodA")!,
+                      anchorB: searchParams.get("unitPeriodB")!,
+                    }
+                  : undefined
+              }
               countryName={String(countryName || platformCountryName || "global")}
               month={
                 selectedMonth ||

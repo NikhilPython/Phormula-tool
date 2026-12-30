@@ -179,7 +179,7 @@ export default function SKUCompare({
       url.searchParams.set("month", month);
       url.searchParams.set("year", year);
       Object.entries(filters).forEach(([key, value]) => { if (value) url.searchParams.set(key, value); });
-      if (tableOnly && fixedType && fixedAnchorA && fixedAnchorB) {
+      if ((tableOnly || embedded) && fixedType && fixedAnchorA && fixedAnchorB) {
         url.searchParams.set("type_a", fixedType);
         url.searchParams.set("anchor_a", fixedAnchorA);
         url.searchParams.set("type_b", fixedType);
