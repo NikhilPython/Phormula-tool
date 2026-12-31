@@ -15,8 +15,9 @@ type Comparison = {
   products: { id: string; label: string }[];
   selected_sku: string;
   rows: {
-    key: string; label: string; a: string; b: string; delta?: { value: string; direction: "up" | "down" | "flat" } | null;
-    breakdown?: { key: string; label: string; a: string; b: string; delta?: { value: string; direction: "up" | "down" | "flat" } | null }[];
+    key: string; label: string; a: string; b: string; normalized_a?: string; normalized_b?: string;
+    delta?: { value: string; direction: "up" | "down" | "flat" } | null;
+    breakdown?: { key: string; label: string; a: string; b: string; normalized_a?: string; normalized_b?: string; delta?: { value: string; direction: "up" | "down" | "flat" } | null }[];
   }[];
 };
 const inputClass = "w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#5EA68E]";
@@ -25,6 +26,8 @@ type ComparisonTableRow = Row & {
   metric: string;
   a: string;
   b: string;
+  normalizedA?: string;
+  normalizedB?: string;
   isBreakdown?: boolean;
   canExpand?: boolean;
   expanded?: boolean;
@@ -236,13 +239,15 @@ export default function SKUCompare({
       const expanded = canExpand && expandedRows.has(row.key);
       const parentSign = getMetricSign(row.key);
       const parent: ComparisonTableRow = {
-        id: row.key, metric: row.label, metricKey: row.key, a: row.a, b: row.b, canExpand, expanded,
+        id: row.key, metric: row.label, metricKey: row.key, a: row.a, b: row.b,
+        normalizedA: row.normalized_a, normalizedB: row.normalized_b, canExpand, expanded,
         signText: parentSign?.text, signClassName: parentSign?.className,
         deltaValue: row.delta?.value || (row.key === "display_spend" && isZeroComparisonValue(row.a) && isZeroComparisonValue(row.b) ? "0.00%" : undefined), deltaDirection: row.delta?.direction || (row.key === "display_spend" && isZeroComparisonValue(row.a) && isZeroComparisonValue(row.b) ? "flat" : undefined),
       };
       if (!canExpand || !expanded) return [parent];
       return [parent, ...(row.breakdown || []).map((detail) => ({
         id: `${row.key}:${detail.key}`, metric: detail.label, metricKey: detail.key, a: detail.a, b: detail.b,
+        normalizedA: detail.normalized_a, normalizedB: detail.normalized_b,
         isBreakdown: true,
         signText: getMetricSign(detail.key)?.text,
         signClassName: getMetricSign(detail.key)?.className,
@@ -353,7 +358,8 @@ export default function SKUCompare({
                     }
                     if (colKey === "a-value") return row.a;
                     if (colKey === "b-value") return row.b;
-                    if (colKey === "a-breakdown" || colKey === "b-breakdown") return <span className="text-gray-400">—</span>;
+                    if (colKey === "a-breakdown") return row.normalizedA ?? <span className="text-gray-400">—</span>;
+                    if (colKey === "b-breakdown") return row.normalizedB ?? <span className="text-gray-400">—</span>;
                     return null;
                   }}
                   getRowClassName={(row) => row.isBreakdown ? "bg-white" : row.canExpand ? "bg-gray-50" : ""}

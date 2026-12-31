@@ -5773,7 +5773,7 @@ def launch_background_dashboard_refresh():
 
 
 def _hydrate_cached_unit_economics(snapshot, user_id, country):
-    """Add server-formatted SKU comparisons to saved MTD and 30-day payloads."""
+    """Rebuild drawer comparisons from cached source rows using current backend rules."""
     if not isinstance(snapshot, dict):
         return snapshot
     try:
@@ -5781,7 +5781,7 @@ def _hydrate_cached_unit_economics(snapshot, user_id, country):
         from app.utils.live_bi_utils import fetch_adsdaily_sku_mtd_ads
 
         mtd_data = snapshot.get("data")
-        if isinstance(mtd_data, dict) and not mtd_data.get("unit_economics_comparisons"):
+        if isinstance(mtd_data, dict):
             if country == "global":
                 current_rows = mtd_data.get("skuwise_items_global") or []
                 previous_rows = mtd_data.get("previous_skuwise_items_global") or []
@@ -5823,7 +5823,7 @@ def _hydrate_cached_unit_economics(snapshot, user_id, country):
             )
 
         last30_data = snapshot.get("last30BiPayload")
-        if isinstance(last30_data, dict) and not last30_data.get("unit_economics_comparisons"):
+        if isinstance(last30_data, dict):
             is_global = country == "global"
             current_rows = last30_data.get("skuwise_items_global" if is_global else "skuwise_items") or []
             previous_rows = last30_data.get(

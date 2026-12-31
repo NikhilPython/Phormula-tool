@@ -20,6 +20,12 @@ METRICS = (
 _EXCLUDED = {"", "-", "total", "grand total", "grand_total", "others", "nan", "none"}
 _MONTH_NAMES = {name.lower(): i for i, name in enumerate(month_name) if i}
 _SIGNED = {"cm1", "cm2", "other"}
+_NORMALIZE_TO_NET_SALES_100 = {
+    "units_sold", "returns", "units", "sales", "gross_sales", "refund_sales",
+    "promotions", "tax_and_credits", "cogs", "fees", "other", "cm1", "ads", "cm2",
+    "selling_fees", "fba_fees", "net_taxes", "net_credits", "misc_transaction",
+    "product_spend", "display_spend",
+}
 
 
 def shift_month(key, offset):
@@ -259,10 +265,25 @@ def compare_period(period, snapshot, identity, global_market):
             source_value = field(source, *source_keys)
             if source_value is not None:
                 values[target] = source_value
-    return values, info
+    normalized_values = dict(values)
+    # Present the second table subcolumn on a common 100 Net Sales basis.
+    # Keep the original values above for the Value subcolumn.
+    net_sales = values.get("sales")
+    if net_sales is not None and net_sales > 0:
+        scale_to_100 = Decimal(100) / net_sales
+        for key in _NORMALIZE_TO_NET_SALES_100:
+            value = normalized_values.get(key)
+            if value is not None:
+                normalized_values[key] = value * scale_to_100
+        normalized_values["sales"] = Decimal(100)
+        asp = normalized_values.get("asp")
+        if asp is not None and asp > 0:
+            normalized_values["units"] = Decimal(100) / asp
+
+    return values, normalized_values, info
 
 
-def format_value(value, kind, metric, averaged):
+def format_value(value, kind, metric, averaged, normalized=False):
     if value is None:
         return "—"
     if metric not in _SIGNED:
@@ -330,8 +351,8 @@ def build_comparison(period_a, period_b, snapshot, selected_sku, country, curren
                 choices[identity] = product if global_market else f"{product} · {row.get('sku')}"
     products = [{"id": k, "label": v} for k, v in sorted(choices.items(), key=lambda item: item[1].casefold())]
     selected = selected_sku if selected_sku in choices else products[0]["id"] if products else ""
-    a, coverage_a = compare_period(period_a, snapshot, selected, global_market)
-    b, coverage_b = compare_period(period_b, snapshot, selected, global_market)
+    a, normalized_a, coverage_a = compare_period(period_a, snapshot, selected, global_market)
+    b, normalized_b, coverage_b = compare_period(period_b, snapshot, selected, global_market)
     show_ads_metrics = (
         period_has_sku_ads_metrics(period_a, snapshot, global_market)
         and period_has_sku_ads_metrics(period_b, snapshot, global_market)
@@ -360,6 +381,8 @@ def build_comparison(period_a, period_b, snapshot, selected_sku, country, curren
             "key": key, "label": labels.get(key, label),
             "a": format_value(va, kind, key, period_a["type"].startswith("avg")),
             "b": format_value(vb, kind, key, period_b["type"].startswith("avg")),
+            "normalized_a": format_value(normalized_a.get(key) if normalized_a else None, kind, key, period_a["type"].startswith("avg"), normalized=True),
+            "normalized_b": format_value(normalized_b.get(key) if normalized_b else None, kind, key, period_b["type"].startswith("avg"), normalized=True),
             "delta": format_delta(va, vb),
         }
         if key in detail_definitions:
@@ -367,10 +390,14 @@ def build_comparison(period_a, period_b, snapshot, selected_sku, country, curren
             for detail_key, detail_label, detail_kind in detail_definitions[key]:
                 detail_a = a.get(detail_key) if a else None
                 detail_b = b.get(detail_key) if b else None
+                normalized_detail_a = normalized_a.get(detail_key) if normalized_a else None
+                normalized_detail_b = normalized_b.get(detail_key) if normalized_b else None
                 item["breakdown"].append({
                     "key": detail_key, "label": detail_label,
                     "a": format_value(detail_a, detail_kind, detail_key, period_a["type"].startswith("avg")),
                     "b": format_value(detail_b, detail_kind, detail_key, period_b["type"].startswith("avg")),
+                    "normalized_a": format_value(normalized_detail_a, detail_kind, detail_key, period_a["type"].startswith("avg"), normalized=True),
+                    "normalized_b": format_value(normalized_detail_b, detail_kind, detail_key, period_b["type"].startswith("avg"), normalized=True),
                     "delta": format_delta(detail_a, detail_b),
                 })
         rows.append(item)
