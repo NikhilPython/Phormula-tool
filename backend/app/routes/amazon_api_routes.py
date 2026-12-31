@@ -3101,31 +3101,10 @@ def finances_mtd_transactions():
         except Exception:
             previous_global = {}
 
-        payload_out["dashboard_card_metrics"] = _build_dashboard_card_metrics(
-            payload_out.get("derived_totals_global") or {},
-            previous_source,
-        )
+        payload_out = _global_previous_card_metrics(payload_out, previous_global)
         payload_out["previous_skuwise_items_global"] = previous_global.get("skuwise_items_global") or []
         payload_out["previous_skuwise_items_uk"] = previous_global.get("skuwise_items_uk") or []
         payload_out["previous_skuwise_items_us"] = previous_global.get("skuwise_items_us") or []
-        payload_out["dashboard_card_metrics_by_country"] = {}
-        for card_country in ("uk", "us"):
-            current_rows = payload_out.get(f"skuwise_items_{card_country}") or []
-            current_total = next(
-                (
-                    row for row in current_rows
-                    if str(row.get("sku") or "").strip().upper() in {"TOTAL", "GRAND_TOTAL"}
-                    or str(row.get("product_name") or "").strip().lower() in {"total", "grand total"}
-                ),
-                {},
-            )
-            previous_country_source = previous_global.get(f"dashboard_totals_{card_country}") or {
-                **(previous_global.get(f"derived_totals_{card_country}") or {}),
-                **(previous_global.get(f"aligned_totals_{card_country}") or {}),
-            }
-            payload_out["dashboard_card_metrics_by_country"][card_country] = (
-                _build_dashboard_card_metrics(current_total, previous_country_source)
-            )
         try:
             from app.routes.live_data_bi_routes import _build_unit_economics_comparisons
 
