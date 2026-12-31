@@ -1996,13 +1996,13 @@ const SKUtable: React.FC<SKUtableProps> = ({
               ? [
                   {
                     key: "brand_spend",
-                    label: "Visible Ads",
+                    label: "Visibility - Ads",
                     align: "center" as const,
                     width: "8%",
                   },
                   {
                     key: "dealsvouchar_ads",
-                    label: "Visible Deals",
+                    label: "Visibility - Deals, Vouchers and Reviews",
                     align: "center" as const,
                     width: "8%",
                   },
@@ -2705,6 +2705,7 @@ const SKUtable: React.FC<SKUtableProps> = ({
         "product_spend",
         "display_spend",
         "brand_spend",
+        "dealsvouchar_ads",
         "placement_fee",
         "shipment_fees",
         "customs_fee",
