@@ -16203,7 +16203,7 @@ export default function DashboardPage() {
 
                         {activeTab === "summary" && (
 
-                            <div className="w-full overflow-x-hidden">
+                            <div className="w-full min-w-0 overflow-x-clip">
                                 {(!shouldShowDummyUi && summaryLoading && !liveBiPayload) ? (
                                     <div className="flex min-h-[300px] items-center justify-center py-12 text-center">
                                         <Loader />
@@ -16217,6 +16217,7 @@ export default function DashboardPage() {
                                             month={(currMonthName || "").toLowerCase()}
                                             year={String(currYear)}
                                             initialData={finalLiveBiPayload}
+                                            isPreviewMode={shouldShowDummyUi}
                                             disableAutoFetch
                                             formattedMonthYear={formattedMonthYear}
                                             onGenerateInsights={async () => {

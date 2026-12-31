@@ -57,6 +57,7 @@ type MonthsforBIProps = {
 
   formattedMonthYear?: string; // ✅ add this
   skuAnalysisOnly?: boolean;
+  isPreviewMode?: boolean;
 };
 
 // =========================
@@ -257,6 +258,22 @@ const capitalizeWords = (value: string) =>
     .toLowerCase()
     .replace(/\b\w/g, (char) => char.toUpperCase());
 
+const validSkuLabel = (value: unknown): string => {
+  const label = String(value ?? "").trim();
+  return ["", "0", "nan", "none", "null", "undefined"].includes(label.toLowerCase()) ? "" : label;
+};
+
+const hasSkuCurrentSales = (row: SkuItem): boolean => {
+  // Use actual current-period amounts/quantity, not rounded sales mix or previous sales.
+  // Keep refund activity as well as positive sales, just like the live dashboard.
+  const values = [
+    row.net_sales_curr ?? row.net_sales_month2 ?? row.net_sales,
+    row.product_sales_curr ?? row.product_sales_month2 ?? row.gross_sales_curr ?? row.gross_sales,
+    row.quantity_curr ?? row.quantity_month2 ?? row.quantity,
+  ];
+  return values.some((value) => Math.abs(toNumberSafe(value)) > 1e-9);
+};
+
 const normalizeTextBlock = (value: unknown): string => {
   if (value === null || value === undefined) return "";
 
@@ -364,6 +381,7 @@ export default function LiveBusinessClient({
   endDay,
   formattedMonthYear, // ✅ add this
   skuAnalysisOnly = false,
+  isPreviewMode = false,
 }: MonthsforBIProps) {
   const { data: userData } = useGetUserDataQuery();
   const router = useRouter();
@@ -1263,13 +1281,13 @@ export default function LiveBusinessClient({
       }
 
       clone.quantity_month1 = row.quantity_prev ?? null;
-      clone.quantity_month2 = row.quantity_curr ?? null;
+      clone.quantity_month2 = row.quantity_curr ?? row.quantity_month2 ?? null;
       clone.asp_month1 = row.asp_prev ?? null;
       clone.asp_month2 = row.asp_curr ?? null;
       clone.net_sales_month1 = row.net_sales_prev ?? null;
-      clone.net_sales_month2 = row.net_sales_curr ?? null;
+      clone.net_sales_month2 = row.net_sales_curr ?? row.net_sales_month2 ?? null;
       clone.product_sales_month1 = row.product_sales_prev ?? null;
-      clone.product_sales_month2 = row.product_sales_curr ?? null;
+      clone.product_sales_month2 = row.product_sales_curr ?? row.product_sales_month2 ?? null;
       if (row['Gross Sales Growth (%)'] != null) {
         clone['Gross Sales Growth'] = row['Gross Sales Growth (%)'];
       }
@@ -2715,6 +2733,9 @@ export default function LiveBusinessClient({
 
   const [showAllSkus, setShowAllSkus] = useState(false);
 
+  const visibleAllSkuRows = allSkuRows.filter((row) => isPreviewMode || hasSkuCurrentSales(row));
+  const visibleTabRows = cleanSkuRows(currentTabData).filter((row) => isPreviewMode || hasSkuCurrentSales(row));
+
   useEffect(() => {
     if (activeTab !== "all_skus") {
       setShowAllSkus(false);
@@ -2724,15 +2745,11 @@ export default function LiveBusinessClient({
   const rowsToRender =
     activeTab === 'all_skus'
       ? showAllSkus
-        ? allSkuRows
-        : allSkuRows.slice(0, 5)
-      : currentTabData;
+        ? visibleAllSkuRows
+        : visibleAllSkuRows.slice(0, 5)
+      : visibleTabRows;
 
-  const hasAnySkus =
-    categorizedGrowth.top_80_skus.length > 0 ||
-    categorizedGrowth.new_skus.length > 0 ||
-    categorizedGrowth.reviving_skus.length > 0 ||
-    categorizedGrowth.other_skus.length > 0;
+  const hasAnySkus = visibleAllSkuRows.length > 0;
 
   const segmentTotal =
     activeTab === "all_skus"
@@ -3085,16 +3102,23 @@ export default function LiveBusinessClient({
   };
 
   const ProductNameCell = ({ item }: { item: SkuItem }) => {
-    const productName = item.product_name || item.sku || "N/A";
+    const sku = validSkuLabel(item.sku);
+    const matchedProductName = sku && allActionRows.find((row) =>
+      validSkuLabel(row.sku).toLowerCase() === sku.toLowerCase() && validSkuLabel(row.product_name)
+    )?.product_name;
+    const actualName = validSkuLabel(item.product_name) || validSkuLabel(matchedProductName);
+    const productName = actualName || sku || "N/A";
     const isOthers = isOthersCardName(productName);
+    const displayName = isOthers ? "Others" : actualName ? capitalizeWords(actualName) : productName;
 
     return (
       <button
         type="button"
         onClick={() => openRecommendationDrawerForSku(item)}
-        className="text-left text-green-500 underline-offset-2"
+        className="block w-full min-w-0 max-w-full truncate text-left text-green-500 underline-offset-2"
+        title={displayName}
       >
-        {isOthers ? "Others" : capitalizeWords(productName)}
+        {displayName}
       </button>
     );
   };
@@ -3135,7 +3159,7 @@ export default function LiveBusinessClient({
         key: 'product',
         header: 'Product Name',
         width: COMMON_WIDTH,
-        cellClassName: 'text-left',
+        cellClassName: 'text-left overflow-hidden',
         headerClassName: 'text-left',
       },
       {
@@ -3221,7 +3245,7 @@ export default function LiveBusinessClient({
     const tabProfitMonth2 =
       activeTab === "all_skus"
         ? totalCm1ProfitMonth2
-        : (rowsToRender || []).reduce((s, r: any) => s + getProfitMonth2(r), 0);
+        : cleanSkuRows(currentTabData).reduce((s, r: any) => s + getProfitMonth2(r), 0);
 
     const totalProfitMix =
       totalCm1ProfitMonth2 > 0
@@ -3302,10 +3326,10 @@ export default function LiveBusinessClient({
 
     if (
       activeTab === 'all_skus' &&
-      allSkuRows.length > 5 &&
+      visibleAllSkuRows.length > 5 &&
       !showAllSkus
     ) {
-      const others = allSkuRows.slice(5);
+      const others = visibleAllSkuRows.slice(5);
 
       const sum = (keyPrev: string, keyCurr: string) => {
         let prev = 0;
@@ -3385,10 +3409,7 @@ export default function LiveBusinessClient({
 
     }
 
-    const isNewOrRevivingTab =
-      activeTab === "new_skus" || activeTab === "reviving_skus";
-
-    if (isNewOrRevivingTab && rows.length === 0) {
+    if (rows.length === 0) {
       return [];
     }
 
@@ -3575,6 +3596,7 @@ export default function LiveBusinessClient({
     manualTotalsForNewRev,
     showAllSkus,
     allSkuRows,
+    visibleAllSkuRows,
     currentTabData,
   ]);
 
@@ -5041,7 +5063,7 @@ export default function LiveBusinessClient({
                       {loadingInsight ? "Generating..." : "AI Insights"}
                     </AiButton> */}
 
-                    {activeTab === "all_skus" && allSkuRows.length > 5 && (
+                    {activeTab === "all_skus" && visibleAllSkuRows.length > 5 && (
                       <button
                         type="button"
                         onClick={() => setShowAllSkus((prev) => !prev)}
@@ -5105,7 +5127,7 @@ export default function LiveBusinessClient({
                       {loadingInsight ? "Generating..." : "AI Insights"}
                     </AiButton> */}
 
-                    {activeTab === "all_skus" && allSkuRows.length > 5 && (
+                    {activeTab === "all_skus" && visibleAllSkuRows.length > 5 && (
                       <button
                         type="button"
                         onClick={() => setShowAllSkus((prev) => !prev)}
@@ -5130,7 +5152,7 @@ export default function LiveBusinessClient({
               </div>
 
               {hasAnySkus ? (
-                <div className="pt-6">
+                <div className="relative isolate min-w-0 pt-6">
                   <DataTable<BIGridRow>
                     columns={columns}
                     data={tableData}
@@ -5154,7 +5176,7 @@ export default function LiveBusinessClient({
                     }}
                     isTotalRow={(row) => !!row.__isTotal}
                     bodyMaxHeight={
-                      showAllSkus && activeTab === "all_skus" && allSkuRows.length > 15
+                      showAllSkus && activeTab === "all_skus" && visibleAllSkuRows.length > 15
                         ? 40 * 15
                         : undefined
                     }
