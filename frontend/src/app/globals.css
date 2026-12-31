@@ -5143,3 +5143,17 @@ input[type="range"].thin-range-slider::-moz-range-thumb:hover {
   transform: scale(1.18);
 }
 
+
+.unit-economics-table-container {
+  container-type: inline-size;
+}
+
+@container (max-width: 720px) {
+  .unit-economics-grouped-table col:first-child {
+    width: 28% !important;
+  }
+
+  .unit-economics-grouped-table col:not(:first-child) {
+    width: 18% !important;
+  }
+}

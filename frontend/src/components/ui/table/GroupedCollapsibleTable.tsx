@@ -80,6 +80,7 @@ type Props<RowT> = {
   onCollapsedChange?: (next: Record<string, boolean>) => void;
   preserveColumnTogglePosition?: boolean;
   preserveColumnWidths?: boolean | "responsive";
+  fitToContainer?: boolean;
   stickyLeftCols?: boolean;
   hideStickyLeftColsWhileScrolling?: boolean;
   stickyLeftBorderMode?: "transparent" | "shadow-only";
@@ -188,6 +189,7 @@ export default function GroupedCollapsibleTable<RowT>({
   bodyMaxHeight,
   scrollViewportHeight,
   preserveColumnWidths = false,
+  fitToContainer = false,
   stickyLeftCols = true,
   hideStickyLeftColsWhileScrolling = true,
   stickyLeftBorderMode = "shadow-only",
@@ -942,10 +944,11 @@ export default function GroupedCollapsibleTable<RowT>({
     1 / Math.max(devicePixelRatio, 0.01)
   );
 
-  const shouldPreserveColumnWidths =
+  const shouldPreserveColumnWidths = !fitToContainer && (
     anyGroupExpanded ||
     preserveColumnWidths === true ||
-    (preserveColumnWidths === "responsive" && isNarrowViewport);
+    (preserveColumnWidths === "responsive" && isNarrowViewport)
+  );
 
   const requiredTableWidth = useMemo(() => {
     const width = visibleLeafCols.reduce(

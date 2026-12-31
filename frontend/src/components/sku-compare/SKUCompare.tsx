@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { ArrowLeftRight } from "lucide-react";
-import DataTable, { type ColumnDef, type Row } from "@/components/ui/table/DataTable";
+import GroupedCollapsibleTable, { type ColGroup, type LeafCol } from "@/components/ui/table/GroupedCollapsibleTable";
+import type { Row } from "@/components/ui/table/DataTable";
 import PeriodFiltersTable, { type PeriodRangeOption, type Range as FilterRange } from "@/components/filters/PeriodFiltersTable";
 import PageBreadcrumb from "@/components/common/PageBreadCrumb";
 
@@ -250,60 +251,29 @@ export default function SKUCompare({
     })
     : [];
 
-  const columns: ColumnDef<ComparisonTableRow>[] = [
+  const leftCols: LeafCol<ComparisonTableRow>[] = [
+    { key: "metric", label: "Metric", align: "left", width: "24%", thClassName: "!text-left", tdClassName: "!text-left" },
+  ];
+  const groups: ColGroup<ComparisonTableRow>[] = [
     {
-      key: "metric",
-      header: "Metric",
-      width: "36%",
-      headerClassName: "!text-left",
-      cellClassName: "!text-left",
-      render: (row) => {
-        const lowerIsBetter = lowerIsBetterMetricKeys.has(row.metricKey || "");
-        const deltaIsFavorable = lowerIsBetter
-          ? row.deltaDirection === "down"
-          : row.deltaDirection === "up";
-        const delta = row.deltaValue ? (
-          <span className={`ml-auto shrink-0 pl-2 text-xs font-semibold tabular-nums ${row.deltaDirection === "flat" ? "text-gray-500" : deltaIsFavorable ? "text-[#5EA68E]" : "text-[#ff5c5c]"}`}>
-            {row.deltaDirection === "up" ? "▲" : row.deltaDirection === "down" ? "▼" : "•"} {row.deltaValue}
-          </span>
-        ) : null;
-        const metricLabel = <span className="min-w-0 font-medium">{row.metric}{row.signText && <strong className={`ml-1 ${row.signClassName || ""}`}>{row.signText}</strong>}</span>;
-        if (row.isBreakdown) return <span className="flex w-full items-center pl-8">{metricLabel}{delta}</span>;
-        if (row.canExpand) return (
-          <button
-            type="button"
-            aria-expanded={Boolean(row.expanded)}
-            aria-label={`${row.expanded ? "Collapse" : "Expand"} ${row.metric} breakdown`}
-            className="inline-flex w-full items-center gap-2 text-left font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5EA68E]"
-            onClick={() => setExpandedRows((current) => {
-              const next = new Set(current);
-              if (next.has(row.id)) next.delete(row.id);
-              else next.add(row.id);
-              return next;
-            })}
-          >
-            <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded border border-gray-400 bg-white px-1 text-xs leading-none text-[#414042]">
-              {row.expanded ? "−" : "+"}
-            </span>
-            {metricLabel}{delta}
-          </button>
-        );
-        return <span className="flex w-full items-center">{metricLabel}{delta}</span>;
-      },
+      id: "period-a",
+      label: getPeriodHeader(data?.period_a, "Period A"),
+      expandable: false,
+      collapsedCols: [{ key: "a-value", label: "Value", align: "center", width: "19%" }],
+      expandedCols: [
+        { key: "a-value", label: "Value", align: "center", width: "19%" },
+        { key: "a-breakdown", label: "Breakdown", align: "center", width: "19%" },
+      ],
     },
     {
-      key: "a",
-      header: getPeriodHeader(data?.period_a, "Period A"),
-      width: "32%",
-      headerClassName: "!text-center",
-      cellClassName: "!text-center",
-    },
-    {
-      key: "b",
-      header: getPeriodHeader(data?.period_b, "Period B"),
-      width: "32%",
-      headerClassName: "!text-center",
-      cellClassName: "!text-center",
+      id: "period-b",
+      label: getPeriodHeader(data?.period_b, "Period B"),
+      expandable: false,
+      collapsedCols: [{ key: "b-value", label: "Value", align: "center", width: "19%" }],
+      expandedCols: [
+        { key: "b-value", label: "Value", align: "center", width: "19%" },
+        { key: "b-breakdown", label: "Breakdown", align: "center", width: "19%" },
+      ],
     },
   ];
 
@@ -334,25 +304,66 @@ export default function SKUCompare({
               </div>
             </div>}
             <div className={tableOnly ? "" : "px-4 pt-2 pb-4 sm:px-5"}>
-              {error ? (
+              {loading ? (
+                <div className="flex h-[220px] items-center justify-center text-sm text-gray-500">Loading Unit Economics…</div>
+              ) : error ? (
                 <div role="alert" className="p-5 text-sm text-red-600">{error} <button className="ml-2 underline" onClick={() => setRetry((n) => n + 1)}>Retry</button></div>
-              ) : (
-                <DataTable<ComparisonTableRow>
-                  columns={columns}
-                  data={tableRows}
-                  loading={loading}
-                  loaderHeight={220}
-                  loaderFullscreen={false}
-                  loaderContainerClassName="!border-0 !shadow-none"
-                  paginate={false}
-                  scrollY={false}
-                  stickyHeader={false}
-                  zebra
-                  rowClassName={(row) => row.isBreakdown ? "bg-white" : row.canExpand ? "bg-gray-50" : ""}
-                  emptyMessage={tableOnly ? "No Unit Economics data available for this period." : embedded && !selectedSkuIdentity ? "Select a product from Product Search to compare its periods." : "No SKU data available for these periods."}
-                  className={`!mx-auto !w-full !overflow-hidden !rounded-xl !border-gray-200 !shadow-none ${tableOnly ? "!max-w-none" : "!max-w-5xl"}`}
-                  tableClassName="!w-full !min-w-[440px] tabular-nums [&_th]:!border-gray-300 [&_th]:!text-white [&_th]:!py-3 [&_td]:!border-gray-200 [&_td]:!py-3"
+              ) : tableRows.length ? (
+                <div className="unit-economics-table-container w-full max-w-full overflow-hidden rounded-xl border border-gray-200 bg-white">
+                <GroupedCollapsibleTable<ComparisonTableRow>
+                  rows={tableRows}
+                  getRowKey={(row) => row.id}
+                  leftCols={leftCols}
+                  groups={groups}
+                  singleCols={[]}
+                  layout={[{ type: "group", id: "period-a" }, { type: "group", id: "period-b" }]}
+                  initialCollapsed={{ "period-a": false, "period-b": false }}
+                  stickyLeftCols={false}
+                  fitToContainer
+                  getValue={(row, colKey) => {
+                    if (colKey === "metric") {
+                      const lowerIsBetter = lowerIsBetterMetricKeys.has(row.metricKey || "");
+                      const deltaIsFavorable = lowerIsBetter
+                        ? row.deltaDirection === "down"
+                        : row.deltaDirection === "up";
+                      const delta = row.deltaValue ? (
+                        <span className={`ml-auto shrink-0 pl-2 text-xs font-semibold tabular-nums ${row.deltaDirection === "flat" ? "text-gray-500" : deltaIsFavorable ? "text-[#5EA68E]" : "text-[#ff5c5c]"}`}>
+                          {row.deltaDirection === "up" ? "▲" : row.deltaDirection === "down" ? "▼" : "•"} {row.deltaValue}
+                        </span>
+                      ) : null;
+                      const metricLabel = <span className="min-w-0 font-medium">{row.metric}{row.signText && <strong className={`ml-1 ${row.signClassName || ""}`}>{row.signText}</strong>}</span>;
+                      if (row.canExpand) return (
+                        <button
+                          type="button"
+                          aria-expanded={Boolean(row.expanded)}
+                          aria-label={`${row.expanded ? "Collapse" : "Expand"} ${row.metric} breakdown`}
+                          className="inline-flex w-full items-center gap-2 text-left font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5EA68E]"
+                          onClick={() => setExpandedRows((current) => {
+                            const next = new Set(current);
+                            if (next.has(row.id)) next.delete(row.id);
+                            else next.add(row.id);
+                            return next;
+                          })}
+                        >
+                          <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded border border-gray-400 bg-white px-1 text-xs leading-none text-[#414042]">{row.expanded ? "−" : "+"}</span>
+                          {metricLabel}{delta}
+                        </button>
+                      );
+                      return <span className={`flex w-full items-center ${row.isBreakdown ? "pl-8" : ""}`}>{metricLabel}{delta}</span>;
+                    }
+                    if (colKey === "a-value") return row.a;
+                    if (colKey === "b-value") return row.b;
+                    if (colKey === "a-breakdown" || colKey === "b-breakdown") return <span className="text-gray-400">—</span>;
+                    return null;
+                  }}
+                  getRowClassName={(row) => row.isBreakdown ? "bg-white" : row.canExpand ? "bg-gray-50" : ""}
+                  tableClassName="unit-economics-grouped-table w-full max-w-full table-fixed border-collapse bg-white text-[#414042] text-[12px] lg:text-[12px] min-[1700px]:text-[14px]"
+                  headerRow1ClassName="bg-[#5EA68E] text-white"
+                  headerRow2ClassName="bg-[#5EA68E] text-white"
                 />
+                </div>
+              ) : (
+                <div className="p-5 text-sm text-gray-500">{tableOnly ? "No Unit Economics data available for this period." : embedded && !selectedSkuIdentity ? "Select a product from Product Search to compare its periods." : "No SKU data available for these periods."}</div>
               )}
             </div>
           </div>
