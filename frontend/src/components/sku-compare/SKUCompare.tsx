@@ -6,6 +6,7 @@ import GroupedCollapsibleTable, { type ColGroup, type LeafCol } from "@/componen
 import type { Row } from "@/components/ui/table/DataTable";
 import PeriodFiltersTable, { type PeriodRangeOption, type Range as FilterRange } from "@/components/filters/PeriodFiltersTable";
 import PageBreadcrumb from "@/components/common/PageBreadCrumb";
+import Loader from "@/components/loader/Loader";
 
 type Period = { type: string; anchor: string; label: string; hint: string; coverage: string };
 type Filters = { type_a?: string; anchor_a?: string; type_b?: string; anchor_b?: string; sku?: string };
@@ -21,6 +22,17 @@ type Comparison = {
   }[];
 };
 const inputClass = "w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-[#5EA68E]";
+
+function getCurrencySymbol(currency?: string) {
+  const currencyCode = String(currency || "USD").toUpperCase();
+  try {
+    return new Intl.NumberFormat("en", { style: "currency", currency: currencyCode })
+      .formatToParts(0)
+      .find((part) => part.type === "currency")?.value || currencyCode;
+  } catch {
+    return currencyCode;
+  }
+}
 type ComparisonTableRow = Row & {
   id: string;
   metric: string;
@@ -267,7 +279,7 @@ export default function SKUCompare({
       collapsedCols: [{ key: "a-value", label: "Value", align: "center", width: "19%" }],
       expandedCols: [
         { key: "a-value", label: "Value", align: "center", width: "19%" },
-        { key: "a-breakdown", label: "Breakdown", align: "center", width: "19%" },
+        { key: "a-breakdown", label: `Per ${getCurrencySymbol(data?.currency)}100 Sales`, align: "center", width: "19%" },
       ],
     },
     {
@@ -277,7 +289,7 @@ export default function SKUCompare({
       collapsedCols: [{ key: "b-value", label: "Value", align: "center", width: "19%" }],
       expandedCols: [
         { key: "b-value", label: "Value", align: "center", width: "19%" },
-        { key: "b-breakdown", label: "Breakdown", align: "center", width: "19%" },
+        { key: "b-breakdown", label: `Per ${getCurrencySymbol(data?.currency)}100 Sales`, align: "center", width: "19%" },
       ],
     },
   ];
@@ -310,7 +322,7 @@ export default function SKUCompare({
             </div>}
             <div className={tableOnly ? "" : "px-4 pt-2 pb-4 sm:px-5"}>
               {loading ? (
-                <div className="flex h-[220px] items-center justify-center text-sm text-gray-500">Loading Unit Economics…</div>
+                <div className="flex h-[220px] items-center justify-center"><Loader transparent label="Loading Unit Economics…" size={100} /></div>
               ) : error ? (
                 <div role="alert" className="p-5 text-sm text-red-600">{error} <button className="ml-2 underline" onClick={() => setRetry((n) => n + 1)}>Retry</button></div>
               ) : tableRows.length ? (
@@ -336,7 +348,7 @@ export default function SKUCompare({
                           {row.deltaDirection === "up" ? "▲" : row.deltaDirection === "down" ? "▼" : "•"} {row.deltaValue}
                         </span>
                       ) : null;
-                      const metricLabel = <span className="min-w-0 font-medium">{row.metric}{row.signText && <strong className={`ml-1 ${row.signClassName || ""}`}>{row.signText}</strong>}</span>;
+                      const metricLabel = <span className={`min-w-0 ${["cm1", "cm2"].includes(row.metricKey || "") ? "font-semibold" : "font-medium"}`}>{row.metric}{row.signText && <strong className={`ml-1 ${row.signClassName || ""}`}>{row.signText}</strong>}</span>;
                       if (row.canExpand) return (
                         <button
                           type="button"
@@ -362,7 +374,7 @@ export default function SKUCompare({
                     if (colKey === "b-breakdown") return row.normalizedB ?? <span className="text-gray-400">—</span>;
                     return null;
                   }}
-                  getRowClassName={(row) => row.isBreakdown ? "bg-white" : row.canExpand ? "bg-gray-50" : ""}
+                  getRowClassName={(row) => `${row.isBreakdown ? "bg-white" : row.canExpand ? "bg-gray-50" : ""} ${["cm1", "cm2"].includes(row.metricKey || "") ? "font-semibold" : ""}`}
                   tableClassName="unit-economics-grouped-table w-full max-w-full table-fixed border-collapse bg-white text-[#414042] text-[12px] lg:text-[12px] min-[1700px]:text-[14px]"
                   headerRow1ClassName="bg-[#5EA68E] text-white"
                   headerRow2ClassName="bg-[#5EA68E] text-white"
